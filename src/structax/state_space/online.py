@@ -1,18 +1,19 @@
 """One-state Kalman filtering with a checked, fixed-structure carry."""
 
 from dataclasses import dataclass, replace
-from typing import Any, Self
+from typing import Any, Literal, Self
 
 from array_api_compat import array_namespace
 
 from .. import kernels as k
 from .._domain import guard_derivatives, pd_status
+from ..api.domain_functions import domain_function
 from ..backends import native_backend_of, register_kinds
 from ..distributions import Gaussian
-from ..fields import PyTreeNode, status_field
+from ..fields import PyTreeNode, static, status_field
 from ..operators import Array, dense, guard_operator
 from ..properties import positive_definite
-from ..result import Status
+from ..result import Diagnostics, Result, Status
 from ._numerics import _eye, _field_array, _mv, _result, variance_status
 from .filtering import _condition_noise, _likelihood, _masked_observation, _predict, _update
 
@@ -56,9 +57,11 @@ class OnlineFilter(PyTreeNode):
     _h: Any
     _r: Any
     status: Any = status_field(lambda _: len(Status))
+    _length: int | None = static()
+    errors: Literal["nan", "raise", "warn"] = static()
 
     @classmethod
-    def _start(cls, model):
+    def _start(cls, model, length):
         mean, p = model.initial_mean, model.initial_covariance
         xp = array_namespace(p)
         h, r = model.observation_matrices, model.observation_noise
@@ -78,19 +81,22 @@ class OnlineFilter(PyTreeNode):
             _h=h,
             _r=_eye(r),
             status=status,
+            _length=length,
+            errors=model.errors,
         )
         return state._commit(mean, p, state.log_likelihood, status, (mean, p))
 
-    def mean(self) -> Array:
-        """Return the current state mean, of shape ``(d,)``."""
-        return self._mean
+    @domain_function
+    def mean(self) -> Result[Array]:
+        """Return the current mean of shape ``(d,)``, or use `mean.results()` for status."""
+        return Result(self._mean, self.status, Diagnostics(), _masked=True)
 
     def as_gaussian(self) -> Gaussian:
         """Expose the current belief with its stored status and planning options."""
         return Gaussian.from_covariance(
             guard_operator(dense(self.covariance, positive_definite), self.status),
             mean=self._mean,
-            errors=self._model.errors,
+            errors=self.errors,
             **self._options(),
         )
 
@@ -121,7 +127,7 @@ class OnlineFilter(PyTreeNode):
         # A T-row transition schedule has an unused leading entry. A missing
         # row produces a checked failure even on backends that clamp indices.
         xp = array_namespace(default)
-        i = self._time + int(transition and default.shape[0] == self._model._length)
+        i = self._time + int(transition and default.shape[0] == self._length)
         if not default.shape[0]:
             return xp.full_like(xp.sum(default, axis=0), float("nan"))
         row = k.gather(default, xp.where(i < default.shape[0], i, 0))
@@ -156,6 +162,7 @@ class OnlineFilter(PyTreeNode):
             b = xp.where(active, _array(offset, b, b.shape, "offset"), b)
         status = _finite(xp.maximum(self.status, pd_status(q)), f, b)
         sources: tuple[Any, ...] = (self._mean, self.covariance, f, q, b)
+        regression = None
         if cross_covariance is not None or model.cross_covariance is not None:
             if model.cross_covariance is None:
                 s = _array(cross_covariance, f, (f.shape[0], self._y.shape[0]), "cross_covariance")
@@ -169,9 +176,22 @@ class OnlineFilter(PyTreeNode):
             regression, q, status = _condition_noise(
                 q, self._r, s, status, mask=self._mask, masked_r=r, **self._options()
             )
-            f = f - regression @ h
-            b = b + _mv(regression, y)
-        mean, p = _predict(f, xp.where(active, q, 0), self._mean, self.covariance, b)
+        # A rejected branch still receives zero cotangents during recovery.
+        # Keep NaNs out of products so their pullbacks also return zero.
+        good = status == 0
+        f, b = xp.where(good, f, 0), xp.where(good, b, 0)
+        if regression is not None:
+            regression = xp.where(good, regression, 0)
+            f = f - regression @ xp.where(good, h, 0)
+            b = b + _mv(regression, xp.where(good, y, 0))
+        mean, p = _predict(
+            f,
+            xp.where(good & active, q, 0),
+            xp.where(good, self._mean, 0),
+            xp.where(good, self.covariance, _eye(self.covariance)),
+            b,
+        )
+        status = variance_status(status, p)
         return self._commit(
             mean,
             p,

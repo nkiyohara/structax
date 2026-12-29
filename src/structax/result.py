@@ -708,6 +708,13 @@ def _recover(candidate, fallback):
                 raise ValueError("every leaf must have the batch prefix; try vmap over recover")
             if columns and (a.ndim <= len(batch) or a.shape[-1] != ok.shape[-1]):
                 raise ValueError("every dynamic leaf needs a matching final column axis")
+            if sharing is not None:
+                # Validate the alias bijection even for unchanged leaves.
+                left, right, selected = sharing
+                if left.setdefault(id(a), b) is not b or right.setdefault(id(b), a) is not a:
+                    raise ValueError(mismatch)
+            if a is b:
+                return a
             # A host status or a factor with host inputs and native storage
             # can have a scalar predicate on a different backend from this pair.
             mask = ok
@@ -724,11 +731,6 @@ def _recover(candidate, fallback):
             shape = (*batch, *((1,) * (a.ndim - ok.ndim)), *ok.shape[len(batch) :])
             if sharing is None:
                 return xp.where(xp.reshape(mask, shape), a, b)
-            # Without a native registry, enforce the same alias bijection as
-            # a sharing-preserving node's flattened slot map.
-            left, right, selected = sharing
-            if left.setdefault(id(a), b) is not b or right.setdefault(id(b), a) is not a:
-                raise ValueError(mismatch)
             if id(a) not in selected:
                 selected[id(a)] = xp.where(xp.reshape(mask, shape), a, b)
             return selected[id(a)]

@@ -267,7 +267,10 @@ Pass `cross_covariance=S_t` to that prediction or to the step receiving
 $y_{t+1}$. A second prediction without an intervening observation uses
 marginal process noise. After an explicit prediction, `step` only updates.
 
-Time-varying model arrays advance on prediction. Override a single transition
+Time-varying model arrays advance on prediction. When only $F$, $Q$ or $S$
+has a time axis, start with `model.online(length=T)` so the filter can
+distinguish $T-1$ transitions from $T$ rows with an unused first entry.
+Override a single transition
 with `transitions=F`, `process_noise=Q` and an additive state `offset=b`.
 For an extended Kalman filter, use the transition Jacobian and
 $b=f(m)-Fm$. With observation Jacobian $H$ at predicted mean $a$, pass

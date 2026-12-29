@@ -526,13 +526,34 @@ class LinearGaussianStateSpace(PyTreeNode):
         result = self.filter.results(y, mask=mask, parallel=parallel)
         return Result(result.value.log_likelihood, result.status, result.diagnostics, _masked=True)
 
-    def online(self) -> OnlineFilter:
+    def online(self, *, length: int | None = None) -> OnlineFilter:
         """Start a checked streaming filter at the initial Gaussian prior.
 
         The first `step(y)` observes this prior. Later steps predict before
         observing, just as in `filter`.
+
+        Args:
+            length: Number of observations T. Required when only transitions,
+                process noise or cross covariance have time axes. Each such
+                array uses all T-1 rows or skips row zero of T rows.
+                Time-varying observation matrices or noise supply T directly.
+                Invariant models need no length.
         """
-        return OnlineFilter._start(self)
+        if length is None:
+            if (
+                self._length is not None
+                and self.observation_matrices.ndim == self.observation_noise.ndim == 2
+            ):
+                raise ValueError("pass length=T when only transition-side arrays vary with time")
+            length = self._length
+        else:
+            length = index(length)
+            if length < 1:
+                raise ValueError("length must be positive")
+            self._unbroadcast(length)
+            if self.cross_covariance is not None and self.cross_covariance.ndim == 3:
+                self._cross(length)
+        return OnlineFilter._start(self, length)
 
     @domain_function
     def filter(

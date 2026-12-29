@@ -162,3 +162,120 @@ def test_torch_compile_and_autograd():
             torch.autograd.grad(a, y, retain_graph=True),
             torch.autograd.grad(b, y, retain_graph=True),
         )
+
+
+@pytest.mark.parametrize("padded", [True, False])
+def test_transition_only_schedules_require_length(backend, padded):
+    f, q, s, eye, y = backend.array(
+        (
+            np.array([np.nan, 0.7, 0.9])[:, None, None],
+            np.array([np.nan, 0.2, 0.5])[:, None, None],
+            np.array([np.nan, 0.1, -0.2])[:, None, None],
+            np.eye(1),
+            np.array([[0.3], [1.2], [-0.1]]),
+        )
+    )
+    if not padded:
+        f, q, s = f[1:], q[1:], s[1:]
+    model = LinearGaussianStateSpace(f, q, eye, eye, cross_covariance=s)
+    with pytest.raises(ValueError, match="length"):
+        model.online()
+    with pytest.raises(ValueError, match="length"):
+        model.online(length=5)
+    state = model.online(length=len(y))
+    batch = model.filter(y)
+    for t, row in enumerate(y):
+        state = state.step(row)
+        assert state.status == stx.Status.OK
+        close((state.mean(), state.covariance), (batch.means[t], batch.covariances[t]))
+    close(state.log_likelihood, batch.log_likelihood)
+
+
+def test_mean_inherits_error_policy(backend):
+    eye = backend.array(np.eye(1))
+    for errors in ("raise", "warn"):
+        state = LinearGaussianStateSpace(eye, eye, eye, eye, errors=errors).online()
+        assert state.errors == errors
+        close(state.mean.results().value, state.mean())
+        bad = state.update(eye[0], noise=0 * eye)
+        result = bad.mean.results()
+        assert result.status == bad.status == stx.Status.VIOLATED
+        assert np.isnan(to_host_array(result.value)).all()
+        if errors == "raise":
+            with pytest.raises(stx.NumericalError, match="VIOLATED"):
+                bad.mean()
+        else:
+            with pytest.warns(RuntimeWarning, match="VIOLATED"):
+                bad.mean()
+        assert np.isnan(to_host_array(bad.mean(errors="nan"))).all()
+
+
+def test_recover_reuses_unchanged_schedule(backend):
+    schedule = backend.array(np.ones((3, 1, 1)))
+    eye = schedule[0]
+    state = LinearGaussianStateSpace(schedule, eye, eye, eye).online(length=4)
+    bad = state.step(eye[0], noise=0 * eye)
+    saved = stx.recover(bad, state)
+    assert saved.status == stx.Status.OK
+    assert saved._model.transitions is state._model.transitions
+
+
+def gradients(backend, objective, f, h):
+    if backend.name == "jax":
+        return jax.grad(objective, argnums=(0, 1))(f, h)
+    import torch
+
+    f, h = f.requires_grad_(), h.requires_grad_()
+    return torch.autograd.grad(objective(f, h), (f, h))
+
+
+@pytest.mark.parametrize("correlated", [False, True])
+def test_rejected_predictions_have_zero_pullback(autodiff_backend, correlated):
+    backend = autodiff_backend
+    eye = backend.array(np.eye(1))
+    nan = backend.array(np.full((1, 1), np.nan))
+    s = 0.2 * eye if correlated else None
+    y = eye[0]
+
+    def objective(f, h):
+        model = LinearGaussianStateSpace(f, eye, h, eye, cross_covariance=s)
+        initial = model.online()
+        good = initial.step(y)
+        bad_prior = LinearGaussianStateSpace(
+            f, eye, h, eye, initial_mean=nan[0], cross_covariance=s
+        ).online()
+        rejected = (
+            good.step(y, transitions=nan),
+            good.update(nan[0]).predict(transitions=f),
+            bad_prior.predict(transitions=f),
+            good.update(y, observation=nan).predict(),
+        )
+        return sum(stx.recover(trial, good).mean().sum() for trial in rejected)
+
+    # Each fallback mean is h / (1 + h**2), independent of f.
+    f, h = 0.7 * eye, 0.5 * eye
+    df, dh = gradients(backend, objective, f, h)
+    close(df, 0 * eye)
+    close(dh, 4 * (1 - h**2) / (1 + h**2) ** 2)
+
+
+@pytest.mark.parametrize("correlated", [False, True])
+def test_recover_after_failed_stream(autodiff_backend, correlated):
+    backend = autodiff_backend
+    eye = backend.array(np.eye(1))
+    rows = backend.array(np.array([[0.2], [np.nan], [0.7]]))
+    s = 0.2 * eye if correlated else None
+
+    def objective(f, h):
+        initial = LinearGaussianStateSpace(f, eye, h, eye, cross_covariance=s).online()
+        if backend.name == "jax":
+            final, _ = jax.lax.scan(lambda c, row: (c.step(row), None), initial, rows)
+        else:
+            final = initial
+            for row in rows:
+                final = final.step(row)
+        saved = stx.recover(final, initial)
+        return saved.mean().sum() + saved.covariance.sum() + saved.log_likelihood
+
+    df, dh = gradients(backend, objective, 0.7 * eye, 0.5 * eye)
+    close((df, dh), (0 * eye, 0 * eye))
