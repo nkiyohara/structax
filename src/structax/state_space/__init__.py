@@ -17,10 +17,12 @@ from .bridging import BridgeState
 from .discretize import bilinear_step, van_loan_step, zoh_step
 from .filtering import FilteringState
 from .model import LinearGaussianStateSpace
+from .online import OnlineFilter
 from .smoothing import SmoothingState
 
 __all__ = [
     "LinearGaussianStateSpace",
+    "OnlineFilter",
     "FilteringState",
     "SmoothingState",
     "BridgeState",

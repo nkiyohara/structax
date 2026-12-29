@@ -27,6 +27,7 @@ semidefinite, including at masked steps. The default is independent noise.
 | [`LinearGaussianStateSpace`](#structax.state_space.LinearGaussianStateSpace)`(F, Q, H, R, m0, P0, cross_covariance=None)` | A model; invariant matrices broadcast over time |
 | [`from_continuous`](#structax.state_space.LinearGaussianStateSpace.from_continuous)`(A, Q, times, H, R)` | A model discretized exactly at the sample times by `van_loan_step` |
 | [`filter`](#structax.state_space.LinearGaussianStateSpace.filter)`(y, mask=, parallel=False, return_predictions=False)` | `FilteringState`: $p(x_t \mid y_{0:t})$, optional predictions given $y_{0:t-1}$ and $\log p(y)$ |
+| [`online`](#structax.state_space.LinearGaussianStateSpace.online)`()` | [`OnlineFilter`](#structax.state_space.OnlineFilter) with `predict`, `update`, `step` and cumulative log likelihood |
 | [`smooth`](#structax.state_space.LinearGaussianStateSpace.smooth)`(y, mask=, parallel=False)` | `SmoothingState`: $p(x_t \mid y_{0:T-1})$ and lag-one covariances |
 | [`log_likelihood`](#structax.state_space.LinearGaussianStateSpace.log_likelihood)`(y, mask=, parallel=False)` | $\log p(y_{0:T-1})$ |
 | [`sample`](#structax.state_space.LinearGaussianStateSpace.sample)`(key, num_samples=)` | Draws of `(states, observations)` |
@@ -56,6 +57,13 @@ sample derivatives. Smoothed cross covariances are $\operatorname{Cov}(x_t, x_{t
 ## Model
 
 ::: structax.state_space.LinearGaussianStateSpace
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+## Streaming filter
+
+::: structax.state_space.OnlineFilter
     options:
       heading_level: 3
       show_root_full_path: false

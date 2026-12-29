@@ -23,10 +23,11 @@ from ..properties import positive_definite
 from ..queries import dense_entries, sample, solve
 from ..result import Diagnostics, Result, Status
 from ..rules import Rules
-from ._numerics import Observations, _eye, _field_array, _mv, _result, conditional_noise
+from ._numerics import Observations, _eye, _field_array, _mv, _result
 from .bridging import BridgeState, condition_endpoints
 from .discretize import _discretize
-from .filtering import FilteringState, filter_observations
+from .filtering import FilteringState, _condition_noise, _masked_observation, filter_observations
+from .online import OnlineFilter
 from .smoothing import SmoothingState, smooth_observations
 
 
@@ -439,37 +440,21 @@ class LinearGaussianStateSpace(PyTreeNode):
         )
         regression = offset = None
         s = self._cross(length) if length else None
-        if s is not None and length > 1:
-
-            def reduce_noise(r, s, status):
-                regression, residual, code = conditional_noise(
-                    q,
-                    xp.where(status == 0, r[:-1], _eye(r)),
-                    xp.where(status == 0, s, 0),
-                    limits=self.limits,
-                    rules=self.rules,
-                    verify_residuals=self.verify_residuals,
-                )
-                return regression, residual, xp.maximum(status, code)
-
-            # Check the full model even if a mask would hide a bad coordinate.
-            status = xp.maximum(status, xp.where(xp.all(xp.isfinite(s)), 0, int(Status.UNRESOLVED)))
-            regression, residual, status = reduce_noise(r, s, status)
+        full_r = r
         if has_mask:
-            # Missing coordinates become independent unit-variance dummy variables.
-            # Their determinant is one and their density dimension is excluded below.
-            y = xp.where(mask, y, 0)
-            h = xp.where(mask[..., None], h, 0)
-            r = (
-                xp.where(mask[..., :, None] & mask[..., None, :], r, 0)
-                + _eye(r) * xp.astype(~mask, r.dtype)[..., None, :]
+            y, h, r = _masked_observation(y, h, r, mask)
+        if s is not None and length > 1:
+            regression, q, status = _condition_noise(
+                q,
+                full_r[:-1],
+                s,
+                status,
+                mask=mask[:-1] if has_mask else None,
+                masked_r=r[:-1],
+                limits=self.limits,
+                rules=self.rules,
+                verify_residuals=self.verify_residuals,
             )
-        if regression is not None:
-            if has_mask:
-                regression, residual, status = reduce_noise(
-                    r, xp.where(mask[:-1, None, :], s, 0), status
-                )
-            q = residual
             if not sampling:
                 # x[t+1] | x[t], y[t] has an affine mean and independent noise.
                 f = f - regression @ h[:-1]
@@ -540,6 +525,14 @@ class LinearGaussianStateSpace(PyTreeNode):
         """
         result = self.filter.results(y, mask=mask, parallel=parallel)
         return Result(result.value.log_likelihood, result.status, result.diagnostics, _masked=True)
+
+    def online(self) -> OnlineFilter:
+        """Start a checked streaming filter at the initial Gaussian prior.
+
+        The first `step(y)` observes this prior. Later steps predict before
+        observing, just as in `filter`.
+        """
+        return OnlineFilter._start(self)
 
     @domain_function
     def filter(

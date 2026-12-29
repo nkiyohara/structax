@@ -230,6 +230,52 @@ Use `filter(y, return_predictions=True)` to get `predicted_means` and
 prediction is the initial law. The usual `means` and `covariances` include
 the observation at that index.
 
+### Filtering one observation at a time
+
+`model.online()` starts at the initial prior with zero log likelihood. The
+first `step` conditions that prior on $y_0$. Each later call predicts once
+and updates. The following loop checks every prefix, including a gap.
+
+```python
+import numpy as np
+
+import structax as stx
+from structax.state_space import LinearGaussianStateSpace
+
+with stx.use_backend("numpy"):
+    I = np.eye(1)
+    model = LinearGaussianStateSpace(I, 0.3 * I, I, I, cross_covariance=0.2 * I)
+    y = np.array([[1.2], [np.nan], [0.7]])
+    observed = np.isfinite(y)
+    state = model.online()
+    for n, row in enumerate(y, start=1):
+        trial = state.step(row, mask=observed[n - 1])
+        state = stx.recover(trial, state)
+        batch = model.filter(y[:n], mask=observed[:n])
+        assert trial.status == stx.Status.OK
+        np.testing.assert_allclose(state.mean(), batch.means[-1])
+        np.testing.assert_allclose(state.covariance, batch.covariances[-1])
+        np.testing.assert_allclose(state.log_likelihood, batch.log_likelihood)
+    belief = state.as_gaussian()
+    np.testing.assert_allclose(belief.mean(), state.mean())
+```
+
+After observing $y_t$, `state.predict().update(y_next)` and
+`state.step(y_next)` use the same transition. The prediction uses $S_t$
+with the observation, mask, $H_t$ and $R_t$ from the preceding update.
+Pass `cross_covariance=S_t` to that prediction or to the step receiving
+$y_{t+1}$. A second prediction without an intervening observation uses
+marginal process noise. After an explicit prediction, `step` only updates.
+
+Time-varying model arrays advance on prediction. Override a single transition
+with `transitions=F`, `process_noise=Q` and an additive state `offset=b`.
+For an extended Kalman filter, use the transition Jacobian and
+$b=f(m)-Fm$. With observation Jacobian $H$ at predicted mean $a$, pass
+`y - h(a) + H @ a` to `update` with `observation=H` and `noise=R`.
+For independent noise, identity dynamics and $0 < \gamma < 1$, setting
+`process_noise=(1 / gamma - 1) * state.covariance` gives predicted
+covariance $P/\gamma$.
+
 ## Lyapunov and Riccati equations
 
 `structax.riccati` solves the matrix equations of linear control. The residual of each
