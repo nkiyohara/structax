@@ -10,7 +10,6 @@ Import this module only when torch is installed; `backends.backend_of` does so w
 meets a tensor.
 """
 
-from collections import OrderedDict
 from collections.abc import Callable
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, is_dataclass
@@ -47,6 +46,7 @@ from torch.utils._pytree import (
 from ..errors import Unsupported
 from ..fields import PyTreeNode, dataclass_fields
 from ..limits import Limits
+from . import torch_capture as _torch_capture  # noqa: F401
 from . import torch_lapack, torch_registration
 from .array_api import ArrayAPIBackend
 from .base import (
@@ -78,6 +78,15 @@ from .small_product import (
 )
 from .structured import Recurrences
 from .table import HOST_PENCILS, Capability, array_capability
+from .torch_capture import (
+    _LEAVES,
+    _attributes,
+    _cyclic_input,
+    _graphable,
+    _Record,
+    _Slot,
+    _slot,
+)
 from .torch_closures import (
     _capture_checks as _capture_checks,
 )
@@ -114,12 +123,14 @@ def fullgraph():
     return InstructionTranslator.current_tx().output.root_tx.one_graph
 
 
-@torch.compiler.assume_constant_result
-def setup_backend(initialize):
-    """Initialize the PyTorch backend and capture PyTree registrations outside Dynamo."""
-    from . import torch_capture as _torch_capture  # noqa: F401
+_torch_box = SimpleNamespace()
 
-    return initialize()
+
+@torch.compiler.assume_constant_result
+def setup_backend(initialize) -> bool:
+    """Initialize the PyTorch backend and capture PyTree registrations outside Dynamo."""
+    initialize()
+    return True
 
 
 class _NaN:
@@ -180,14 +191,30 @@ class _NamedTuple:
     """Marker for a NamedTuple whose class has a reconstructable source."""
 
 
-_OPAQUE_INSTANCE_LIMIT = 256
 _opaque_box = SimpleNamespace()
-_opaque_permanent_ids: dict[int, str] = {}
-_opaque_permanent_eq: dict[tuple[type, Any], str] = {}
 _opaque_ids: dict[int, str] = {}
 _opaque_eq: dict[tuple[type, Any], str] = {}
-_opaque_lru: OrderedDict[str, tuple[int, tuple[type, Any] | None]] = OrderedDict()
+_opaque_instance_slots: list[tuple[str, int, tuple[type, Any] | None]] = []
+_opaque_last_frame_counter = 0
 _opaque_counter = 0
+
+
+def _prune_opaque_on_dynamo_reset() -> None:
+    """Drop non-permanent opaque slots once torch._dynamo.reset() discards compiled graphs."""
+    global _opaque_last_frame_counter
+    from torch._dynamo import convert_frame
+
+    current = convert_frame.FRAME_COUNTER
+    if current < _opaque_last_frame_counter and _opaque_instance_slots:
+        for old_slot, old_id, old_key in _opaque_instance_slots:
+            if hasattr(_opaque_box, old_slot):
+                delattr(_opaque_box, old_slot)
+            if _opaque_ids.get(old_id) == old_slot:
+                del _opaque_ids[old_id]
+            if old_key is not None and _opaque_eq.get(old_key) == old_slot:
+                del _opaque_eq[old_key]
+        _opaque_instance_slots.clear()
+    _opaque_last_frame_counter = current
 
 
 def _opaque_key(value: Any) -> Any:
@@ -218,30 +245,12 @@ def _opaque_key(value: Any) -> Any:
     return (type(value), value)
 
 
-def _pin_opaque_raw(value) -> str:
+def _pin_opaque_raw(value: Any) -> str:
     global _opaque_counter
+    _prune_opaque_on_dynamo_reset()
     obj_id = id(value)
-    permanent = isinstance(value, (type, Enum))
-    if permanent:
-        slot = _opaque_permanent_ids.get(obj_id)
-        if slot is not None and getattr(_opaque_box, slot, None) is value:
-            return slot
-        key = (type(value), value)
-        slot = _opaque_permanent_eq.get(key)
-        if slot is not None:
-            _opaque_permanent_ids[obj_id] = slot
-            return slot
-        slot = f"p{_opaque_counter}"
-        _opaque_counter += 1
-        setattr(_opaque_box, slot, value)
-        _opaque_permanent_ids[obj_id] = slot
-        _opaque_permanent_eq[key] = slot
-        return slot
-
     slot = _opaque_ids.get(obj_id)
     if slot is not None and getattr(_opaque_box, slot, None) is value:
-        if slot in _opaque_lru:
-            _opaque_lru.move_to_end(slot)
         return slot
     eq_key: tuple[type, Any] | None = None
     try:
@@ -251,24 +260,17 @@ def _pin_opaque_raw(value) -> str:
     except TypeError:
         slot = None
     if slot is not None and hasattr(_opaque_box, slot):
-        if slot in _opaque_lru:
-            _opaque_lru.move_to_end(slot)
         return slot
-    while len(_opaque_lru) >= _OPAQUE_INSTANCE_LIMIT:
-        old_slot, (old_id, old_key) = _opaque_lru.popitem(last=False)
-        if hasattr(_opaque_box, old_slot):
-            delattr(_opaque_box, old_slot)
-        if _opaque_ids.get(old_id) == old_slot:
-            del _opaque_ids[old_id]
-        if old_key is not None and _opaque_eq.get(old_key) == old_slot:
-            del _opaque_eq[old_key]
-    slot = f"o{_opaque_counter}"
+    permanent = isinstance(value, (type, Enum))
+    prefix = "p" if permanent else "o"
+    slot = f"{prefix}{_opaque_counter}"
     _opaque_counter += 1
     setattr(_opaque_box, slot, value)
     _opaque_ids[obj_id] = slot
     if eq_key is not None:
         _opaque_eq[eq_key] = slot
-    _opaque_lru[slot] = (obj_id, eq_key)
+    if not permanent:
+        _opaque_instance_slots.append((slot, obj_id, eq_key))
     return slot
 
 
@@ -278,8 +280,6 @@ def _pin_opaque(value) -> str:
 
 
 def _hand_static(value, path=()):
-    from .torch_capture import _LEAVES, _Record
-
     if isinstance(value, _LEAVES):
         return value
     if isinstance(value, complex):
@@ -313,18 +313,12 @@ def _hand_static(value, path=()):
         nested = (*path, value)
         return _Record(
             kind,
-            {
-                name: _hand_static(getattr(value, name), nested)
-                for name in names
-                if hasattr(value, name)
-            },
+            {name: _hand_static(getattr(value, name), nested) for name in names},
         )
     return _Record((_Opaque, _pin_opaque(value)), None)
 
 
 def _hand_domain(value, path=()):
-    from .torch_capture import _LEAVES, _attributes, _cyclic_input, _graphable, _Record
-
     if isinstance(value, _LEAVES):
         return value
     if isinstance(value, complex):
@@ -350,14 +344,9 @@ def _hand_domain(value, path=()):
     if isinstance(value, PyTreeNode):
         kind = value.__class__
         data_names, static_names = _domain_field_partition(kind)
-        attributes = {
-            name: _hand_domain(getattr(value, name), nested)
-            for name in data_names
-            if hasattr(value, name)
-        }
+        attributes = {name: _hand_domain(getattr(value, name), nested) for name in data_names}
         for name in static_names:
-            if hasattr(value, name):
-                attributes[name] = _hand_static(getattr(value, name), nested)
+            attributes[name] = _hand_static(getattr(value, name), nested)
         return _Record(kind, attributes)
     if isinstance(value, frozenset):
         return _Record(frozenset, tuple(_hand_domain(child, nested) for child in value))
@@ -370,11 +359,7 @@ def _hand_domain(value, path=()):
     if names is False:
         return _Record((_Opaque, _pin_opaque(value)), None)
     if names is not None:
-        attributes = {
-            name: _hand_domain(getattr(value, name), nested)
-            for name in names
-            if hasattr(value, name)
-        }
+        attributes = {name: _hand_domain(getattr(value, name), nested) for name in names}
         return _Record(kind, attributes)
     names = _attributes(kind)
     attributes = {
@@ -388,8 +373,6 @@ def _hand_domain(value, path=()):
 
 
 def _received_domain(item, *, structural=False):
-    from .torch_capture import _Record
-
     if structural and isinstance(item, (torch.SymBool, torch.SymFloat, torch.SymInt)):
         return guard_scalar(item)
     if type(item) is tuple:
@@ -450,8 +433,16 @@ def _finish_domain_trial():
     return True
 
 
-def _has_tensor_leaf(value) -> bool:
-    if isinstance(value, torch.Tensor):
+def _active_compiled_jvp() -> bool:
+    """True when a compiled FX graph entered C++ JVP/dual mode without updating Python mirrors."""
+    if forward_ad._current_level >= 0:
+        return False
+    interp = torch._C._functorch.peek_interpreter_stack()
+    return interp is not None and interp.key() == torch._C._functorch.TransformType.Jvp
+
+
+def _has_tensor_leaf(value: Any) -> bool:
+    if isinstance(value, (torch.Tensor, _Slot)):
         return True
     if type(value) in (tuple, list, frozenset) or isinstance(value, tuple):
         return any(_has_tensor_leaf(x) for x in value)
@@ -469,19 +460,18 @@ def _has_tensor_leaf(value) -> bool:
     return False
 
 
-def _layout_domain(value, arrays):
-    from .torch_capture import _Slot, _slot
-
+def _layout_domain(value: Any, arrays: list[torch.Tensor] | None) -> tuple[Any, Any]:
     if isinstance(value, torch.Tensor):
+        assert arrays is not None
         return _Slot, _slot(value, arrays).index
     if isinstance(value, _Slot):
         return _Slot, value.index
     if isinstance(value, PyTreeNode):
         if not _has_tensor_leaf(value):
             return _Opaque, _pin_opaque_raw(value)
-        if getattr(type(value), "_preserve_sharing", False):
+        if arrays is not None and getattr(type(value), "_preserve_sharing", False):
             leaves, spec = tree_flatten(value)
-            value = spec.unflatten([_slot(leaf, arrays) for leaf in leaves])
+            return _layout_domain(spec.unflatten([_slot(leaf, arrays) for leaf in leaves]), None)
         kind = type(value)
         return _Node, (
             _pin_opaque_raw(kind),
@@ -505,7 +495,8 @@ def _layout_domain(value, arrays):
             _layout_domain(value.imag, arrays),
         )
     if type(value) in (tuple, list, frozenset):
-        return type(value), tuple(_layout_domain(x, arrays) for x in value)
+        items: Any = value
+        return type(value), tuple(_layout_domain(x, arrays) for x in items)
     if isinstance(value, tuple):
         return _NamedTuple, (
             _pin_opaque_raw(type(value)),
@@ -515,24 +506,24 @@ def _layout_domain(value, arrays):
         return dict, tuple((key, _layout_domain(v, arrays)) for key, v in value.items())
     if not is_dataclass(value):
         return _Opaque, _pin_opaque_raw(value)
-    if isinstance(value, Limits) or not _has_tensor_leaf(value):
+    if not _has_tensor_leaf(value):
         return _Opaque, _pin_opaque_raw(value)
-    kind = type(value)
-    if _domain_dataclass_fields(kind) is False:
+    dc_kind: type[Any] = type(value)
+    if _domain_dataclass_fields(dc_kind) is False:
         return _Opaque, _pin_opaque_raw(value)
     return _Node, (
-        _pin_opaque_raw(kind),
+        _pin_opaque_raw(dc_kind),
         tuple(
             (f.name, _layout_domain(getattr(value, f.name), arrays))
-            for f in dataclass_fields(kind)
+            for f in dataclass_fields(dc_kind)
             if hasattr(value, f.name)
         ),
     )
 
 
-def _restore_domain(layout, arrays):
-    from .torch_capture import _Slot
-
+def _restore_domain(layout: tuple[Any, Any], arrays: tuple[torch.Tensor, ...]) -> Any:
+    kind: Any
+    value: Any
     kind, value = layout
     if kind is _Slot:
         return arrays[value]
@@ -572,32 +563,53 @@ def _restore_domain(layout, arrays):
 
 @torch.compiler.nonstrict_trace
 def _run_domain_nonstrict(call):
-    from .torch_capture import _Record
-
+    synced = _active_compiled_jvp()
+    prev_level = forward_ad._current_level
+    prev_nesting = _transforms.JVP_NESTING
+    if synced:
+        forward_ad._current_level = 0
+        _transforms.JVP_NESTING = max(prev_nesting, 1)
     try:
-        function = call.kind
-        raw_args, raw_kwargs = call.attributes
-        positional = tuple(_received_domain(value, structural=True) for value in raw_args)
-        keywords = {
-            name: _received_domain(value, structural=True) for name, value in raw_kwargs.items()
-        }
-        result = function(*positional, **keywords)
-        arrays: list[torch.Tensor] = []
-        layout = _layout_domain(result, arrays)
-        return _Record(layout, tuple(arrays))
-    except Exception as error:
-        trial = _domain_trial.get()
-        if trial is None or not torch.compiler.is_compiling():
-            raise
-        trial.error = error
-        return None
+        try:
+            function = call.kind
+            raw_args, raw_kwargs = call.attributes
+            positional = tuple(_received_domain(value, structural=True) for value in raw_args)
+            keywords = {
+                name: _received_domain(value, structural=True) for name, value in raw_kwargs.items()
+            }
+            result = function(*positional, **keywords)
+            arrays: list[torch.Tensor] = []
+            layout = _layout_domain(result, arrays)
+            return _Record(layout, tuple(arrays))
+        except Exception as error:
+            trial = _domain_trial.get()
+            if trial is None or not torch.compiler.is_compiling():
+                if synced and not torch.compiler.is_compiling():
+                    # An eager-backend FX graph has no try/finally around its emitted
+                    # _enter_dual_level/_jvp_increment_nesting nodes. Unwind them so an
+                    # exception here cannot corrupt subsequent plain torch.func.jvp calls.
+                    from torch._functorch import predispatch as _predispatch
+
+                    try:
+                        _predispatch._exit_dual_level(level=0)
+                    except RuntimeError:
+                        pass
+                    try:
+                        _predispatch._jvp_decrement_nesting()
+                    except RuntimeError:
+                        pass
+                raise
+            trial.error = error
+            return None
+    finally:
+        if synced:
+            forward_ad._current_level = prev_level
+            _transforms.JVP_NESTING = prev_nesting
 
 
 def compiled_domain(function, args, kwargs, select_backend):
     """Capture a domain call in one graph while exposing its tensor arguments to Dynamo."""
     setup_backend(select_backend)
-    from .torch_capture import _Record
-
     call = _Record(
         function,
         (
@@ -1357,16 +1369,27 @@ def _forward(function, points, directions, *, has_aux=False, like=None):
     a level of its own. A level opened by `forward_ad.dual_level` is the only one
     PyTorch has, and is reused.
     """
-    open_level = forward_ad._current_level >= 0
-    if open_level and not forward_ad._is_fwd_grad_enabled():
-        # A custom Function runs with forward AD off, yet its inputs keep the
-        # caller's tangents. They belong to the caller's derivative, not this one.
-        with forward_ad._set_fwd_grad_enabled(True):
-            points = tuple(forward_ad.unpack_dual(x).primal for x in points)
-    if open_level and not _transforms.JVP_NESTING:
-        return _dual_jvp(function, points, directions, has_aux=has_aux, like=like)
-    _, *derivatives = torch.func.jvp(function, points, directions, has_aux=has_aux)
-    return tuple(derivatives) if has_aux else derivatives[0]
+    synced = _active_compiled_jvp()
+    prev_level = forward_ad._current_level
+    prev_nesting = _transforms.JVP_NESTING
+    if synced:
+        forward_ad._current_level = 0
+        _transforms.JVP_NESTING = max(prev_nesting, 1)
+    try:
+        open_level = forward_ad._current_level >= 0
+        if open_level and not forward_ad._is_fwd_grad_enabled():
+            # A custom Function runs with forward AD off, yet its inputs keep the
+            # caller's tangents. They belong to the caller's derivative, not this one.
+            with forward_ad._set_fwd_grad_enabled(True):
+                points = tuple(forward_ad.unpack_dual(x).primal for x in points)
+        if open_level and not _transforms.JVP_NESTING:
+            return _dual_jvp(function, points, directions, has_aux=has_aux, like=like)
+        _, *derivatives = torch.func.jvp(function, points, directions, has_aux=has_aux)
+        return tuple(derivatives) if has_aux else derivatives[0]
+    finally:
+        if synced:
+            forward_ad._current_level = prev_level
+            _transforms.JVP_NESTING = prev_nesting
 
 
 def _directional(function, *arrays):

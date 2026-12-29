@@ -129,7 +129,7 @@ class DomainFunction:
         } | {"return": raw_type}
 
     @property
-    def results(self):
+    def results(self) -> Any:
         """The original status-bearing function, bound to the same receiver."""
         if self._capture_results and dynamo_compiling():
             return self._call_results

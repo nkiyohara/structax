@@ -405,22 +405,23 @@ def capturing_graph() -> bool:
 
 def _initialize_torch() -> Backend:
     """Initialize and register the PyTorch backend outside Dynamo's lock tracing."""
+    from . import torch as _torch_mod
     from . import torch_capture as _torch_capture  # noqa: F401  # ensure _Record PyTree registration
 
     if "torch" in _backends:
+        _torch_mod._torch_box.backend = _backends["torch"]
         return _backends["torch"]
     with _registration:
         if "torch" not in _backends:
             try:
-                from .torch import Torch
-
-                backend: Backend = Torch()
+                backend: Backend = _torch_mod.Torch()
             except ModuleNotFoundError as exc:
                 if exc.name == "torch":
                     raise Unsupported("The PyTorch backend needs torch to be installed") from exc
                 raise
             _register(backend)
             _backends["torch"] = backend
+        _torch_mod._torch_box.backend = _backends["torch"]
     return _backends["torch"]
 
 
@@ -428,14 +429,15 @@ def by_name(name: str) -> Backend:
     """The named backend. Load optional backends on first use."""
     if not isinstance(name, str):
         raise ValueError(f"Expected a backend name, got {name!r}")
+    if name == "torch" and dynamo_compiling():
+        from .torch import _torch_box, setup_backend
+
+        setup_backend(_initialize_torch)
+        return _torch_box.backend
     if name == "jax":
         _ensure_jax()
     if name in _backends:
         return _backends[name]
-    if name == "torch" and dynamo_compiling():
-        from .torch import setup_backend
-
-        return setup_backend(_initialize_torch)
     if name == "jax":
         raise Unsupported("The JAX backend needs jax and jaxlib")
     if name not in ("torch", "numpy"):
@@ -445,9 +447,10 @@ def by_name(name: str) -> Backend:
             backend: Backend
             try:
                 if name == "torch":
-                    from .torch import Torch
+                    from .torch import Torch, _torch_box
 
                     backend = Torch()
+                    _torch_box.backend = backend
                 else:
                     from .numpy import NumPy
 
@@ -632,6 +635,12 @@ def query_key(key, operator):
 
 def is_shape_spec(value):
     """Recognize a concrete JAX specification without loading an optional runtime."""
+    if (
+        value is None
+        or type(value) in (int, float, bool, complex, str, bytes)
+        or is_torch_array(value)
+    ):
+        return False
     return isinstance(value, getattr(modules.get("jax"), "ShapeDtypeStruct", ()))
 
 
@@ -650,6 +659,8 @@ def backend_key(*arrays: Any) -> str:
     pending = list(arrays)
     while pending:
         x = pending.pop()
+        if x is None or type(x) in (int, float, bool, complex, str, bytes):
+            continue
         if isinstance(x, (tuple, list)):
             pending.extend(x)
         elif isinstance(x, dict):
@@ -680,14 +691,14 @@ def backend_key(*arrays: Any) -> str:
     family = next(iter(families)) if families else _default_backend()
     if family == "jax":
         _ensure_jax()
-    if family not in _backends and family not in ("torch", "numpy"):
+    if family not in ("torch", "numpy") and family not in _backends:
         raise Unsupported(f"No backend for {family} arrays")
     return family
 
 
 def backend_of(*arrays: Any) -> Backend:
     """The backend of these arrays. Mixing backends is an error."""
-    if arrays and _selected.get() is None and "torch" in _backends:
+    if arrays and not dynamo_compiling() and _selected.get() is None and "torch" in _backends:
         torch_mod = modules.get("torch")
         if torch_mod is not None:
             tensor_cls = torch_mod.Tensor

@@ -455,15 +455,37 @@ def test_online_gaussian_compiled_jvp_and_subsequent_plain_jvp(compiler):
 def test_opaque_slot_cache_is_bounded_for_distinct_limits():
     from structax.backends import torch as stx_torch
 
-    limit = stx_torch._OPAQUE_INSTANCE_LIMIT
+    cov = torch.eye(3, dtype=torch.float64) * 2.0
+    mean = torch.tensor([0.1, -0.2, 0.3], dtype=torch.float64)
+    prior = Gaussian.from_covariance(stx.dense(cov, stx.positive_definite), mean=mean)
+    state = prior.online()
+
+    warmed = torch.compile(
+        lambda x: state.mean() + x,
+        fullgraph=True,
+        backend="eager",
+        isolate_recompiles=True,
+    )
+    probe = torch.tensor([0.5, -0.25, 1.0], dtype=torch.float64)
+    expected = state.mean() + probe
+    torch.testing.assert_close(warmed(probe), expected, rtol=1e-6, atol=1e-6)
+
+    # Pin 265 distinct Limits instances; existing live compiled graphs must NOT lose
+    # their opaque slots or fail on reuse.
     first_slot = stx_torch._pin_opaque_raw(stx.Limits(max_dense_entries=900_000))
-    repeated_slot = stx_torch._pin_opaque_raw(stx.Limits(max_dense_entries=900_000))
-    assert repeated_slot == first_slot
-    for offset in range(1, limit + 32):
-        stx_torch._pin_opaque_raw(stx.Limits(max_dense_entries=900_000 + offset))
-    assert len(stx_torch._opaque_lru) <= limit
-    assert len(stx_torch._opaque_ids) <= limit
-    assert len(stx_torch._opaque_eq) <= limit
+    for offset in range(1, 266):
+        lim = stx.Limits(max_dense_entries=900_000 + offset)
+        layout = stx_torch._layout_domain(lim, [])
+        assert stx_torch._restore_domain(layout, ()) == lim
+    assert hasattr(stx_torch._opaque_box, first_slot)
+
+    reused = warmed(probe)
+    torch.testing.assert_close(reused, expected, rtol=1e-6, atol=1e-6)
+
+    # After torch._dynamo.reset() discards compiled graphs, old instance slots are
+    # purged on the next pin so repeated distinct Limits cannot leak across resets.
+    torch._dynamo.reset()
+    stx_torch._pin_opaque_raw(stx.Limits(max_dense_entries=999_999))
     assert not hasattr(stx_torch._opaque_box, first_slot)
 
 
@@ -487,3 +509,145 @@ def test_online_filter_fullgraph_step_predict_update_and_recover(compiler):
     if compiler == "eager":
         _assert_single_graph(run, (y1, y2, y_bad))
     _assert_fullgraph_parity(run, (y1, y2, y_bad), compiler)
+
+
+@pytest.mark.parametrize("compiler", _COMPILERS)
+def test_gaussian_condition_predict_and_online_predict_fullgraph(compiler):
+    cov = torch.tensor([[2.0, 0.3], [0.3, 1.5]], dtype=torch.float64, requires_grad=True)
+    mean = torch.tensor([0.1, -0.2], dtype=torch.float64, requires_grad=True)
+    h_mat = torch.tensor([[1.0, 0.5]], dtype=torch.float64, requires_grad=True)
+    y = torch.tensor([0.4], dtype=torch.float64, requires_grad=True)
+    r_mat = torch.tensor([[0.2]], dtype=torch.float64, requires_grad=True)
+    f_mat = torch.tensor([[0.9, 0.1], [0.0, 0.85]], dtype=torch.float64, requires_grad=True)
+    q_mat = torch.tensor([[0.15, 0.02], [0.02, 0.12]], dtype=torch.float64, requires_grad=True)
+    x_eval = torch.tensor([0.2, -0.1], dtype=torch.float64, requires_grad=True)
+
+    def run(c, m, h, obs, r, f, q, x):
+        g = Gaussian.from_covariance(stx.dense(c, stx.positive_definite), mean=m)
+        g_cond = g.condition(stx.dense(h), obs, noise=stx.dense(r, stx.positive_definite))
+        g_pred = g_cond.predict(stx.dense(f), noise=stx.dense(q, stx.positive_definite))
+        online = g.online()
+        online_pred = online.predict(stx.dense(f), noise=stx.dense(q, stx.positive_definite))
+        online_post = online_pred.condition(
+            stx.dense(h), obs, noise=stx.dense(r, stx.positive_definite)
+        )
+        return (
+            g_cond.mean(),
+            g_pred.mean(),
+            g_pred.log_prob(x),
+            online_pred.mean(),
+            online_post.mean(),
+            online_post.log_prob(x),
+        )
+
+    args = (cov, mean, h_mat, y, r_mat, f_mat, q_mat, x_eval)
+    if compiler == "eager":
+        _assert_single_graph(run, args)
+    _assert_fullgraph_parity(run, args, compiler)
+
+
+@pytest.mark.parametrize("compiler", _COMPILERS)
+def test_compiled_jvp_filter_online_filter_and_gaussian_log_prob(compiler):
+    f, q, h, r, y, _ = _ssm_matrices()
+    model = LinearGaussianStateSpace(f.detach(), q.detach(), h.detach(), r.detach())
+    y0 = y.detach()
+    ty = torch.ones_like(y0)
+
+    def filter_ll(obs):
+        return model.filter(obs).log_likelihood
+
+    def online_filter_ll(obs):
+        state = model.online()
+        state = state.step(obs[0])
+        state = state.predict().update(obs[1])
+        return state.log_likelihood
+
+    cov = torch.tensor([[2.0, 0.3], [0.3, 1.5]], dtype=torch.float64)
+    mean = torch.tensor([0.1, -0.2], dtype=torch.float64)
+    dist = Gaussian.from_covariance(stx.dense(cov, stx.positive_definite), mean=mean)
+    x0 = torch.tensor([0.5, -0.3], dtype=torch.float64)
+    tx = torch.ones_like(x0)
+
+    def gaussian_lp(x):
+        return dist.log_prob(x)
+
+    for fn, point, tangent in (
+        (filter_ll, y0, ty),
+        (online_filter_ll, y0, ty),
+        (gaussian_lp, x0, tx),
+    ):
+        ref_primal, ref_tangent = torch.func.jvp(fn, (point,), (tangent,))
+        compiled_jvp = torch.compile(
+            lambda p, t, _fn=fn: torch.func.jvp(_fn, (p,), (t,)),
+            fullgraph=True,
+            backend=compiler,
+            isolate_recompiles=True,
+        )
+        primal, out_tangent = compiled_jvp(point, tangent)
+        torch.testing.assert_close(primal, ref_primal, rtol=1e-6, atol=1e-6)
+        torch.testing.assert_close(out_tangent, ref_tangent, rtol=1e-6, atol=1e-6)
+
+        # Plain torch.func.jvp must remain intact in the same process.
+        plain_primal, plain_tangent = torch.func.jvp(fn, (point,), (tangent,))
+        torch.testing.assert_close(plain_primal, ref_primal, rtol=1e-6, atol=1e-6)
+        torch.testing.assert_close(plain_tangent, ref_tangent, rtol=1e-6, atol=1e-6)
+
+
+def test_cold_start_grad_jvp_and_state_space_construction_fullgraph():
+    grad_jvp_script = """
+import torch
+import structax as stx
+from structax.distributions import Gaussian
+
+h = stx.identity(2)
+y = torch.ones(2, dtype=torch.float64)
+state = Gaussian.from_precision(
+    stx.diag(torch.ones(2, dtype=torch.float64), stx.positive_definite)
+).online(observation_like=h)
+
+def objective(w):
+    return state.condition(h, y, noise_precision=w).variance().sum()
+
+w = torch.tensor([1.0, 2.0], dtype=torch.float64)
+t = torch.ones_like(w)
+ref_g = torch.func.grad(objective)(w)
+ref_p, ref_t = torch.func.jvp(objective, (w,), (t,))
+
+cg = torch.compile(torch.func.grad(objective), fullgraph=True, backend="aot_eager")
+cj = torch.compile(
+    lambda w_, t_: torch.func.jvp(objective, (w_,), (t_,)),
+    fullgraph=True,
+    backend="aot_eager",
+)
+torch.testing.assert_close(cg(w), ref_g, rtol=1e-6, atol=1e-6)
+p, dt = cj(w, t)
+torch.testing.assert_close(p, ref_p, rtol=1e-6, atol=1e-6)
+torch.testing.assert_close(dt, ref_t, rtol=1e-6, atol=1e-6)
+"""
+    ssm_script = """
+import torch
+from structax.state_space import LinearGaussianStateSpace
+
+f = torch.tensor([[0.9, 0.1], [0.0, 0.85]], dtype=torch.float64)
+q = torch.tensor([[0.2, 0.02], [0.02, 0.15]], dtype=torch.float64)
+h = torch.tensor([[1.0, -0.3]], dtype=torch.float64)
+r = torch.tensor([[0.25]], dtype=torch.float64)
+y = torch.tensor([[0.5], [-0.2], [0.3]], dtype=torch.float64)
+
+def run(f_, q_, h_, r_, y_):
+    model = LinearGaussianStateSpace(f_, q_, h_, r_)
+    return model.filter(y_).log_likelihood
+
+compiled = torch.compile(run, fullgraph=True, backend="eager")
+first = compiled(f, q, h, r, y)
+ref = run(f, q, h, r, y)
+torch.testing.assert_close(first, ref, rtol=1e-6, atol=1e-6)
+"""
+    for script in (grad_jvp_script, ssm_script):
+        proc = subprocess.run(
+            [sys.executable, "-c", script],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0, f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
