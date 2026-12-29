@@ -3845,6 +3845,26 @@ def test_resolution_limit_keeps_its_rounding(backend, dtype):
         assert reported.status == stx.Status.UNRESOLVED
 
 
+@pytest.mark.parametrize(
+    "h,w,spread,expected",
+    [
+        (1e24, 1e-36, 1e-6, stx.Status.OK),
+        (1e-24, 1e36, 1e16, stx.Status.UNRESOLVED),
+    ],
+)
+def test_compiled_metric_survives_a_constant_weight(dtype, h, w, spread, expected):
+    """|h|² overflows or vanishes in float32, though √w h and the metric are ordinary numbers."""
+    weight, ok = jnp.asarray([w], dtype), jnp.zeros((), jnp.int32)
+    root, design = jnp.asarray([[spread]], dtype), jnp.asarray([[h]], dtype)
+    assert block_resolution(root, design, weight, ok) == expected
+
+    @jax.jit
+    def verdict(root, design, status):
+        return block_resolution(root, design, weight, status)
+
+    assert verdict(root, design, ok) == expected
+
+
 @pytest.mark.parametrize("bad", [np.inf, -np.inf, np.nan, "large"])
 @pytest.mark.parametrize("observed", [True, False])
 def test_resolved_root_is_finite(backend, dtype, bad, observed):

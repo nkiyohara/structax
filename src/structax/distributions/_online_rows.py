@@ -495,6 +495,9 @@ def block_resolution(
     w_root = k.sqrt(stop_gradient(weight))
     if weight_exp is not None:
         w_root = k.ldexp(w_root, weight_exp // 2)
-    precision = k.sum(k.abs(w_root[:, None] * stop_gradient(design)) ** 2, axis=0)
+    # The mask also keeps a compiler from regrouping the square as w |h|², which can
+    # overflow or vanish when the weight is a constant.
+    weighted = gate.sanitize(w_root[:, None] * stop_gradient(design))
+    precision = k.sum(k.abs(weighted) ** 2, axis=0)
     limit = np.finfo(canonical_dtype(variance)).eps ** -0.5
     return gate.require(~gate.ok | k.all(precision * variance <= limit)).status
