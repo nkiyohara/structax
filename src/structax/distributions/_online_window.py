@@ -11,15 +11,15 @@ import numpy as np
 from .. import kernels as k
 from .._domain import eye_like, pd_status, stop_gradient
 from ..api import results
-from ..backends import array_dtype, backend_of, register_kinds
+from ..backends import array_dtype, backend_of, native_backend_of, register_kinds
 from ..fields import PyTreeNode
 from ..kernels.safe_math import Gate
-from ..operators import Operator, dense, guard_operator
+from ..operators import Operator, guard_operator, low_rank
 from ..operators.helpers import checked_index_data
-from ..properties import hermitian
+from ..properties import assume, positive_definite
 from ..queries import apply, working_precision
 from ..result import Status
-from ._common import _adjoint, _worst
+from ._common import _adjoint, _columns, _connect, _restore_batch, _result, _shift_columns, _worst
 from ._online_noise import (
     DiagonalWhitener,
     _cast,
@@ -36,7 +36,8 @@ class Window(PyTreeNode):
     """Prior moments and scaled observations in slot order.
 
     Rows from a correlated update retain their noise covariance after row
-    scaling. The covariance correction is projectionᴴ @ middle @ projection.
+    scaling. The covariance correction uses matched Cholesky factors for
+    positive weights and a residual update for zero precision derivatives.
     """
 
     covariance: Operator
@@ -47,8 +48,9 @@ class Window(PyTreeNode):
     weight: Any
     correlation: Any
     active: Any
-    projection: Any
-    middle: Any
+    root: Any
+    residual: Any
+    reference_mean: Any
     variance: Any
 
 
@@ -60,11 +62,11 @@ def _storage(size: int, shape: tuple[int, ...]) -> Storage:
     n = shape[0]
     return Storage(
         (
-            Slot({"rows": Buffer((size, n))}, copies=6),
+            Slot({"rows": Buffer((size, n))}, copies=8),
             Slot({"targets": Buffer((size, *shape[1:]))}, copies=3),
             Slot({"weight": Buffer((size,))}, copies=2),
             Slot({"capacitance": Buffer((size, size), formed=True)}, copies=6),
-            Slot({"mean": Buffer(shape)}, copies=2),
+            Slot({"mean": Buffer(shape)}, copies=3),
             Slot({"variance": Buffer((n,))}, copies=2),
             Slot({"status": Buffer(())}),
         ),
@@ -97,7 +99,8 @@ def initialize(cls, prior, size):
         eye_like(size, location),
         k.zeros((size,), dtype=np.bool_, like=location),
         design,
-        k.zeros((size, size), dtype=dtype, like=location),
+        design,
+        location,
         spread,
     )
     return cls(
@@ -159,18 +162,19 @@ def _block(state, observation, y, noise, noise_precision, gate):
         lambda name, value: value,
     )
     gate = rows.gate
-    # Normalize positive weights, preserving the defining linear dependence
-    # on precision at zero.
-    positive = rows.weight > 0
-    weight = k.where(positive, 1, rows.weight)
-    if scale is None:
-        scale = k.sqrt(k.where(positive, rows.weight, 1))
-        if variance:
-            # The reciprocal VJP squares the inverse scale. Mask subnormal
-            # variances first, even when recover will send a zero cotangent.
-            tiny = float(np.finfo(array_dtype(rows.weight)).tiny)
-            scale, gate = gate.check(scale, k.all(rows.weight >= tiny), fallback=1)
-            scale = 1 / scale
+    weight = k.ones((m,), dtype=rows.weight.dtype, like=like)
+    if variance:
+        # The reciprocal VJP squares the inverse scale. Mask subnormal
+        # variances first, even when recover will send a zero cotangent.
+        tiny = float(np.finfo(array_dtype(rows.weight)).tiny)
+        safe, gate = gate.check(rows.weight, k.all(rows.weight >= tiny), fallback=1)
+        scale = 1 / k.sqrt(safe)
+    elif scale is None:
+        # Absorb the value of positive precision into the rows, but keep
+        # its variation linear in weight. No square root is taken at zero.
+        reference = stop_gradient(k.where(rows.weight > 0, rows.weight, 1))
+        weight = rows.weight / reference
+        scale = k.sqrt(reference)
     scale, gate = gate.check_finite(scale)
     design, gate = gate.check_finite(rows.design * scale[:, None])
     targets, gate = gate.check_finite(rows.observed * _rows(scale, rows.observed))
@@ -276,31 +280,37 @@ def _rebuild(state, window: Window, gate: Gate, storage: Storage):
         verify_residuals=state.verify_residuals,
     )
     projection, gate = gate.merge(_worst(applied.status)).check_finite(_adjoint(applied.value))
-    # With B = H C and W = diag(weight), solve (I + W B Hᴴ) M = W.
+    positive = window.weight > 0
+    # With B = H C and W = diag(weight), solve (I + W B Hᴴ) A = W B.
     # Keeping W on one side gives the finite derivative at zero precision.
     weighted = window.weight[:, None] * projection
     system = storage.hold("capacitance", eye + weighted @ _adjoint(design))
     # Zero weights give identity rows. Only the positive principal block
     # needs a definiteness check before the differentiable solve.
-    positive = window.weight > 0
-    symmetric = k.where(positive[:, None] & positive[None, :], system, eye)
+    measured = k.where(positive[:, None], design, 0)
+    basis = k.where(positive[:, None], projection, 0)
+    symmetric = eye + basis @ _adjoint(measured)
     gate = gate.require_finite(system).require(pd_status(symmetric) == 0)
     solve = backend_of(system).kernels["solve_checked"]
-    middle, solved = solve(
-        gate.sanitize(system, fallback=eye), gate.sanitize(window.weight[:, None] * eye)
-    )
-    middle, gate = gate.check(middle, solved)
-    # Remove solve roundoff so Bᴴ M B is explicitly Hermitian for complex priors.
-    middle = (middle + _adjoint(middle)) * 0.5
-    gain, gate = gate.check_finite(middle @ projection)
+    gain, solved = solve(gate.sanitize(system, fallback=eye), gate.sanitize(weighted))
+    gain, gate = gate.check(gain, solved)
+    # Positive weights are normalized to one. Their matched Cholesky factors
+    # preserve Hermiticity without multiplying by an explicit inverse.
+    lower = k.cholesky(gate.sanitize(symmetric, fallback=eye))
+    root = k.solve_triangular(lower, gate.sanitize(basis), lower=True)
+    root, gate = gate.check_finite(root)
     innovation, gate = gate.check_finite(targets - design @ window.location)
+    # Reference posterior at fixed precision. Its projected covariance D
+    # and mean allow exact likelihood reweighting, even at zero precision.
+    residual, gate = gate.check_finite(projection - (design @ _adjoint(root)) @ root)
+    offset = k.solve_triangular(lower, gate.sanitize(innovation), lower=True)
+    reference_mean, gate = gate.check_finite(window.location + _adjoint(root) @ offset)
     location, gate = gate.check_finite(window.location + _adjoint(gain) @ innovation)
     variance = window.spread - k.sum(k.real(k.conj(projection) * gain), axis=0)
     variance, gate = gate.check_finite(variance)
     # Same half-precision resolution criterion as noisy batch conditioning.
     # Every positive weight is already absorbed in the scaled design.
-    measured = k.where(positive[:, None], stop_gradient(design), 0)
-    precision = k.sum(k.abs(measured) ** 2, axis=0)
+    precision = k.sum(k.abs(stop_gradient(measured)) ** 2, axis=0)
     limit = np.finfo(array_dtype(variance)).eps ** -0.5
     # Also bound the digits lost in prior minus correction. Compare without
     # dividing by a possibly zero or negative posterior variance.
@@ -309,8 +319,9 @@ def _rebuild(state, window: Window, gate: Gate, storage: Storage):
     gate = gate.require(k.all(resolved & (precision * post <= limit)))
     updated = replace(
         window,
-        projection=storage.hold("rows", projection),
-        middle=storage.hold("capacitance", middle),
+        root=storage.hold("rows", root),
+        residual=storage.hold("rows", residual),
+        reference_mean=storage.hold("mean", reference_mean),
         variance=storage.hold("variance", variance),
     )
     return replace(
@@ -321,16 +332,88 @@ def _rebuild(state, window: Window, gate: Gate, storage: Storage):
     )
 
 
-def as_gaussian(state):
-    window = state._factor
-    rows = dense(window.projection)
-    covariance = window.covariance - rows.H @ dense(window.middle, hermitian) @ rows
+def checked(answer, state):
+    """Keep the ordinary array derivative on success, including higher orders."""
+    ok = answer.status == 0
+    xp = native_backend_of(ok)
+
+    def guarded():
+        return _connect(answer.value, ok, state)
+
+    value = guarded() if xp.is_compiling() else xp.cond(k.all(ok), lambda: answer.value, guarded)
+    return replace(answer, value=value)
+
+
+def _law(state, covariance, mean):
     return state._law.from_covariance(
         guard_operator(covariance, state.status),
-        mean=state.mean.results(),
+        mean=mean,
         limits=state.limits,
         rules=state._rules,
         errors=state.errors,
         event_axis=state.event_axis,
         verify_residuals=state.verify_residuals,
     )
+
+
+def _reweight(state):
+    """A precision change dW about the Cholesky posterior, zero in value.
+
+    D = H C_post. Keeping dW linear gives the exact derivatives of the
+    likelihood and covariance without differentiating sqrt(w) at zero.
+    """
+    window = state._factor
+    gate = Gate.start(state.status)
+    change = gate.sanitize(window.weight - stop_gradient(window.weight))
+    eye = eye_like(change.shape[0], window.design)
+    lower = k.cholesky(gate.sanitize(window.correlation, fallback=eye))
+    design = k.solve_triangular(lower, gate.sanitize(window.design), lower=True)
+    system = eye + (change[:, None] * window.residual) @ _adjoint(design)
+    return change, lower, design, system
+
+
+def log_prob(state, x, event_axis):
+    window = state._factor
+    if not native_backend_of(window.weight).is_differentiated(window.weight):
+        return as_gaussian(state).log_prob.results(x, event_axis=event_axis)
+
+    # Evaluate the matched-factor density at the reference precision. The
+    # log likelihood ratio for dW is zero in value and carries its derivatives.
+    covariance = window.covariance - low_rank(_adjoint(window.root))
+    reference = _law(state, covariance, window.reference_mean)
+    answer = reference.log_prob.results(x, event_axis=event_axis)
+    change, lower, design, system = _reweight(state)
+    targets = k.solve_triangular(lower, window.targets, lower=True)
+    axis = state.event_axis if event_axis is None else event_axis
+    columns, batch = _columns(x, window.location.shape[0], axis)
+    dtype = working_precision(window.covariance, window.design, columns)
+    predicted = k.astype(design, dtype=dtype) @ k.astype(columns, dtype=dtype)
+    residual = _shift_columns(targets, predicted, batch) - predicted
+    error = k.sum(k.real(k.conj(residual) * _rows(change, residual) * residual), axis=0)
+    # The normalizer uses the two innovation vectors before and after
+    # reweighting, since (I + H C_post Hᴴ dW) after = before.
+    before = targets - design @ window.reference_mean
+    after = targets - design @ state._rhs
+    quadratic = k.sum(k.real(k.conj(before) * _rows(change, before) * after), axis=0)
+    _, logdet = k.slogdet(system)
+    if quadratic.ndim and len(batch) > 1:
+        quadratic = k.reshape(quadratic, shape=(batch[0], *((1,) * (len(batch) - 1))))
+    factor = 1 if array_dtype(predicted).kind == "c" else 0.5
+    value = answer.value + factor * (logdet + quadratic - _restore_batch(error, batch))
+    return checked(_result(value, answer), state)
+
+
+def as_gaussian(state):
+    window = state._factor
+    base = window.covariance
+    if native_backend_of(window.weight).is_differentiated(window.weight):
+        change, _, _, system = _reweight(state)
+        solve = backend_of(system).kernels["solve_checked"]
+        gain, valid = solve(system, change[:, None] * window.residual)
+        # The correction is zero in value, so the prior retains its PD promise.
+        correction = low_rank(_adjoint(window.residual), _adjoint(gain))
+        base = guard_operator(
+            assume(base - correction, positive_definite),
+            Gate.start(state.status).require(valid).status,
+        )
+    return _law(state, base - low_rank(_adjoint(window.root)), state.mean.results())

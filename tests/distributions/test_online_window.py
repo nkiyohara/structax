@@ -385,3 +385,63 @@ def test_window_limit_hint():
     with pytest.raises(stx.PlanningError, match="max_observations=") as exc:
         prior.online(max_observations=3)
     assert "observation_like=" not in str(exc.value)
+
+
+def test_repeated_row_density(backend):
+    def a(x):
+        return backend.array(np.asarray(x, dtype=np.float32))
+
+    h = np.array([[1.0, 2.0, 3.0], [1.0, 2.0, 3.0]])
+    y = np.array([1.0, 1.1])
+    noise = 0.005
+    prior = Gaussian.from_covariance(
+        stx.diag(a(np.ones(3))), limits=stx.Limits(max_dense_entries=4)
+    )
+    state = prior.online(max_observations=2).condition(stx.dense(a(h)), a(y), noise=noise)
+    # Dense information equations in float64 avoid subtracting near-equal terms.
+    precision = np.eye(3) + h.T @ h / noise
+    mean = np.linalg.solve(precision, h.T @ y / noise)
+    density = 0.5 * (
+        np.linalg.slogdet(precision)[1] - mean @ precision @ mean - 3 * np.log(2 * np.pi)
+    )
+    assert state.ok
+    check(state.mean(), mean)
+    check(state.variance(), np.linalg.inv(precision).diagonal())
+    answer = state.log_prob.results(a(np.zeros(3)))
+    assert answer.status == stx.Status.OK
+    assert_close(answer.value, density, rtol=0, atol=0.1)
+
+
+def test_zero_precision_window_hessian(autodiff_backend):
+    def a(x):
+        return autodiff_backend.array(np.asarray(x, dtype=np.float64))
+
+    prior = Gaussian.from_covariance(
+        stx.diag(a(np.ones(3))), limits=stx.Limits(max_dense_entries=4)
+    )
+    row = stx.dense(a([[1, 0, 0]]))
+    initial = prior.online(max_observations=2).condition(row, a([1]), noise=1.0)
+    origin = a(np.zeros(3))
+
+    def update(w):
+        return initial.condition(row, a([3]), noise_precision=w)
+
+    def loss(w):
+        trial = update(w)
+        return trial.mean().sum() + trial.variance().sum() + trial.log_prob(origin)
+
+    # The observed coordinate has precision 2+w and information 1+3w.
+    # Its contribution is (b + 1 - b²/2)/p + log(p)/2 up to a constant.
+    if autodiff_backend.name == "jax":
+        grad = jax.grad
+        hessian = jax.hessian(loss)
+    else:
+        import torch
+
+        grad = torch.func.grad
+        hessian = torch.func.hessian(loss)
+    check(grad(loss)(a(0)), -0.125)
+    check(hessian(a(0)), -4.25)
+    check(grad(lambda w: update(w).as_gaussian().variance().sum())(a(0)), -0.25)
+    check(grad(loss)(a(1)), -2.5)
+    check(hessian(a(1)), -23 / 18)

@@ -388,6 +388,8 @@ class OnlineGaussian(PyTreeNode):
 
     def _answer(self, value):
         answer = _result(value, status=self.status)
+        if self._kind == "window":
+            return window.checked(answer, self)
         return replace(answer, value=_connect(answer.value, answer.status == 0, self))
 
     @domain_function
@@ -445,6 +447,8 @@ class OnlineGaussian(PyTreeNode):
         `UNRESOLVED` if a fixed set of probes finds the loss. The probes can miss
         a direction that is nearly orthogonal to all of them.
         """
+        if self._kind == "window":
+            return window.log_prob(self, x, event_axis)
         law = self.as_gaussian()
         if self._kind != "dense":
             return law.log_prob.results(x, event_axis=event_axis)
