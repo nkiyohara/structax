@@ -2027,6 +2027,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#streaming-state-space-inference" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Streaming state-space inference
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#rule-eligibility" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2982,6 +2993,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#streaming-state-space-inference" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Streaming state-space inference
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#rule-eligibility" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -3134,6 +3156,13 @@
 
 
 <h1 id="migrating-to-structax-v070">Migrating to Structax v0.7.0<a class="headerlink" href="#migrating-to-structax-v070" title="Permanent link">&para;</a></h1>
+<h2 id="streaming-state-space-inference">Streaming state-space inference<a class="headerlink" href="#streaming-state-space-inference" title="Permanent link">&para;</a></h2>
+<p>Existing calls to <code>model.filter(y)</code> are unchanged. To consume observations
+incrementally, start with <code>state = model.online()</code> and assign
+<code>state = state.step(row)</code> for each row. Use <code>model.online(length=T)</code> when
+only transition-side arrays vary over time. Import <code>OnlineFilter</code> from
+<code>structax.state_space</code> for type annotations. See
+<a href="../state-space-and-control/#filtering-one-observation-at-a-time">Filtering one observation at a time</a>.</p>
 <h2 id="rule-eligibility">Rule eligibility<a class="headerlink" href="#rule-eligibility" title="Permanent link">&para;</a></h2>
 <p>A <code>reduction</code> that extracts a diagonal by applying an operator to basis vectors
 should declare <code>columnwise_diagonal=True</code>. Automatic preconditioner factories
