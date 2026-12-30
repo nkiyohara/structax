@@ -71,8 +71,11 @@ declared property supplies missing stability. Each column also requires
 `Status.OK`, finite inputs and output, and the correct output shape and dtype.
 
 For a positive definite declaration, the checker rejects contradictions
-such as asymmetric leaf entries or a nonpositive diagonal. These checks
-also apply through inversion. A declared positive definite scaled inverse
+such as asymmetric leaf entries or a known nonpositive diagonal entry.
+It combines exact diagonals through weighted sums, Kronecker products and
+block diagonals of square factors. For a general matrix product the diagonal
+remains unknown. The checker never probes basis vectors to recover it.
+These checks also apply through inversion. A declared positive definite scaled inverse
 requires a positive scale. Passing these checks does not establish positive
 definiteness. An action can still be bounded when the diagonal margins
 are inconclusive, and a shift can establish stability for a solve.

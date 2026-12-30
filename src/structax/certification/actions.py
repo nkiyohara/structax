@@ -77,7 +77,7 @@ class Work:
 
 @dataclass(frozen=True)
 class Action:
-    """Bounds on the norm, least singular value and symmetric part of one map."""
+    """Stability bounds and, when available, the exact diagonal of a square map."""
 
     rows: int
     cols: int
@@ -86,6 +86,7 @@ class Action:
     singular: Dyadic
     coercivity: Dyadic
     symmetric: bool
+    diagonal: Vector | None = None
 
 
 def decode(array: np.ndarray) -> Vector:
@@ -126,18 +127,16 @@ def _leaf(op: Operator, work: Work, declared_pd: bool) -> Action:
     if type(op) is Identity or type(op) is Zero:
         work.dtypes.add(op.scalar_type)
     if type(op) is Identity:
-        return Action(m, n, lambda x: x, _ONE, _ONE, _ONE, True)
+        return Action(m, n, lambda x: x, _ONE, _ONE, _ONE, True, (_ONE,) * n)
     if type(op) is Diagonal:
         diagonal = decode(work.entries(op.values))
-        if declared_pd and min(diagonal).man <= 0:
-            raise ValueError("Positive definiteness contradicts the diagonal")
 
         def scale(x: Vector) -> Vector:
             work.spend(n)
             return tuple(d * v for d, v in zip(diagonal, x, strict=True))
 
         sizes = tuple(map(abs, diagonal))
-        return Action(m, n, scale, max(sizes), min(sizes), min(diagonal), True)
+        return Action(m, n, scale, max(sizes), min(sizes), min(diagonal), True, diagonal)
     rows: list[dict[int, Dyadic]] = [{} for _ in range(m)]
     transpose = getattr(op, "orientation", "plain") in ("transpose", "adjoint")
     for i, j, value in _entries(op, work):
@@ -158,19 +157,18 @@ def _leaf(op: Operator, work: Work, declared_pd: bool) -> Action:
     symmetric = m == n and all(
         rows[j].get(i, _ZERO) == value for i, row in enumerate(rows) for j, value in row.items()
     )
-    if declared_pd:
-        # Necessary conditions only. Passing them adds no stability evidence.
-        if not symmetric or any(row.get(i, _ZERO).man <= 0 for i, row in enumerate(rows)):
-            raise ValueError("Positive definiteness contradicts the matrix entries")
-        for i, row in enumerate(rows):
-            for j, value in row.items():
-                if i < j and row[i] * rows[j][j] <= value * value:
-                    raise ValueError("Positive definiteness contradicts a principal minor")
+    if declared_pd and not symmetric:
+        raise ValueError("Positive definiteness contradicts the matrix entries")
     singular, coercivity = _ZERO, -norm
+    entries = None
     if m == n:
+        entries = tuple(row.get(i, _ZERO) for i, row in enumerate(rows))
         margins = []
-        for i, row in enumerate(rows):
-            d = row.get(i, _ZERO)
+        for i, d in enumerate(entries):
+            if declared_pd:
+                for j, value in rows[i].items():
+                    if i < j and d * entries[j] <= value * value:
+                        raise ValueError("Positive definiteness contradicts a principal minor")
             radius = (left[i] + right[i]) * Dyadic(1, -1) - abs(d)
             margins.append((abs(d) - radius, d - radius))
         singular = max(_ZERO, min(s for s, _ in margins))
@@ -182,7 +180,7 @@ def _leaf(op: Operator, work: Work, declared_pd: bool) -> Action:
         work.spend(count + m)
         return tuple(total(times(v, x[j]) for j, v in row.items()) for row in rows)
 
-    return Action(m, n, apply, norm, singular, coercivity, symmetric)
+    return Action(m, n, apply, norm, singular, coercivity, symmetric, entries)
 
 
 def weight(value: object, work: Work) -> Dyadic:
@@ -193,6 +191,11 @@ def weight(value: object, work: Work) -> Dyadic:
         return scalar
     # Python literals are weak and contribute no width to the action dtype.
     return Dyadic.of(value if type(value) in (int, float) else work.entries(value)[()])
+
+
+def _diagonals(parts: tuple[Action, ...]) -> tuple[Vector, ...] | None:
+    diagonals = tuple(a.diagonal for a in parts if a.diagonal is not None)
+    return diagonals if len(diagonals) == len(parts) else None
 
 
 def _sum(op: Sum, work: Work) -> Action:
@@ -216,7 +219,15 @@ def _sum(op: Sum, work: Work) -> Action:
                 result[i] += w * value
         return tuple(result)
 
-    return Action(m, n, apply, norm, singular, coercivity, all(a.symmetric for a in terms))
+    diagonal = None
+    if (diagonals := _diagonals(terms)) is not None:
+        work.spend(n * len(parts))
+        diagonal = tuple(
+            total(times(w, d) for w, d in zip(weights, values, strict=True))
+            for values in zip(*diagonals, strict=True)
+        )
+    symmetric = all(a.symmetric for a in terms)
+    return Action(m, n, apply, norm, singular, coercivity, symmetric, diagonal)
 
 
 def _kron(a: Action, b: Action, work: Work) -> Action:
@@ -233,6 +244,11 @@ def _kron(a: Action, b: Action, work: Work) -> Action:
     coercivity = -norm
     if symmetric and min(a.coercivity, b.coercivity) >= _ZERO:
         coercivity = a.coercivity * b.coercivity
+    diagonal = None
+    if (diagonals := _diagonals((a, b))) is not None:
+        work.spend(a.rows * b.rows)
+        left, right = diagonals
+        diagonal = tuple(x * y for x in left for y in right)
     return Action(
         a.rows * b.rows,
         a.cols * b.cols,
@@ -241,6 +257,7 @@ def _kron(a: Action, b: Action, work: Work) -> Action:
         a.singular * b.singular,
         coercivity,
         symmetric,
+        diagonal,
     )
 
 
@@ -264,6 +281,10 @@ def _compose(
                 start += a.cols
             return tuple(out)
 
+        diagonal = None
+        if (diagonals := _diagonals(parts)) is not None:
+            work.spend(n)
+            diagonal = tuple(d for values in diagonals for d in values)
         return Action(
             m,
             n,
@@ -274,6 +295,7 @@ def _compose(
             if all(a.rows == a.cols for a in parts)
             else -max(a.norm for a in parts),
             all(a.symmetric for a in parts),
+            diagonal,
         )
 
     order = parts if inverse else parts[::-1]
@@ -316,15 +338,8 @@ def read(op: Operator, work: Work, *, inverse: bool = False, declared_pd: bool =
     elif type(op) is Sum:
         result = _sum(op, work)
     else:
-        return _leaf(op, work, declared_pd)
-    if declared_pd and type(op) is not BlockDiagonal and result.coercivity.man <= 0:
-        # Probe the composite diagonal without forming the matrix. A lower bound
-        # of zero or less on the symmetric part is not itself a contradiction.
-        basis = [_ZERO] * n
-        for i in range(n):
-            work.spend(n)
-            basis[i] = _ONE
-            if result.apply(tuple(basis))[i].man <= 0:
-                raise ValueError("Positive definiteness contradicts the diagonal")
-            basis[i] = _ZERO
+        result = _leaf(op, work, declared_pd)
+    # A known diagonal can contradict a declaration. It supplies no stability evidence.
+    if declared_pd and result.diagonal is not None and any(d.man <= 0 for d in result.diagonal):
+        raise ValueError("Positive definiteness contradicts the diagonal")
     return result

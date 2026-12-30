@@ -14,6 +14,7 @@ from support.denormals import flushed
 
 import structax as stx
 from structax.certification import Dyadic, TcbTier, check
+from structax.certification.actions import Work, read
 
 BOUND = stx.CertificationLevel.BOUND
 UNRESOLVED = stx.CertificationLevel.UNRESOLVED
@@ -191,10 +192,14 @@ def test_invalid_coefficient_even_with_a_promise(bad):
     assert report.level is UNRESOLVED and report.reason
 
 
+def _rbf(n):
+    x = np.linspace(0, 1, n)
+    return np.exp(-((x[:, None] - x) ** 2)) + 1e-6 * np.eye(n)
+
+
 @pytest.mark.parametrize("n,shift", [(30, 0), (6, 100)])
 def test_pd_declaration_does_not_require_diagonal_dominance(n, shift):
-    x = np.linspace(0, 1, n)
-    k = np.exp(-((x[:, None] - x) ** 2)) + 1e-6 * np.eye(n)
+    k = _rbf(n)
     b = np.arange(1.0, n + 1)
     with stx.use_backend("numpy"):
         op = stx.dense(k, stx.positive_definite)
@@ -248,6 +253,64 @@ def test_pd_contradictions_in_composites():
             r = stx.results(op @ x)
             assert stx.certify(op @ x, r).certified
             assert not stx.certify(stx.assume(op, stx.positive_definite) @ x, r).certified
+
+
+@pytest.mark.parametrize("case", ["shift", "kron", "band"])
+def test_declared_pd_action_with_default_budget(case):
+    with stx.use_backend("numpy"):
+        if case == "shift":
+            op = stx.dense(_rbf(200)) + 0.01 * stx.identity(200)
+        elif case == "kron":
+            k = stx.dense(_rbf(16))
+            op = stx.kron(k, k)
+        else:
+            band = np.ones(999)
+            op = 2 * stx.identity(1000) - stx.banded([band, band], [-1, 1])
+        b = np.ones(op.shape[1])
+        q = stx.apply(stx.assume(op, stx.positive_definite), b)
+        report = stx.certify(q, stx.results(q))
+        assert report.level is BOUND, report
+
+
+def test_declared_pd_product_solve_with_default_budget():
+    n = 256
+    lower = 2 * np.eye(n) + np.diag(np.full(n - 1, 0.25), -1)
+    y = np.ones(n)
+    b = lower @ (lower.T @ y)
+    with stx.use_backend("numpy"):
+        # Separate storage precludes recognizing a shared Gram factor.
+        op = stx.dense(lower) @ stx.dense(lower.T.copy())
+        q = stx.solve(stx.assume(op, stx.positive_definite), b)
+        report = stx.certify(q, _result(y), rtol=0)
+        assert report.level is BOUND, report
+        assert report.columns[0].forward.upper == 0
+
+
+def test_nested_composite_rejects_nonpositive_diagonal():
+    with stx.use_backend("numpy"):
+        d = stx.diag(np.array([3.0, 1.0]))
+        block = stx.block_diag(stx.diag(np.array([4.0])), stx.kron(d, d))
+        b = np.ones(5)
+        for shift in (0.5, 1.0, 1.5):
+            op = block - shift * stx.identity(5)
+            r = stx.results(op @ b)
+            assert stx.certify(op @ b, r).certified
+            q = stx.assume(op, stx.positive_definite) @ b
+            assert stx.certify(q, r).certified == (shift < 1)
+
+
+def test_exact_composite_diagonal_order_and_unknown_product():
+    with stx.use_backend("numpy"):
+        d = stx.diag(np.array([3.0, 5.0]))
+        a = stx.dense(np.diag([2.0, 7.0]))
+        op = stx.block_diag(stx.identity(1), stx.kron(d, a))
+        shift = 2.0**-60
+        diagonal = read(op - shift * stx.identity(5), Work(1000)).diagonal
+        assert [v.fraction for v in diagonal] == [
+            Fraction(x) - Fraction(shift) for x in (1, 6, 21, 10, 35)
+        ]
+        assert read(a @ d, Work(1000)).diagonal is None
+        assert read(a @ d + stx.identity(2), Work(1000)).diagonal is None
 
 
 @pytest.mark.parametrize("field", ["residual", "forward"])
