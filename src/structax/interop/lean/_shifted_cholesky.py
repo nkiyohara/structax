@@ -17,6 +17,17 @@ from typing import NamedTuple
 import numpy as np
 
 from ...backends import by_name
+from ...certification.budgets import SolveErrors
+from ...certification.dyadic import Dyadic, Pair
+from ...certification.dyadic import binary_format as _format
+from ...certification.dyadic import encloses as _encloses
+from ...certification.dyadic import quotient as _quotient
+from ...certification.dyadic import root as _root
+from ...certification.dyadic import squares as _squares
+from ...certification.dyadic import times as _times
+from ...certification.dyadic import words as _words
+from ...certification.enclosures import Verdict
+from ...certification.guarantees import Guarantee, TcbTier
 from ...checks import solve_tolerance
 from ...errors import Unsupported
 from ...ir import Output, Program, Value, run
@@ -26,28 +37,16 @@ from ...operators import Banded, Dense, Inverse
 from ...properties import positive_definite
 from ...queries import Apply
 from ._bounds import VerifiedRun, publish
-from ._budgets import SolveErrors
 from ._checked import _PRIMITIVES, _CheckedExecution, _ir_contract, checked_slots, require_live
 from ._dyadic import (
-    Dyadic,
     DyadicCertificate,
-    Pair,
     _claim,
-    _encloses,
-    _format,
     _largest,
-    _quotient,
-    _root,
     _row,
     _Solve,
-    _squares,
     _store,
     _Stored,
-    _times,
-    _words,
 )
-from ._enclosures import Verdict
-from ._guarantees import Guarantee, TcbTier
 from ._templates import checked_imports
 from ._tensor import _shape
 

@@ -116,6 +116,7 @@ jobs:
           checked=(
             src/structax/api/_objective.py
             src/structax/backends/{provenance,jax_provenance,torch_provenance,torch_capture}.py
+            src/structax/certification/*.py
             src/structax/interop/lean/*.py
             src/structax/planner/{differentiate,verification}.py
             src/structax/serialization/objectives.py

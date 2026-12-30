@@ -10,8 +10,9 @@ import pytest
 from support.denormals import flushed
 
 import structax as stx
+from structax.certification import rationals
 from structax.interop import lean
-from structax.interop.lean import _bounds, _checked, _rationals
+from structax.interop.lean import _bounds, _checked
 from structax.result import Status
 
 ROOT = Path(__file__).resolve().parents[2] / "lean"
@@ -385,20 +386,20 @@ def test_stored_words_give_exact_values_in_either_mode(dtype):
     expected = tuple(Fraction(float(x)) for x in values)
     table = np.stack([values, -values], axis=1)
     with flushed():
-        read = _rationals._fractions(values)
-        strided = _rationals._fractions(table[:, 1]), _rationals._fractions(values[::-2])
+        read = rationals.fractions(values)
+        strided = rationals.fractions(table[:, 1]), rationals.fractions(values[::-2])
     assert read == expected
     assert strided == (tuple(-x for x in expected), expected[::-2])
     with flushed():
-        assert _rationals._finite(table)
+        assert rationals.finite(table)
     for bad in (np.nan, -np.nan, np.inf, -np.inf):
         refused = np.array([0, bad], dtype)
-        assert not _rationals._finite(refused)
+        assert not rationals.finite(refused)
         with pytest.raises(ValueError, match="finite"):
-            _rationals._fractions(refused)
+            rationals.fractions(refused)
     for other in (np.int32, np.complex64, np.float16):
         with pytest.raises(TypeError, match="float32 or float64"):
-            _rationals._fractions(np.ones(2, other))
+            rationals.fractions(np.ones(2, other))
 
 
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])

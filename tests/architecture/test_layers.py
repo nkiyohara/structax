@@ -33,8 +33,9 @@ LAYERS = (
         ("api", "structure_suggestion", "serialization"),
         ("planner", "functions", "integrations", "preconditioning"),
     ),
-    (DOMAINS, ("api",)),
-    (("structures", "tensor_ops", "linalg", "facade"), ("api",)),
+    (("certification",), ("api",)),
+    (DOMAINS, ("certification",)),
+    (("structures", "tensor_ops", "linalg", "facade"), ("certification",)),
     (("structax",), ("structures", "tensor_ops", "linalg", "facade", *DOMAINS)),
 )
 LEAN = "structax.interop.lean"
@@ -324,6 +325,20 @@ def test_lazy_loader_is_the_visible_lean_reference():
 @pytest.mark.parametrize(
     "check,source,target,allowed,forbidden",
     [
+        (
+            test_structax_imports_follow_the_layers,
+            "structax.api.entry",
+            "structax.certification.budgets",
+            "import structax.planner",
+            "import structax.certification.budgets",
+        ),
+        (
+            test_structax_imports_follow_the_layers,
+            "structax.certification.budgets",
+            "structax.interop.scipy",
+            "import structax.api",
+            "import structax.interop.scipy",
+        ),
         (
             test_structax_imports_follow_the_layers,
             "structax.operators.leaf",

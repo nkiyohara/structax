@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from fractions import Fraction
 
-from ._guarantees import TcbTier
+from .guarantees import TcbTier
 
 
 def _exact(name: str, value: object) -> Fraction:

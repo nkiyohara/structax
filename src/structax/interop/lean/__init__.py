@@ -54,6 +54,9 @@ from tempfile import TemporaryDirectory
 from typing import Literal
 
 from ...api import Plan
+from ...certification.budgets import Budget, NormBounds, SolveErrors, StabilityBounds
+from ...certification.enclosures import Enclosure, Verdict
+from ...certification.guarantees import Guarantee, TcbTier
 from ...errors import Unsupported
 from ...ir import format_program
 from ...methods import Method
@@ -65,7 +68,6 @@ from ...planner.verification import VerificationAttempt, VerificationError, Veri
 from ...queries import Apply
 from ...rules import Rule
 from ._bounds import ColumnBounds, ProductBound, VerifiedRun
-from ._budgets import Budget, NormBounds, SolveErrors, StabilityBounds
 from ._certificates import emit_certificates
 from ._checked import _audit
 from ._checked import bound_obligations as _bound_obligations
@@ -73,8 +75,6 @@ from ._citations import _DEFINITIONAL as _DEFINITIONAL
 from ._citations import Obligation
 from ._dispatch import Checked, check
 from ._dyadic import Dyadic, DyadicCertificate, KernelReplay
-from ._enclosures import Enclosure, Verdict
-from ._guarantees import Guarantee, TcbTier
 from ._index import theorems
 from ._manifest import (
     BoundObligation,

@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from .algebra import einsum
     from .api import batch, compute, cost, explain, factor, plan, results, to_dense
     from .backends import use_backend
+    from .certification import Certification, CertificationLevel, certify
     from .errors import (
         NumericalError,
         PlanningError,
@@ -108,6 +109,9 @@ __all__ = [
     "Result",
     "Status",
     "Diagnostics",
+    "certify",
+    "Certification",
+    "CertificationLevel",
     "use_backend",
     "StructaxError",
     "NumericalError",

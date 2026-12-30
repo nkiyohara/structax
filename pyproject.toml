@@ -159,6 +159,15 @@ type = "forbidden"
 source_modules = ["structax.preconditioning"]
 forbidden_modules = ["structax.functions", "structax.structures"]
 
+[[tool.importlinter.contracts]]
+name = "Certification sits above the API and below the domains"
+type = "layers"
+layers = [
+    "structax.sparsity : structax.randomized : structax.factor_updates : structax._domain : structax.distributions : structax.curvature : structax.implicit : structax.riccati : structax.state_space : structax.scaling : structax.interop",
+    "structax.certification",
+    "structax.api",
+]
+
 # The loader in structax.interop resolves the name on first access, so the static
 # graph has no edge to permit. Naming that package here would also admit its siblings.
 [[tool.importlinter.contracts]]

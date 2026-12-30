@@ -8,6 +8,7 @@ from fractions import Fraction
 import numpy as np
 import pytest
 
+from structax.certification import budgets, enclosures
 from structax.interop.lean import (
     Budget,
     Enclosure,
@@ -15,8 +16,6 @@ from structax.interop.lean import (
     StabilityBounds,
     TcbTier,
     Verdict,
-    _budgets,
-    _enclosures,
 )
 
 F = Fraction
@@ -315,11 +314,11 @@ def test_coercivity_of_a_kronecker_product_needs_symmetric_factors():
     object.__setattr__(symmetric, "symmetric", True)
     with pytest.raises(ValueError, match="does not follow from its parts"):
         coercive.kronecker(coercive)
-    square = _budgets._kronecker(coercive, coercive)
+    square = budgets._kronecker(coercive, coercive)
     dense = np.kron(matrix, matrix)
     assert np.linalg.eigvalsh((dense + dense.T) / 2)[0] < 0
     assert square.stability == StabilityBounds(min_singular=F(1))
-    assert _budgets._kronecker(symmetric, symmetric).stability == StabilityBounds(
+    assert budgets._kronecker(symmetric, symmetric).stability == StabilityBounds(
         min_singular=F(1), coercivity=F(1)
     )
 
@@ -639,7 +638,7 @@ def test_writing_into_the_returned_bounds_does_not_reach_the_evidence():
 
 
 def test_the_modules_hold_no_shared_fraction():
-    for module in (_budgets, _enclosures):
+    for module in (budgets, enclosures):
         shared = [name for name, value in vars(module).items() if isinstance(value, F)]
         assert not shared, module.__name__
 

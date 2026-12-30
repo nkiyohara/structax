@@ -69,6 +69,7 @@ nav = [
     "reference/index.md",
     { "Core" = [
       { "Planning and execution" = "reference/planning.md" },
+      { "Numerical certification" = "reference/certification.md" },
       { "Operators" = "reference/operators.md" },
       { "Tensor operations" = "reference/tensor_ops.md" },
       { "Linear algebra" = "reference/linalg.md" },

@@ -19,9 +19,9 @@ from typing import Literal, NamedTuple
 
 import numpy as np
 
-from ._enclosures import Enclosure, _exact
-from ._guarantees import TcbTier
-from ._rationals import _finite, _fractions, _squared_norm, _sum
+from .enclosures import Enclosure, _exact
+from .guarantees import TcbTier
+from .rationals import finite, fractions, pairwise_sum, squared_norm
 
 # Python evaluates the premises of a theorem on the original operands.
 _TIER = TcbTier.INDEPENDENTLY_CHECKED
@@ -93,7 +93,7 @@ class StabilityBounds:
         return 1 / self.singular_lower if self.singular_lower else None
 
 
-def _root(square: Fraction) -> tuple[Fraction, Fraction]:
+def root_bounds(square: Fraction) -> tuple[Fraction, Fraction]:
     """Rational numbers on both sides of a square root, within a relative 2⁻⁶³."""
     if not square:
         return Fraction(), Fraction()
@@ -106,7 +106,7 @@ def _root(square: Fraction) -> tuple[Fraction, Fraction]:
     return Fraction(floor, 1 << shift), Fraction(floor if exact else floor + 1, 1 << shift)
 
 
-def _error(lower: Fraction, upper: Fraction) -> Enclosure:
+def error_enclosure(lower: Fraction, upper: Fraction) -> Enclosure:
     return Enclosure(
         quantity="2-norm of the absolute error", lower=lower, upper=upper, tcb_tier=_TIER
     )
@@ -139,12 +139,12 @@ def _array(value: object, ndim: int) -> np.ndarray:
         raise ValueError(f"Expected a nonempty array with {ndim} axes, not shape {array.shape}")
     if array.dtype not in (np.dtype("float32"), np.dtype("float64")):
         raise TypeError(f"Expected float32 or float64 entries, not {array.dtype}")
-    if not _finite(array):
+    if not finite(array):
         raise ValueError("A budget needs finite entries")
     return array
 
 
-def _digest(array: np.ndarray) -> str:
+def digest(array: np.ndarray) -> str:
     head = f"{array.dtype.str} {array.shape} ".encode()
     return sha256(head + np.ascontiguousarray(array).tobytes()).hexdigest()
 
@@ -152,18 +152,20 @@ def _digest(array: np.ndarray) -> str:
 def _norm(rows: Sequence[Vector]) -> NormBounds:
     """The largest column norm, and the better of the Frobenius norm and the Schur test."""
     columns = tuple(zip(*rows, strict=True))
-    squares = [_sum([x * x for x in c]) for c in columns]
-    schur = max(_sum([abs(x) for x in r]) for r in rows) * max(
-        _sum([abs(x) for x in c]) for c in columns
+    squares = [pairwise_sum([x * x for x in c]) for c in columns]
+    schur = max(pairwise_sum([abs(x) for x in r]) for r in rows) * max(
+        pairwise_sum([abs(x) for x in c]) for c in columns
     )
-    return NormBounds(lower=_root(max(squares))[0], upper=_root(min(schur, _sum(squares)))[1])
+    return NormBounds(
+        lower=root_bounds(max(squares))[0], upper=root_bounds(min(schur, pairwise_sum(squares)))[1]
+    )
 
 
 def _gershgorin(rows: Sequence[Vector], weights: Vector) -> StabilityBounds:
     """Weighted diagonal dominance, with half of the radius from each row and column."""
     slack = []
     for i, w in enumerate(weights):
-        radius = _sum(
+        radius = pairwise_sum(
             [(abs(rows[i][j]) + abs(rows[j][i])) * v for j, v in enumerate(weights) if j != i]
         )
         slack.append((rows[i][i], radius / (2 * w)))
@@ -187,7 +189,7 @@ def _stability(singular: Fraction | None, coercivity: Fraction | None) -> Stabil
 
 
 def _dot(row: Vector, x: Vector) -> Fraction:
-    return _sum([a * v for a, v in zip(row, x, strict=True) if a and v])
+    return pairwise_sum([a * v for a, v in zip(row, x, strict=True) if a and v])
 
 
 class _Evidence(NamedTuple):
@@ -210,7 +212,7 @@ def _diagonal(d: Vector) -> _Evidence:
         NormBounds(lower=max(sizes), upper=max(sizes)),
         StabilityBounds(min_singular=min(sizes), coercivity=min(d)),
         True,
-        _error(Fraction(), Fraction()),
+        error_enclosure(Fraction(), Fraction()),
     )
 
 
@@ -224,7 +226,7 @@ def _dense(rows: tuple[Vector, ...], weights: Vector | None) -> _Evidence:
         _norm(rows),
         _gershgorin(rows, scale) if m == n else None,
         rows == tuple(zip(*rows, strict=True)),
-        _error(Fraction(), Fraction()),
+        error_enclosure(Fraction(), Fraction()),
     )
 
 
@@ -235,7 +237,7 @@ def _dense(rows: tuple[Vector, ...], weights: Vector | None) -> _Evidence:
 def _product_error(a: "Budget", b: "Budget") -> Enclosure:
     _, e = _sides(a.error)
     _, f = _sides(b.error)
-    return _error(Fraction(), e * b.norm.upper + a.norm.upper * f + e * f)
+    return error_enclosure(Fraction(), e * b.norm.upper + a.norm.upper * f + e * f)
 
 
 def _product(a: "Budget", b: "Budget") -> _Evidence:
@@ -271,7 +273,7 @@ def _low_rank(a: "Budget", u: "Budget") -> _Evidence:
         ),
         _stability(None, coercivity),
         a.symmetric,
-        _error(Fraction(), error + gram),
+        error_enclosure(Fraction(), error + gram),
     )
 
 
@@ -291,7 +293,7 @@ def _block(*blocks: "Budget") -> _Evidence:
             _least(p.coercivity if p is not None else None for p in parts) if square else None,
         ),
         all(b.symmetric for b in blocks),
-        _error(max(e[0] for e in errors), max(e[1] for e in errors)),
+        error_enclosure(max(e[0] for e in errors), max(e[1] for e in errors)),
     )
 
 
@@ -328,7 +330,7 @@ def _kronecker_sum(a: "Budget", b: "Budget") -> _Evidence:
         ),
         _stability(None, coercivity),
         a.symmetric and b.symmetric,
-        _error(Fraction(), _sides(a.error)[1] + _sides(b.error)[1]),
+        error_enclosure(Fraction(), _sides(a.error)[1] + _sides(b.error)[1]),
     )
 
 
@@ -411,7 +413,7 @@ class Budget:
     def diagonal(cls, entries: object) -> "Budget":
         """A diagonal matrix. All three numbers are exact."""
         array = _array(entries, 1)
-        return _derive("diagonal", rows=_read(array), source=_digest(array))
+        return _derive("diagonal", rows=_read(array), source=digest(array))
 
     @classmethod
     def dense(cls, matrix: object, *, weights: Sequence[Fraction] | None = None) -> "Budget":
@@ -422,7 +424,7 @@ class Budget:
         """
         array = _array(matrix, 2)
         scale = tuple(_exact("weight", w) for w in weights) if weights is not None else None
-        return _derive("dense", rows=_read(array), source=_digest(array), weights=scale)
+        return _derive("dense", rows=_read(array), source=digest(array), weights=scale)
 
     def __matmul__(self, other: "Budget") -> "Budget":
         """A product. Coercivity does not survive it, the smallest singular values do."""
@@ -462,7 +464,7 @@ class Budget:
             rows=trusted._rows,
             source=trusted._source,
             weights=trusted._weights,
-            observed=(*trusted._observed, _error(*_sides(local))),
+            observed=(*trusted._observed, error_enclosure(*_sides(local))),
         )
 
     # The original operands act on rational vectors through the same tree.
@@ -536,7 +538,7 @@ class Budget:
         read: dict[int, tuple[Vector, ...]] = {}
         for i, (leaf, value) in enumerate(zip(leaves, operands, strict=True)):
             array = np.array(value)
-            if _digest(array) != leaf._source:
+            if digest(array) != leaf._source:
                 raise ValueError(f"Operand {i} differs from the array that this budget measured")
             # The replay used the stored entries. Compare them with the array itself.
             if id(leaf) not in read:
@@ -550,17 +552,17 @@ class Budget:
             raise TypeError("Expected float32 or float64 right-hand sides and solutions")
         b, y = b.reshape(n, -1), y.reshape(n, -1)
         return tuple(
-            trusted._column(j, _fractions(b[:, j]), _fractions(y[:, j]))
-            if _finite(b[:, j]) and _finite(y[:, j])
+            trusted._column(j, fractions(b[:, j]), fractions(y[:, j]))
+            if finite(b[:, j]) and finite(y[:, j])
             else None
             for j in range(b.shape[1])
         )
 
     def _column(self, j: int, rhs: Vector, x: Vector) -> SolveErrors:
         """The right-hand side may itself be an exact action, which no array stores."""
-        square = _sum([(u - v) ** 2 for u, v in zip(self._apply(x), rhs, strict=True)])
+        square = pairwise_sum([(u - v) ** 2 for u, v in zip(self._apply(x), rhs, strict=True)])
         (low, high), (x_low, x_high), (b_low, b_high) = map(
-            _root, (square, _squared_norm(x), _squared_norm(rhs))
+            root_bounds, (square, squared_norm(x), squared_norm(rhs))
         )
         inverse = self.stability.inverse_upper if self.stability is not None else None
         scale_low = self.norm.lower * x_low + b_low
@@ -587,7 +589,7 @@ class Budget:
 
 def _read(array: np.ndarray) -> tuple[Vector, ...]:
     """The rows of a stored matrix, or the one row of diagonal entries."""
-    return tuple(_fractions(r) for r in np.atleast_2d(array))
+    return tuple(fractions(r) for r in np.atleast_2d(array))
 
 
 def _derive(
@@ -616,7 +618,7 @@ def _derive(
     values = {
         **evidence._asdict(),
         "rule": rule,
-        "error": _error(lower, upper),
+        "error": error_enclosure(lower, upper),
         "operands": operands if held is None else held,
         "_rows": rows,
         "_source": source,
@@ -654,14 +656,14 @@ def _replay(budget: Budget, seen: dict[int, Budget]) -> Budget:
         rows=tuple(tuple(_exact("entry", x) for x in r) for r in budget._rows) if leaf else (),
         source=budget._source,
         weights=tuple(_exact("weight", w) for w in weights) if weights is not None else None,
-        observed=tuple(_error(*_sides(e)) for e in budget._observed),
+        observed=tuple(error_enclosure(*_sides(e)) for e in budget._observed),
     )
     for target in fields(Budget):
         stored, derived = getattr(budget, target.name), getattr(trusted, target.name)
         if target.name == "operands":
             # The loop above already derived each of them again.
             stored, derived = (type(stored), len(stored)), (tuple, len(derived))
-        if not _identical(stored, derived):
+        if not identical(stored, derived):
             raise ValueError(
                 f"The {target.name} of this {rule} budget does not follow from its parts"
             )
@@ -669,16 +671,16 @@ def _replay(budget: Budget, seen: dict[int, Budget]) -> Budget:
     return trusted
 
 
-def _identical(stored: object, derived: object) -> bool:
+def identical(stored: object, derived: object) -> bool:
     """Equality that no type supplied by a caller can influence."""
     if type(stored) is not type(derived):
         return False
     if isinstance(stored, tuple) and isinstance(derived, tuple):
-        return len(stored) == len(derived) and all(map(_identical, stored, derived))
+        return len(stored) == len(derived) and all(map(identical, stored, derived))
     if isinstance(stored, Fraction) and isinstance(derived, Fraction):
-        return _identical(stored.as_integer_ratio(), derived.as_integer_ratio())
+        return identical(stored.as_integer_ratio(), derived.as_integer_ratio())
     if isinstance(derived, (NormBounds, StabilityBounds, Enclosure)):
         return all(
-            _identical(getattr(stored, f.name), getattr(derived, f.name)) for f in fields(derived)
+            identical(getattr(stored, f.name), getattr(derived, f.name)) for f in fields(derived)
         )
     return stored == derived

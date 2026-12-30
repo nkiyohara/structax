@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, Literal, Protocol, overload, runtime_checkable
 
 from ...api import Plan
+from ...certification.guarantees import Guarantee, TcbTier
 from ...errors import Unsupported
 from ...ir import Program
 from ...ir.layout import InputLayout
@@ -16,7 +17,6 @@ from ._block import CheckedBlockSolve
 from ._bounds import VerifiedRun
 from ._checked import _CheckedExecution, _CheckedProgram, checked_slots, selected_outputs
 from ._gram import CheckedGramSolve
-from ._guarantees import Guarantee, TcbTier
 from ._kronecker import CheckedKroneckerAction, CheckedKroneckerSolve
 from ._mixed import CheckedMixedPlan
 from ._shifted_cholesky import CheckedDefiniteSolve, LargeDefiniteSolve
