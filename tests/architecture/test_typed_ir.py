@@ -318,3 +318,609 @@ def inputs : List Shape := [⟨2, some 2⟩, ⟨2, none⟩]
         result = _compile(tmp_path / f"{name}.lean", inputs + declaration + "\n")
         assert result.returncode != 0
         assert reason in result.stdout + result.stderr, result.stdout + result.stderr
+
+
+# ---------------------------------------------------------------------------
+# Issue #143 Phase 2 Go/No-Go prototype tests (Relational SSA + success_cone)
+# ---------------------------------------------------------------------------
+
+
+def _proto_lu_factor(tr, mat):
+    from structax import checks
+    from structax import kernels as k
+
+    packed, piv = k.lu(mat)
+    st_f = tr.emit("check", k.all(k.isfinite(packed)), otherwise=1)[0]
+    res = checks.resolved(k.abs(k.diagonal(packed)), k.max(k.abs(k.triu(packed)), axis=1))
+    st_p = tr.emit("check", res, otherwise=2)[0]
+    st = k.maximum(st_f, st_p)
+    return tr.emit("guard", packed, st)[0], piv, st
+
+
+def _proto_lu_solve(packed_g, piv, rhs):
+    from structax import kernels as k
+
+    perm = k.pivots_to_permutation(piv)
+    y = k.solve_triangular(packed_g, k.gather(rhs, perm), lower=True, unit=True)
+    return k.solve_triangular(packed_g, y, lower=False, unit=False)
+
+
+def _proto_finalize(tr, val, prior_st):
+    from structax import kernels as k
+    from structax.ir import Output
+
+    st_fin = tr.emit("check", k.all(k.isfinite(val)), otherwise=1)[0]
+    st = st_fin if prior_st is None else k.maximum(prior_st, st_fin)
+    vg = tr.emit("guard", val, st)[0]
+    ok = k.eq(st, k.constant(value=0, dtype=np.dtype("int32")))
+    masked = k.where(ok, vg, k.constant(value=np.nan, dtype=np.dtype(np.float64)))
+    return Output(masked, st)
+
+
+def _woodbury_on_block_bundle():
+    """Compose Woodbury on top of 2x2 Block elimination from a real `stx.ir.Program`."""
+    from structax import kernels as k
+    from structax.interop.lean import _relational as rel
+    from structax.ir import Builder, Program, Value
+
+    dt = np.dtype(np.float64)
+    p, q, r, m = 2, 2, 2, 2
+    n = p + q
+    ins = tuple(Value(sh, dt) for sh in ((p, p), (p, q), (q, p), (q, q), (n, r), (r, n), (n, m)))
+    a, b, c, d, u, v, rhs = ins
+    with Builder(ins) as tr:
+        d_pk, d_piv, st_d = _proto_lu_factor(tr, d)
+        k_sol = _proto_lu_solve(d_pk, d_piv, c)
+        schur = k.add(a, k.neg(k.matmul(b, k_sol)))
+        s_pk, s_piv, st_s = _proto_lu_factor(tr, schur)
+        u_top, u_bot = u[0:p], u[p:n]
+        wu = _proto_lu_solve(d_pk, d_piv, u_bot)
+        srhs_u = k.add(u_top, k.neg(k.matmul(b, wu)))
+        xu1 = _proto_lu_solve(s_pk, s_piv, srhs_u)
+        xu2 = k.add(wu, k.neg(k.matmul(k_sol, xu1)))
+        base_u = k.concatenate((xu1, xu2), axis=0)
+        b_top, b_bot = rhs[0:p], rhs[p:n]
+        wb = _proto_lu_solve(d_pk, d_piv, b_bot)
+        srhs_b = k.add(b_top, k.neg(k.matmul(b, wb)))
+        xb1 = _proto_lu_solve(s_pk, s_piv, srhs_b)
+        xb2 = k.add(wb, k.neg(k.matmul(k_sol, xb1)))
+        base_b = k.concatenate((xb1, xb2), axis=0)
+        eye = k.eye(n=r, dtype=dt)
+        core = k.add(eye, k.matmul(v, base_u))
+        proj = k.matmul(v, base_b)
+        c_pk, c_piv, st_c = _proto_lu_factor(tr, core)
+        z = _proto_lu_solve(c_pk, c_piv, proj)
+        ans = k.add(base_b, k.neg(k.matmul(base_u, z)))
+        out = _proto_finalize(tr, ans, k.maximum(k.maximum(st_d, st_s), st_c))
+    trace = rel.encode_program(Program(tr.inputs, tuple(tr.body), (out,)))
+    op = rel.UpdateOp(
+        rel.BlockOp(
+            rel.InputMatrix(0, p, p),
+            rel.InputMatrix(1, p, q),
+            rel.InputMatrix(2, q, p),
+            rel.InputMatrix(3, q, q),
+        ),
+        rel.InputMatrix(4, n, r),
+        rel.InputMatrix(5, r, n),
+    )
+    goal = rel.SolveGoal(op, 6, n, m)
+    deriv = rel.WoodburyHint(
+        "top",
+        "eye0",
+        ("in4", "in5", "in6", "s16", "s17", "s20"),
+        base_u=rel.SchurHint(
+            "u",
+            "split0",
+            "stack0",
+            ("in1", "in2", "in3", "s5", "s6", "s8"),
+            coupling=rel.FactorHint("k", "sol0", all_cols=True),
+            forward=rel.FactorHint("wu", "sol1", all_cols=True),
+            schur=rel.FactorHint("su", "sol2", all_cols=True),
+            all_cols=True,
+            schur_reg="s2",
+            a_reg="in0",
+        ),
+        base_b=rel.SchurHint(
+            "b",
+            "split1",
+            "stack1",
+            ("in1", "in2", "in3", "s11", "s12", "s14"),
+            coupling=rel.FactorHint("kb", "sol0", all_cols=True),
+            forward=rel.FactorHint("wb", "sol3"),
+            schur=rel.FactorHint("sb", "sol4"),
+            schur_reg="s2",
+            a_reg="in0",
+        ),
+        core=rel.FactorHint("core", "sol5"),
+    )
+    return trace, (rel.OutputBundle(goal, "out0", deriv),)
+
+
+def _schur_by_woodbury_bundle():
+    """Compose Schur complement solved by Woodbury from a real `stx.ir.Program`."""
+    from structax import kernels as k
+    from structax.interop.lean import _relational as rel
+    from structax.ir import Builder, Program, Value
+
+    dt = np.dtype(np.float64)
+    p, q, m = 3, 2, 2
+    n = p + q
+    ins = tuple(Value(sh, dt) for sh in ((p,), (p, q), (q, p), (q, q), (n, m)))
+    d_vec, b, c, d_mat, rhs = ins
+    with Builder(ins) as tr:
+        d_pk, d_piv, st_d = _proto_lu_factor(tr, d_mat)
+        k_sol = _proto_lu_solve(d_pk, d_piv, c)
+        b_top, b_bot = rhs[0:p], rhs[p:n]
+        w_sol = _proto_lu_solve(d_pk, d_piv, b_bot)
+        srhs = k.add(b_top, k.neg(k.matmul(b, w_sol)))
+        nz = k.all(k.gt(k.abs(d_vec), k.constant(value=0.0, dtype=dt)))
+        st_div = tr.emit("check", nz, otherwise=2)[0]
+        d_g = tr.emit("guard", d_vec, st_div)[0]
+        inv_d = k.diag(k.div(k.constant(value=1.0, dtype=dt), d_g))
+        base_u = k.matmul(inv_d, k.neg(b))
+        base_b = k.matmul(inv_d, srhs)
+        eye = k.eye(n=q, dtype=dt)
+        core = k.add(eye, k.matmul(k_sol, base_u))
+        proj = k.matmul(k_sol, base_b)
+        c_pk, c_piv, st_c = _proto_lu_factor(tr, core)
+        z = _proto_lu_solve(c_pk, c_piv, proj)
+        x1 = k.add(base_b, k.neg(k.matmul(base_u, z)))
+        x2 = k.add(w_sol, k.neg(k.matmul(k_sol, x1)))
+        ans = k.concatenate((x1, x2), axis=0)
+        out = _proto_finalize(tr, ans, k.maximum(k.maximum(st_d, st_div), st_c))
+    trace = rel.encode_program(Program(tr.inputs, tuple(tr.body), (out,)))
+    op = rel.BlockOp(
+        rel.InputDiag(0, p),
+        rel.InputMatrix(1, p, q),
+        rel.InputMatrix(2, q, p),
+        rel.InputMatrix(3, q, q),
+    )
+    goal = rel.SolveGoal(op, 4, n, m)
+    deriv = rel.SchurHint(
+        "top",
+        "split0",
+        "stack0",
+        ("in1", "in2", "in3", "s2", "s12", "s14"),
+        coupling=rel.FactorHint("k", "sol0", all_cols=True),
+        forward=rel.FactorHint("w", "sol1"),
+        schur=rel.WoodburyHint(
+            "wb",
+            "eye0",
+            ("s3", "sol0", "s2", "s7", "s8", "s11"),
+            base_u=rel.DiagHint("du", "dinv0", "s4", all_cols=True),
+            base_b=rel.DiagHint("db", "dinv0", "s5"),
+            core=rel.FactorHint("core", "sol2"),
+            neg_left_from="in1",
+        ),
+    )
+    return trace, (rel.OutputBundle(goal, "out0", deriv),)
+
+
+def _mixed_plan_bundle(*, solve_reads_in2: bool = False):
+    """#137-style mixed plan from a real `stx.ir.Program` (equal 2x2 axes, 2+2 blocks)."""
+    from structax import kernels as k
+    from structax.interop.lean import _relational as rel
+    from structax.ir import Builder, Program, Value
+
+    dt = np.dtype(np.float64)
+    m, n, p, q, r = 2, 2, 2, 2, 2
+    a, b = 2, 2
+    ins = tuple(Value(sh, dt) for sh in ((m, p), (n, q), (p * q, r), (a,), (b, b)))
+    ma, mb, mx, vd, mt = ins
+    with Builder(ins) as tr:
+        grid0 = k.reshape(mx, shape=(p, q * r))
+        left_p = k.matmul(ma, grid0)
+        t1 = k.moveaxis(k.reshape(left_p, shape=(m, q, r)), source=0, destination=1)
+        grid1 = k.reshape(t1, shape=(q, m * r))
+        right_p = k.matmul(mb, grid1)
+        t2 = k.moveaxis(k.reshape(right_p, shape=(n, m, r)), source=0, destination=1)
+        y_flat = k.reshape(t2, shape=(m * n, r))
+        rhs_src = mx if solve_reads_in2 else y_flat
+        y_top, y_bot = rhs_src[0:a], rhs_src[a : a + b]
+        nz = k.all(k.gt(k.abs(vd), k.constant(value=0.0, dtype=dt)))
+        st_div = tr.emit("check", nz, otherwise=2)[0]
+        vd_g = tr.emit("guard", vd, st_div)[0]
+        inv_d = k.diag(k.div(k.constant(value=1.0, dtype=dt), vd_g))
+        z_top = k.matmul(inv_d, y_top)
+        t_pk, t_piv, st_t = _proto_lu_factor(tr, mt)
+        z_bot = _proto_lu_solve(t_pk, t_piv, y_bot)
+        z_stack = k.concatenate((z_top, z_bot), axis=0)
+        out0 = _proto_finalize(tr, y_flat, None)
+        out1 = _proto_finalize(tr, z_stack, k.maximum(st_div, st_t))
+    trace = rel.encode_program(Program(tr.inputs, tuple(tr.body), (out0, out1)))
+    act_goal = rel.ActionGoal(
+        rel.KronOp(rel.InputMatrix(0, m, p), rel.InputMatrix(1, n, q)), 2, p * q, m * n, r
+    )
+    solve_goal = rel.SharedSolveGoal(
+        rel.BlockDiagOp(rel.InputDiag(3, a), rel.InputMatrix(4, b, b)), act_goal
+    )
+    d0 = rel.KronActionHint("k", ("in0", "in1", "in2"), ("cast0", "cast1", "cast2"))
+    d1 = rel.BlockDiagHint(
+        "bd",
+        "split0",
+        "stack0",
+        upper=rel.DiagHint("diag", "dinv0", "s2"),
+        lower=rel.FactorHint("blk", "sol0"),
+    )
+    return trace, (rel.OutputBundle(act_goal, "out0", d0), rel.OutputBundle(solve_goal, "out1", d1))
+
+
+@pytest.mark.slow
+def test_relational_prototype_certifies_composed_queries(lean_library):
+    """Go/No-Go Criterion 1: Woodbury on Block, Schur solved by Woodbury, and #137 mixed plan."""
+    from structax.interop.lean import _relational as rel
+
+    for name, builder in (
+        ("woodbury_on_block", _woodbury_on_block_bundle),
+        ("schur_by_woodbury", _schur_by_woodbury_bundle),
+        ("mixed_tensor_plan", _mixed_plan_bundle),
+    ):
+        trace, bundles = builder()
+        source = rel.emit_certificate(trace, bundles)
+        assert "sorry" not in source and "native_decide" not in source
+        result = rel.verify_certificate(source, ROOT)
+        assert result.ok, f"{name} failed:\n{result.stdout}\n{result.stderr}"
+
+
+@pytest.mark.slow
+def test_relational_prototype_rejects_all_negative_and_mutation_controls(lean_library, tmp_path):
+    """Go/No-Go Criterion 2: 100% rejection of step-order, operand, witness, cone, #137 controls."""
+    from structax.interop.lean import _relational as rel
+
+    wb_trace, wb_bundles = _woodbury_on_block_bundle()
+    sw_trace, sw_bundles = _schur_by_woodbury_bundle()
+    mx_trace, mx_bundles = _mixed_plan_bundle()
+
+    def defs_only(source: str) -> str:
+        body = source.split("open Structax.IR.KroneckerPencil (Machine Cast View skip)\n", 1)[1]
+        return body.split("noncomputable def rho", 1)[0]
+
+    wb_src = rel.emit_certificate(wb_trace, wb_bundles)
+    sw_src = rel.emit_certificate(sw_trace, sw_bundles)
+    mx_src = rel.emit_certificate(mx_trace, mx_bundles)
+
+    def patch(source: str, old: str, new: str) -> str:
+        assert old in source, f"Expected {old!r} in emitted certificate"
+        return source.replace(old, new, 1)
+
+    decidable_controls = [
+        (
+            "b1a_wb_schur_core_claim_d_sites",
+            patch(
+                wb_src,
+                "def allSites : List Site := [⟨1⟩, ⟨2⟩, ⟨3⟩, ⟨4⟩, ⟨5⟩, ⟨6⟩, ⟨7⟩]",
+                "def allSites : List Site := [⟨1⟩, ⟨2⟩, ⟨1⟩, ⟨2⟩, ⟨1⟩, ⟨2⟩, ⟨7⟩]",
+            ),
+            "decide allSites.Nodup",
+        ),
+        (
+            "b1b_mx_divisor_claims_block_site",
+            patch(
+                mx_src,
+                "def allSites : List Site := [⟨1⟩, ⟨2⟩, ⟨3⟩, ⟨4⟩, ⟨5⟩]",
+                "def allSites : List Site := [⟨3⟩, ⟨2⟩, ⟨3⟩, ⟨4⟩, ⟨5⟩]",
+            ),
+            "decide allSites.Nodup",
+        ),
+        (
+            "mx_duplicate_output_sites",
+            patch(
+                mx_src,
+                "def allSites : List Site := [⟨1⟩, ⟨2⟩, ⟨3⟩, ⟨4⟩, ⟨5⟩]",
+                "def allSites : List Site := [⟨1⟩, ⟨2⟩, ⟨3⟩, ⟨4⟩, ⟨4⟩]",
+            ),
+            "decide allSites.Nodup",
+        ),
+        (
+            "wb_step_order_factor_after_solve",
+            patch(wb_src, ", 81, ⟨5⟩, ⟨6⟩,", ", 999, ⟨5⟩, ⟨6⟩,"),
+            "u_core.check f_core cone_0",
+        ),
+        (
+            "b2_wb_base_solve_after_answer",
+            patch(wb_src, ", 61, 76, 103, 106⟩", ", 999, 76, 103, 106⟩"),
+            "w_top.check machine",
+        ),
+        (
+            "wb_step_order_core_before_base",
+            patch(wb_src, ", 61, 76, 103, 106⟩", ", 61, 76, 50, 106⟩"),
+            "w_top.check machine",
+        ),
+        (
+            "sw_step_order_schur_before_pivot",
+            patch(sw_src, ", 28, 73, 74⟩", ", 28, 20, 74⟩"),
+            "sc_top.check machine",
+        ),
+        (
+            "crit_mx_child_steps_900_901",
+            patch(mx_src, ", 20, 44⟩", ", 900, 901⟩"),
+            "bd_bd.check machine",
+        ),
+        (
+            "wb_wrong_correction_sign",
+            rel.emit_certificate(
+                replace(
+                    wb_trace,
+                    steps=tuple(
+                        replace(s, weight="(1)") if s.name == "s19" else s for s in wb_trace.steps
+                    ),
+                ),
+                wb_bundles,
+            ),
+            "w_top.check machine",
+        ),
+        (
+            "sw_wrong_schur_rhs_sign",
+            rel.emit_certificate(
+                replace(
+                    sw_trace,
+                    steps=tuple(
+                        replace(s, weight="(1)") if s.name == "s1" else s for s in sw_trace.steps
+                    ),
+                ),
+                sw_bundles,
+            ),
+            "sc_top.check machine",
+        ),
+        (
+            "wb_missing_pivot_site_in_guard",
+            patch(
+                wb_src,
+                ", 103, [⟨1⟩, ⟨2⟩, ⟨3⟩, ⟨4⟩, ⟨5⟩, ⟨6⟩]⟩",
+                ", 103, [⟨1⟩, ⟨2⟩, ⟨3⟩, ⟨4⟩, ⟨5⟩]⟩",
+            ),
+            "u_core.check f_core cone_0",
+        ),
+        (
+            "crit_wb_oor_factor_guard_999",
+            patch(
+                wb_src,
+                ", 81, ⟨5⟩, ⟨6⟩, [⟨1⟩, ⟨2⟩, ⟨3⟩, ⟨4⟩]⟩",
+                ", 81, ⟨5⟩, ⟨6⟩, [⟨1⟩, ⟨2⟩, ⟨3⟩, ⟨4⟩, ⟨999⟩]⟩",
+            ),
+            "u_core.check f_core cone_0",
+        ),
+        (
+            "sw_missing_divisor_site_in_guard",
+            patch(sw_src, ", 43, ⟨3⟩, [⟨3⟩]⟩", ", 43, ⟨3⟩, []⟩"),
+            "d_db.check machine cone_0",
+        ),
+        (
+            "wb_non_sound_cone_dropped_site",
+            patch(
+                wb_src,
+                "[⟨1⟩, ⟨2⟩, ⟨3⟩, ⟨4⟩, ⟨5⟩, ⟨6⟩, ⟨7⟩], ⟨7⟩⟩⟩",
+                "[⟨1⟩, ⟨2⟩, ⟨3⟩, ⟨4⟩, ⟨5⟩, ⟨7⟩], ⟨7⟩⟩⟩",
+            ),
+            "port_0.check cone_0",
+        ),
+        (
+            "mx_axis_reversal",
+            patch(mx_src, ".swap 2 2 2⟩, ⟨", ".reshape⟩, ⟨"),
+            "kr_k.check machine",
+        ),
+        (
+            "mx_flatten_without_exchange",
+            patch(mx_src, ", .swap 2 2 2⟩, (reg", ", .reshape⟩, (reg"),
+            "kr_k.check machine",
+        ),
+        (
+            "mx_exchanged_regions",
+            patch(mx_src, ", 0, 2, ", ", 2, 0, "),
+            "bd_bd.check machine",
+        ),
+        (
+            "mx_status_of_solve_on_contraction",
+            patch(
+                mx_src,
+                "⟨[], [⟨4⟩], [⟨4⟩], [⟨4⟩], ⟨4⟩⟩",
+                "⟨[], [⟨4⟩], [⟨1⟩, ⟨2⟩, ⟨3⟩, ⟨5⟩], [⟨4⟩], ⟨4⟩⟩",
+            ),
+            "port_0.check cone_0",
+        ),
+        (
+            "mx_status_of_contraction_on_solve",
+            patch(
+                mx_src,
+                "⟨[⟨1⟩, ⟨2⟩, ⟨3⟩], [⟨1⟩, ⟨2⟩, ⟨3⟩, ⟨5⟩], [⟨1⟩, ⟨2⟩, ⟨3⟩, ⟨5⟩]",
+                "⟨[⟨1⟩, ⟨2⟩, ⟨3⟩], [⟨1⟩, ⟨2⟩, ⟨3⟩, ⟨5⟩], [⟨4⟩]",
+            ),
+            "port_1.check cone_1",
+        ),
+    ]
+    chunks = [
+        "import Structax.IR.Relational\n"
+        "open Structax.IR Structax.IR.Relational\n"
+        "open Structax.IR.KroneckerPencil (Machine Cast View skip)\n"
+    ]
+    for name, src, expr in decidable_controls:
+        inputs_line = next(line for line in src.splitlines() if line.startswith("def inputs"))
+        chunks.append(
+            f"namespace Ctrl_{name}\n{inputs_line}\n{defs_only(src)}\n"
+            f"example : ({expr}) = false := by decide +kernel\n"
+            f"end Ctrl_{name}\n"
+        )
+    compiled = _compile(tmp_path / "RelationalControls.lean", "\n".join(chunks))
+    assert compiled.returncode == 0, compiled.stdout + compiled.stderr
+
+    mx_in2_trace, mx_in2_bundles = _mixed_plan_bundle(solve_reads_in2=True)
+    wb_b0 = wb_bundles[0]
+    sw_b0 = sw_bundles[0]
+    semantic_controls = [
+        (
+            "forged_query_drops_update",
+            wb_trace,
+            (wb_b0._replace(goal=wb_b0.goal._replace(operator=wb_b0.goal.operator.base)),),
+        ),
+        (
+            "swapped_bc_blocks",
+            sw_trace,
+            (
+                sw_b0._replace(
+                    goal=sw_b0.goal._replace(
+                        operator=sw_b0.goal.operator._replace(
+                            b=rel.InputMatrix(2, 2, 3), c=rel.InputMatrix(1, 3, 2)
+                        )
+                    )
+                ),
+            ),
+        ),
+        ("mx_solve_reads_in2", mx_in2_trace, mx_in2_bundles),
+        (
+            "mx_factor_order",
+            replace(
+                mx_trace,
+                steps=(
+                    replace(mx_trace.steps[0], operands=("in1", "cast0")),
+                    replace(mx_trace.steps[1], operands=("in0", "cast1")),
+                    mx_trace.steps[2],
+                ),
+            ),
+            mx_bundles,
+        ),
+        (
+            "mx_changed_reduction",
+            replace(
+                mx_trace,
+                steps=(
+                    mx_trace.steps[0],
+                    replace(mx_trace.steps[1], operands=("in0", "cast1")),
+                    mx_trace.steps[2],
+                ),
+            ),
+            mx_bundles,
+        ),
+        (
+            "mx_substituted_block",
+            replace(
+                mx_trace,
+                kernels=tuple(
+                    replace(k0, regs=("in1",)) if k0.name == "f0" else k0 for k0 in mx_trace.kernels
+                ),
+            ),
+            mx_bundles,
+        ),
+    ]
+    for name, tr, bundles in semantic_controls:
+        src = rel.emit_certificate(tr, bundles)
+        res = rel.verify_certificate(src, ROOT)
+        assert not res.ok, f"Semantic negative control {name!r} unexpectedly passed Lean!"
+
+
+@pytest.mark.slow
+def test_relational_prototype_premises_are_satisfiable(lean_library, tmp_path):
+    """Prove `certified` premises are concretely satisfiable (non-vacuous) on real matrices."""
+    from structax.interop.lean import _relational as rel
+
+    sw_trace, sw_bundles = _schur_by_woodbury_bundle()
+    cert_src = rel.emit_certificate(sw_trace, sw_bundles).split("open Lean\nrun_cmd", 1)[0]
+    witness_check = """
+section SatisfiablePremises
+open scoped Matrix
+
+private def onesVal {r c : ℕ} : Val ℝ (rect r c) := fun _ _ => 1
+private def zeroVal {r c : ℕ} : Val ℝ (rect r c) := (0 : Mat r c ℝ)
+private def eyeVal {n : ℕ} : Val ℝ (rect n n) := (1 : Mat n n ℝ)
+private def idFac : Factorization 2 ℝ := ⟨Equiv.refl _, 1, 1⟩
+private def idRec : Reciprocal 3 ℝ := ⟨fun _ => 1⟩
+
+private def testEnv : Env (Val ℝ) startScope :=
+  Env.bind (Env.bind (Env.bind (Env.bind (Env.bind (Env.bind (Env.bind
+    (Env.bind (Env.bind (Env.bind (Env.bind (Env.bind (Env.bind (fun r => nomatch r)
+      (onesVal (r := 5) (c := 2)))
+      (eyeVal (n := 2)))
+      (zeroVal (r := 2) (c := 3)))
+      (zeroVal (r := 3) (c := 2)))
+      (fun (_ : Fin 3) (_ : Fin 1) => (1 : ℝ)))
+      (zeroVal (r := 2) (c := 2)))
+      (eyeVal (n := 3)))
+      (onesVal (r := 2) (c := 2)))
+      (zeroVal (r := 2) (c := 3)))
+      (onesVal (r := 5) (c := 2)))
+      (eyeVal (n := 2)))
+      (onesVal (r := 2) (c := 2)))
+      (onesVal (r := 3) (c := 2))
+
+private lemma idFac_factors : idFac.Factors (1 : Mat 2 2 ℝ) := by
+  simp [idFac, Factorization.Factors]
+
+private lemma idFac_subst {c : ℕ} (x : Mat 2 c ℝ) (j : Fin c) :
+    idFac.Substitutes ⟨x, x⟩ x j := by
+  simp [idFac, Factorization.Substitutes]
+
+private lemma f_core_eq : toMat (program.run testEnv f_core.matrix) = 1 := by
+  rw [← congrFun (congrFun (program.eval_expand testEnv) _) f_core.matrix]
+  change (1 : Mat 2 2 ℝ) +
+    (0 : Mat 2 3 ℝ) * ((1 : Mat 3 3 ℝ) * (((-1 : ℚ) : ℝ) • (0 : Mat 3 2 ℝ))) = 1
+  simp
+
+private lemma u_core_eq : toMat (program.run testEnv u_core.rhs) = 0 := by
+  rw [← congrFun (congrFun (program.eval_expand testEnv) _) u_core.rhs]
+  change (0 : Mat 2 3 ℝ) *
+    ((1 : Mat 3 3 ℝ) *
+      ((onesVal (r := 3) (c := 2)) +
+        ((-1 : ℚ) : ℝ) • ((0 : Mat 3 2 ℝ) * (onesVal (r := 2) (c := 2))))) = 0
+  simp
+
+private lemma upper_eq : toMat (program.run testEnv sc_top.outStack.upper) = onesVal := by
+  rw [← congrFun (congrFun (program.eval_expand testEnv) _) sc_top.outStack.upper]
+  change ((1 : Mat 3 3 ℝ) *
+      ((onesVal (r := 3) (c := 2)) +
+        ((-1 : ℚ) : ℝ) • ((0 : Mat 3 2 ℝ) * (onesVal (r := 2) (c := 2))))) +
+    ((-1 : ℚ) : ℝ) • (((1 : Mat 3 3 ℝ) * (((-1 : ℚ) : ℝ) • (0 : Mat 3 2 ℝ))) * (0 : Mat 2 2 ℝ)) =
+    onesVal
+  simp
+
+private lemma lower_eq : toMat (program.run testEnv sc_top.outStack.lower) = onesVal := by
+  change (onesVal (r := 2) (c := 2)) +
+    ((-1 : ℚ) : ℝ) • ((0 : Mat 2 3 ℝ) * toMat (program.run testEnv sc_top.outStack.upper)) = onesVal
+  simp
+
+example (j : Fin 2) :
+    (Block.blocks (Matrix.diagonal fun _ : Fin 3 => (1 : ℝ)) (0 : Mat 3 2 ℝ)
+      (0 : Mat 2 3 ℝ) (1 : Mat 2 2 ℝ)) *
+      col (toMat (program.run testEnv port_0.value)) j =
+      col (onesVal (r := 5) (c := 2)) j := by
+  have hCert := certified testEnv (fun _ => 0) j idFac idFac
+    rfl
+    (by
+      constructor
+      · ext i c
+        change (1 : ℝ) = if h : 0 + i.1 < 5 then 1 else 0
+        rw [dite_eq_left (by omega)]
+      · ext i c
+        change (1 : ℝ) = if h : 3 + i.1 < 5 then 1 else 0
+        rw [dite_eq_left (by omega)])
+    (by
+      change (onesVal (r := 5) (c := 2)) =
+        Block.stack (toMat (program.run testEnv sc_top.outStack.upper))
+          (toMat (program.run testEnv sc_top.outStack.lower))
+      rw [upper_eq, lower_eq]
+      ext i c
+      dsimp [Block.stack, onesVal]
+      refine Fin.addCases (m := 3) (n := 2) (fun _ => ?_) (fun _ => ?_) i <;> simp)
+    (by
+      intro _ _
+      refine ⟨idFac_factors, fun c => ⟨zeroVal, idFac_subst zeroVal c⟩⟩)
+    (by
+      intro _ _
+      refine ⟨idFac_factors, ⟨onesVal, idFac_subst onesVal j⟩⟩)
+    (by
+      intro _ _
+      exact ⟨idRec, Matrix.diagonal_one.symm, fun _ => one_mul 1⟩)
+    (by
+      intro _ _
+      exact ⟨idRec, Matrix.diagonal_one.symm, fun _ => one_mul 1⟩)
+    (by
+      intro _ _
+      rw [f_core_eq, u_core_eq]
+      exact ⟨idFac_factors, ⟨0, idFac_subst 0 j⟩⟩)
+  have hOk : coneCode port_0.gate.status (fun _ => 0) = 0 := by
+    simp [coneCode, port_0]
+  have hSol := hCert.2.2 hOk
+  exact hSol
+
+end SatisfiablePremises
+"""
+    compiled = _compile(tmp_path / "SatisfiablePremises.lean", cert_src + witness_check)
+    assert compiled.returncode == 0, compiled.stdout + compiled.stderr

@@ -73,11 +73,10 @@ def independent(inventory, frozen):
         if run in seen:
             connected.update(seen)
 
-    # A replay must return shared execution on every branch. The pinned
-    # contracts also depend on unrelated helpers, which cannot seed replay.
+    # A replay must return shared execution on every branch. Directed edges
+    # `equation\t<certified>\t<backing>` flow from backing to certified only.
     bridges = defaultdict(set)
     for left, right in equations:
-        bridges[left].add(right)
         bridges[right].add(left)
     replay = closure(bridges, [run])
     while new := {name for name, results in heads.items() if results <= replay} - replay:
@@ -183,6 +182,64 @@ noncomputable def replayAll (t : Tree) (p : Program Γ Δ) (ρ : Env (Val K) Γ)
   match t with
   | .lit 0 => forward p ρ r
   | .lit (n+1) => if n = 0 then p.run ρ r else replay p ρ r
+
+-- Positive relational control: Prop-valued definition tied unconditionally via Iff.
+def propGood (p : Program Γ Δ) (ρ : Env (Val K) Γ) (env : Env (Val K) Δ) : Prop :=
+  @Eq (Env (Val K) Δ) env (p.run ρ)
+theorem propGood_iff (p : Program Γ Δ) (ρ : Env (Val K) Γ) (env : Env (Val K) Δ) :
+    propGood p ρ env ↔ @Eq (Env (Val K) Δ) env (p.run ρ) := Iff.rfl
+
+-- Negative Prop-valued and non-sound cone controls: every one must be flagged.
+def propDetached (t : Tree) : Prop := eval t = 0
+abbrev HiddenProp := Prop
+def propAliasReturn (t : Tree) : HiddenProp := eval t = 0
+def propCodeAlias (c : Code) : Prop := evalAlias c = 0
+def propFake (_t : Tree) (_p : Program Γ Δ) (_ρ : Env (Val K) Γ)
+    (_env : Env (Val K) Δ) : Prop := True
+theorem propFake_iff (t : Tree) (p : Program Γ Δ) (ρ : Env (Val K) Γ)
+    (env : Env (Val K) Δ) (h : propFake t p ρ env ↔ @Eq (Env (Val K) Δ) env (p.run ρ)) :
+    propFake t p ρ env ↔ @Eq (Env (Val K) Δ) env (p.run ρ) := h
+def propVac (_t : Tree) (_p : Program Γ Δ) (_ρ : Env (Val K) Γ)
+    (_env : Env (Val K) Δ) : Prop := False
+theorem propVac_iff (t : Tree) (p : Program Γ Δ) (ρ : Env (Val K) Γ)
+    (env : Env (Val K) Δ) (h : False) :
+    propVac t p ρ env ↔ @Eq (Env (Val K) Δ) env (p.run ρ) := h.elim
+def propHidden (_t : Tree) (_p : Program Γ Δ) (_ρ : Env (Val K) Γ)
+    (_env : Env (Val K) Δ) : Prop := False
+abbrev PropEq (t : Tree) (p : Program Γ Δ) (ρ : Env (Val K) Γ)
+    (env : Env (Val K) Δ) := propHidden t p ρ env ↔ @Eq (Env (Val K) Δ) env (p.run ρ)
+theorem propHidden_iff (t : Tree) (p : Program Γ Δ) (ρ : Env (Val K) Γ)
+    (env : Env (Val K) Δ) (h : PropEq t p ρ env) :
+    propHidden t p ρ env ↔ @Eq (Env (Val K) Δ) env (p.run ρ) := h
+def propTaut (_t : Tree) (p : Program Γ Δ) (ρ : Env (Val K) Γ) : Prop :=
+  @Eq (Env (Val K) Δ) (p.run ρ) (p.run ρ)
+theorem propTaut_iff (t : Tree) (p : Program Γ Δ) (ρ : Env (Val K) Γ) :
+    propTaut t p ρ ↔ @Eq (Env (Val K) Δ) (p.run ρ) (p.run ρ) := Iff.rfl
+def propConstEq (_t : Tree) (p : Program Γ Δ) (ρ : Env (Val K) Γ)
+    {s : Shape} (r : Ref Δ s) : Prop := p.run ρ r = 0
+theorem propConstEq_iff (t : Tree) (p : Program Γ Δ) (ρ : Env (Val K) Γ)
+    {s : Shape} (r : Ref Δ s) :
+    propConstEq t p ρ r ↔ p.run ρ r = 0 := Iff.rfl
+def propPartial (t : Tree) (p : Program Γ Δ) (ρ : Env (Val K) Γ)
+    (env : Env (Val K) Δ) : Prop :=
+  match t with
+  | .lit 0 => @Eq (Env (Val K) Δ) env (p.run ρ)
+  | .lit (_+1) => True
+-- Critic loophole control: specializing `.lit 0` must NOT bridge `propPartial`.
+theorem propPartial_zero (p : Program Γ Δ) (ρ : Env (Val K) Γ) (env : Env (Val K) Δ) :
+    propPartial (.lit 0) p ρ env ↔ @Eq (Env (Val K) Δ) env (p.run ρ) := Iff.rfl
+-- Reverse specialized Eq control: must NOT bridge `evalPartial`.
+theorem evalPartial_zero (p : Program Γ Δ) (ρ : Env (Val K) Γ) {s : Shape} (r : Ref Δ s)
+    (fallback : Val K s) : p.run ρ r = evalPartial (.lit 0) p ρ r fallback := rfl
+-- Opus abbrev loophole controls: function-type `abbrev`s over `Tree` and `Program`.
+abbrev TreePred := Tree → Prop
+def propFunAlias : TreePred := fun t => eval t = 0
+abbrev ProgPred (Γ Δ : List Shape) (K : Type) [RCLike K] :=
+  Program Γ Δ → Env (Val K) Γ → Env (Val K) Δ → Prop
+def propProgAlias : ProgPred Γ Δ K := fun _ _ _ => True
+noncomputable def badConeData (t : Tree) (p : Program Γ Δ) (ρ : Env (Val K) Γ)
+    {s : Shape} (r : Ref Δ s) : Val K s :=
+  if eval t = 0 then p.run ρ r else 0
 """
             if in_core(module)
             else ""
@@ -234,6 +291,30 @@ end {term}Test
     replay = {
         ("equation", "TreeTest.replay", "Structax.IR.Program.run"),
         ("consumes", "Structax.IR.Detached", "TreeTest.replay", "Structax.IR.Program"),
+        ("equation", "TreeTest.propGood", "Structax.IR.Program.run"),
+        ("consumes", "Structax.IR.Detached", "TreeTest.propGood", "Structax.IR.Program"),
+        (
+            "equation",
+            "Structax.IR.Relational.Program.Holds",
+            "Structax.IR.Program.run",
+        ),
+        (
+            "consumes",
+            "Structax.IR.Relational",
+            "Structax.IR.Relational.Program.Holds",
+            "Structax.IR.Program",
+        ),
+        (
+            "equation",
+            "Structax.IR.Relational.success_cone_read",
+            "Structax.IR.Program.run",
+        ),
+        (
+            "consumes",
+            "Structax.IR.Relational",
+            "Structax.IR.Relational.success_cone_read",
+            "Structax.IR.Program",
+        ),
     }
     assert replay.intersection(map(tuple, records)) == replay
     assert {r[2] for r in records if r[:2] == ["head", "TreeTest.replayAll"]} == {
@@ -253,6 +334,18 @@ end {term}Test
     )
     detached = "Structax.IR.Detached"
     expected.add((detached, "TreeTest.Tree", detached, "TreeTest.evalAlias"))
+    for name in ("propDetached", "propAliasReturn", "propCodeAlias", "propFunAlias"):
+        expected.add((detached, "TreeTest.Tree", detached, f"TreeTest.{name}"))
+    expected.add(("Structax.IR", "Structax.IR.Program", detached, "TreeTest.propProgAlias"))
+    for name in ("propFake", "propVac", "propHidden", "PropEq", "propTaut", "propPartial"):
+        expected.add((detached, "TreeTest.Tree", detached, f"TreeTest.{name}"))
+        expected.add(("Structax.IR", "Structax.IR.Program", detached, f"TreeTest.{name}"))
+    for name in ("Agrees", "propConstEq", "badConeData"):
+        expected.add((detached, "TreeTest.Tree", detached, f"TreeTest.{name}"))
+        expected.update(
+            ("Structax.IR", f"Structax.IR.{arg}", detached, f"TreeTest.{name}")
+            for arg in ("Program", "Ref")
+        )
     for name in (
         "evalFake",
         "evalDead",

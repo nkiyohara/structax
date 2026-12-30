@@ -1,7 +1,7 @@
 # Lean proofs
 
 Of the 1072 default rules, 1065 cite a Lean 4 theorem. Of these, 1057 cite one of the
-843 theorems in `lean/`, and 8 cite Mathlib directly. The other 7 rules propose
+858 theorems in `lean/`, and 8 cite Mathlib directly. The other 7 rules propose
 numerical preconditioners and cite no theorem. A citation can be a conditional lemma,
 including one that assumes a transformation preserves a property. The counts measure
 references only and do not establish that a selected program is correct. The
@@ -324,7 +324,7 @@ print(len(lean.theorems()))
 ```
 
 ```text
-843
+858
 ```
 
 ### Theorems cited by a plan

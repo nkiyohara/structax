@@ -236,6 +236,23 @@ class Program:
     `Structax.IR.MBridge.Solve.guarantees_of_agrees` and
     `Structax.IR.MBridge.Solve.guarantees_of_check` combine agreement with the
     rational check on the returned bits.
+    For compositional verification, `Structax.IR.Relational.Program.holds_iff`
+    and `Structax.IR.Relational.success_cone_read_eq` tie relational SSA
+    semantics and register evaluation to `Program.run`.
+    `Structax.IR.Relational.holds_eq` and `Structax.IR.Relational.success_cone`
+    propagate arithmetic agreements and output status cones.
+    `Structax.IR.Relational.factors_solves`,
+    `Structax.IR.Relational.factors_solves_all`,
+    `Structax.IR.Relational.diag_solves`,
+    `Structax.IR.Relational.diag_solves_all`,
+    `Structax.IR.Relational.woodbury_solves`,
+    `Structax.IR.Relational.woodbury_solves_all`,
+    `Structax.IR.Relational.back_direct`,
+    `Structax.IR.Relational.schur_solves`,
+    `Structax.IR.Relational.schur_solves_all`,
+    `Structax.IR.Relational.block_diag_solves`, and
+    `Structax.IR.Relational.kron_action_holds` compose local derivation
+    contracts across nested operator structures.
     """
 
     inputs: tuple[Value, ...]
