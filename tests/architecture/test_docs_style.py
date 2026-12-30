@@ -167,7 +167,7 @@ def test_every_handwritten_page_is_checked():
     examples = {p.relative_to(ROOT).as_posix() for p in (DOCS / "examples").glob("*.md")}
     assert {"README.md", "docs/examples/index.md"} <= checked
     assert "docs/llms.txt" in checked
-    assert len([p for p in checked if p.startswith("docs/reference/")]) == 17
+    assert len([p for p in checked if p.startswith("docs/reference/")]) == 18
     assert pages - checked == {RULES_PAGE.relative_to(ROOT).as_posix()} | (
         examples - {"docs/examples/index.md"}
     )
