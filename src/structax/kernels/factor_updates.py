@@ -515,68 +515,25 @@ def _cholesky_append(lower, b, d, *, rtol=None, backend):
             dwh = k.zeros((width, 0), dtype=d.dtype, like=d)
             ds = dd
 
-        # Solve L_S dL_S^H + dL_S L_S^H = dS_herm column by column via k.scan:
-        #   x_j[j] = Re(r_j[j]) / (2 L_S[j, j])
-        #   x_j[i] = (r_j[i] - L_S[i, j] x_j[j]) / L_S[j, j]   (i > j)
-        #   R <- R - l_below x_below^H - x_below l_below^H
-        # Only the integer exponent e_diag is detached; mant_diag stays live for
-        # exact 2nd-order derivatives/HVPs. Every power-of-two factor is built
-        # from constant ones via k.ldexp (JAX 0.10.2 transpose-safe) and grouped
-        # monotonically (>= 1 when amplifying, <= 1 when attenuating) so neither
-        # JVP nor VJP has intermediate overflow or subnormal FTZ.
+        # Factor L_S = U @ diag(diag(L_S)) with unit-lower U so the left diagonal
+        # cancels in L_S @ Phi(L_S^{-1} dS_herm L_S^{-H}) = U @ Phi_2(U^{-1} dS_herm (2 L_S)^{-H}).
+        # Forming K = (2 L_S)^{-1} and U^{-1} explicitly avoids L_S^{-2}, cancels
+        # off-diagonal pivot ratios in both JVP and VJP, keeps every factor live
+        # for exact 2nd-order derivatives/HVPs, and uses no k.ldexp on tangents.
         ds_diag = k.real(k.diagonal(ds))
         ds_off = 0.5 * ds + 0.5 * _adjoint(k, ds)
-        r_init = k.tril(ds_off, k=-1) + eye_k * k.astype(ds_diag, dtype=d.dtype)[None, :]
-
-        ls_diag_live = k.real(k.diagonal(ls_blk))
-        ls_diag_det = backend.stop_gradient(ls_diag_live)
-        ls_diag_pos = ls_diag_det > 0
-        _, e_diag_raw = k.frexp(k.where(ls_diag_pos, ls_diag_det, 1))
-        e_diag = k.where(ls_diag_pos, e_diag_raw - 1, 0)
-        e_diag = k.where(
-            e_diag > max_shift, max_shift, k.where(e_diag < -max_shift, -max_shift, e_diag)
+        ds_herm = (
+            k.tril(ds_off, k=-1) + k.triu(ds_off, k=1) + k.diag(k.astype(ds_diag, dtype=d.dtype))
         )
-        inv_hi = (-e_diag) // 2
-        inv_lo = (-e_diag) - inv_hi
-        one_k = k.ones((width,), dtype=ls_diag_live.dtype, like=ls_diag_live)
-        mant_diag = (ls_diag_live * k.ldexp(one_k, inv_hi)) * k.ldexp(one_k, inv_lo)
-        mant_diag = k.where(ls_diag_pos, mant_diag, 1)
-
-        one_r = k.ones((), dtype=ls_diag_live.dtype, like=ls_diag_live)
-        two_r = one_r + one_r
-        col_indices = k.arange(d, n=width)
-
-        def _div_primal(val, exp_i, mant_i):
-            s = -exp_i
-            amplify = s > 0
-            q = k.where(amplify, s - 1, s)
-            q1 = q // 2
-            q2 = q - q1
-            f1 = k.ldexp(one_r, q1)
-            f2 = k.ldexp(one_r, q2)
-            scale_m = k.where(amplify, two_r, one_r) / mant_i
-            return ((val * f1) * scale_m) * f2
-
-        def _lyap_col(rem, data):
-            j, l_col, e_j, u_j = data
-            r_col = k.gather(k.transpose(rem), j)
-            r_jj = k.real(k.gather(r_col, j))
-            x_jj = _div_primal(r_jj, e_j + 1, u_j)
-            x_jj_c = k.astype(x_jj, dtype=d.dtype)
-            below = col_indices > j
-            l_below = k.where(below, l_col, 0)
-            rhs_below = k.where(below, r_col, 0) - l_below * x_jj_c
-            x_below = k.where(below, _div_primal(rhs_below, e_j, u_j), 0)
-            x_col = k.where(below, x_below, k.where(k.eq(col_indices, j), x_jj_c, 0))
-            next_rem = (
-                rem
-                - l_below[:, None] * k.conj(x_below)[None, :]
-                - x_below[:, None] * k.conj(l_below)[None, :]
-            )
-            return next_rem, x_col
-
-        _, dls_t = k.scan(_lyap_col, r_init, (col_indices, k.transpose(ls_blk), e_diag, mant_diag))
-        dls = k.tril(k.transpose(dls_t))
+        ls_diag = k.real(k.diagonal(ls_blk))
+        k_mat = k.solve_triangular(ls_blk + ls_blk, eye_k, lower=True)
+        u_mat = k.tril(ls_blk / ls_diag[None, :], k=-1) + eye_k
+        u_inv = k.solve_triangular(u_mat, eye_k, lower=True)
+        a_mat = k.matmul(ds_herm, _adjoint(k, k_mat))
+        b_mat = k.matmul(u_inv, a_mat)
+        lower_b = k.tril(b_mat, k=-1)
+        phi = lower_b + lower_b + k.diag(k.astype(k.real(k.diagonal(b_mat)), dtype=d.dtype))
+        dls = k.tril(k.matmul(u_mat, phi))
         if n:
             top = k.concatenate((dl, k.zeros((n, width), dtype=lower.dtype, like=lower)), axis=1)
             bottom = k.concatenate((dwh, dls), axis=1)

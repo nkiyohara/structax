@@ -1793,3 +1793,90 @@ def test_append_cholesky_vjp_tiny_seed_small_d(autodiff_backend):
                 )
                 assert torch.isfinite(cot_d_t).all()
                 np.testing.assert_allclose(cot_d_t[0, 0].item(), expected, rtol=1e-6, atol=0.0)
+
+
+def test_append_cholesky_offdiag_near_fmax_and_tiny_jvp_vjp(autodiff_backend):
+    """Off-diagonal near-fmax JVP/VJP and 2*tiny JVP must cancel pivot ratios cleanly."""
+    for dtype in (np.float32, np.float64):
+        fmax = float(np.finfo(dtype).max)
+        tiny = float(np.finfo(dtype).tiny)
+        m_val = dtype(0.375 * fmax)
+        l_np = np.ones((1, 1), dtype=dtype)
+        b_np = np.zeros((1, 2), dtype=dtype)
+
+        # Case 1: D = [[1, 2], [2, 8]], dD = [[0, M], [M, 0]] -> dL_S[1, 1] = -M.
+        d1_np = np.array([[1.0, 2.0], [2.0, 8.0]], dtype=dtype)
+        dd1_np = np.array([[0.0, m_val], [m_val, 0.0]], dtype=dtype)
+
+        # Case 2: D = [[16, 16], [16, 17]], root cotangent diag(0, M) -> (M/2)*[[1,-1],[-1,1]].
+        d2_np = np.array([[16.0, 16.0], [16.0, 17.0]], dtype=dtype)
+        cot2_np = np.zeros((3, 3), dtype=dtype)
+        cot2_np[2, 2] = m_val
+        exp2_np = (dtype(0.5) * m_val) * np.array([[1.0, -1.0], [-1.0, 1.0]], dtype=dtype)
+
+        # Case 3: D = [[1, 0.25], [0.25, 0.125]], dD = [[0, 2*tiny], [2*tiny, 0]] -> -2*tiny.
+        d3_np = np.array([[1.0, 0.25], [0.25, 0.125]], dtype=dtype)
+        two_tiny = dtype(2.0 * tiny)
+        dd3_np = np.array([[0.0, two_tiny], [two_tiny, 0.0]], dtype=dtype)
+
+        if autodiff_backend.name == "jax":
+            l_j = jnp.asarray(l_np)
+            b_j = jnp.asarray(b_np)
+
+            val1, tan1 = jax.jit(
+                lambda: jax.jvp(
+                    lambda x: cholesky_append(l_j, b_j, x)[0],
+                    (jnp.asarray(d1_np),),
+                    (jnp.asarray(dd1_np),),
+                )
+            )()
+            assert np.all(np.isfinite(to_host_array(val1)))
+            assert np.all(np.isfinite(to_host_array(tan1)))
+            np.testing.assert_allclose(to_host_array(tan1)[2, 2], -m_val, rtol=1e-6)
+
+            def _vjp2(d_arg):
+                _, vjp_fun = jax.vjp(lambda x: cholesky_append(l_j, b_j, x)[0], d_arg)
+                return vjp_fun(jnp.asarray(cot2_np))[0]
+
+            cot_d2 = jax.jit(_vjp2)(jnp.asarray(d2_np))
+            assert np.all(np.isfinite(to_host_array(cot_d2)))
+            np.testing.assert_allclose(to_host_array(cot_d2), exp2_np, rtol=1e-6)
+
+            val3, tan3 = jax.jit(
+                lambda: jax.jvp(
+                    lambda x: cholesky_append(l_j, b_j, x)[0],
+                    (jnp.asarray(d3_np),),
+                    (jnp.asarray(dd3_np),),
+                )
+            )()
+            assert np.all(np.isfinite(to_host_array(val3)))
+            assert np.all(np.isfinite(to_host_array(tan3)))
+            np.testing.assert_allclose(to_host_array(tan3)[2, 2], -two_tiny, rtol=1e-6, atol=0.0)
+        else:
+            torch = pytest.importorskip("torch")
+            with stx.use_backend("torch"):
+                l_t = torch.tensor(l_np)
+                b_t = torch.tensor(b_np)
+
+                val1, tan1 = torch.func.jvp(
+                    lambda x: cholesky_append(l_t, b_t, x)[0],
+                    (torch.tensor(d1_np),),
+                    (torch.tensor(dd1_np),),
+                )
+                assert torch.isfinite(val1).all() and torch.isfinite(tan1).all()
+                np.testing.assert_allclose(tan1[2, 2].item(), -m_val, rtol=1e-6)
+
+                d2_req = torch.tensor(d2_np, requires_grad=True)
+                out2, code2 = cholesky_append(l_t, b_t, d2_req)
+                assert int(code2) == 0
+                (cot_d2,) = torch.autograd.grad(out2, d2_req, grad_outputs=torch.tensor(cot2_np))
+                assert torch.isfinite(cot_d2).all()
+                np.testing.assert_allclose(to_host_array(cot_d2), exp2_np, rtol=1e-6)
+
+                val3, tan3 = torch.func.jvp(
+                    lambda x: cholesky_append(l_t, b_t, x)[0],
+                    (torch.tensor(d3_np),),
+                    (torch.tensor(dd3_np),),
+                )
+                assert torch.isfinite(val3).all() and torch.isfinite(tan3).all()
+                np.testing.assert_allclose(tan3[2, 2].item(), -two_tiny, rtol=1e-6, atol=0.0)
