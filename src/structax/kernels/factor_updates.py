@@ -116,6 +116,7 @@ def _cholesky_update_impl(lower, u, weights, *, bandwidth=None, rtol=None, backe
     info = np.finfo(k.dtype_of(k.real(lower).dtype))
     eps = info.eps
     tiny = float(info.tiny)
+    sqrt_tiny = float(np.sqrt(tiny))
     cutoff = _relative_tolerance(rtol, eps)
     indices = k.arange(u, n=n)
     if band:
@@ -180,7 +181,7 @@ def _cholesky_update_impl(lower, u, weights, *, bandwidth=None, rtol=None, backe
                 & (d_det > 0)
                 & k.isfinite(d_det)
                 & (d_det >= xi_mag_det)
-                & (scale_det * scale_det >= tiny)
+                & (scale_det >= sqrt_tiny)
                 & (scale_det <= 65536.0)
             )
             safe_scale = k.where(live_d_scale, k.where(live_d_scale, d, 1), safe_scale_det)
@@ -514,32 +515,59 @@ def _cholesky_append(lower, b, d, *, rtol=None, backend):
             dwh = k.zeros((width, 0), dtype=d.dtype, like=d)
             ds = dd
 
-        # Scale primal L_S per row into [1, 2) via exact powers of two and solve
-        # for 0.5 * dS_herm so neither L_S^{-2} nor (dS + dS^H) overflows
-        # intermediates (linear in directions so JAX VJP transposition holds).
-        ls_row_peak = k.max(k.component_abs(backend.stop_gradient(ls_blk)), axis=1)
-        has_ls = ls_row_peak > 0
-        _, e_ls_raw = k.frexp(k.where(has_ls, ls_row_peak, 1))
-        e_ls = k.where(has_ls, e_ls_raw - 1, 0)
-        e_ls = k.where(e_ls > max_shift, max_shift, k.where(e_ls < -max_shift, -max_shift, e_ls))
-        e_bar = (k.max(e_ls) - k.max(-e_ls)) // 2
-        delta = e_ls - e_bar
-        ls_u = k.ldexp(ls_blk, -e_ls[:, None])
+        # Solve L_S dL_S^H + dL_S L_S^H = dS_herm column by column via k.scan:
+        #   x_j[j] = Re(r_j[j]) / (2 L_S[j, j])
+        #   x_j[i] = (r_j[i] - L_S[i, j] x_j[j]) / L_S[j, j]   (i > j)
+        #   R <- R - l_below x_below^H - x_below l_below^H
+        # This avoids L_S^{-2}, avoids cross-column scaling distortion on
+        # multi-scale D (both JVP and VJP), avoids 0.25 * tiny underflow, and
+        # is strictly linear in directions so JAX VJP transposition holds.
+        ds_diag = k.real(k.diagonal(ds))
+        ds_off = 0.5 * ds + 0.5 * _adjoint(k, ds)
+        r_init = k.tril(ds_off, k=-1) + eye_k * k.astype(ds_diag, dtype=d.dtype)[None, :]
 
-        ds_half = 0.25 * ds + 0.25 * _adjoint(k, ds)
-        pair_delta = -(delta[:, None] + delta[None, :])
-        d_hi = pair_delta // 2
-        d_lo = pair_delta - d_hi
-        ds_scaled = k.ldexp(k.ldexp(ds_half, d_hi), d_lo)
+        ls_diag = k.real(k.diagonal(backend.stop_gradient(ls_blk)))
+        ls_diag_pos = ls_diag > 0
+        mant_diag, e_diag_raw = k.frexp(k.where(ls_diag_pos, ls_diag, 1))
+        # Shift frexp mantissa from [0.5, 1) into [1, 2) so dividing by u_j never amplifies.
+        mant_diag = mant_diag + mant_diag
+        e_diag = k.where(ls_diag_pos, e_diag_raw - 1, 0)
+        e_diag = k.where(
+            e_diag > max_shift, max_shift, k.where(e_diag < -max_shift, -max_shift, e_diag)
+        )
+        col_indices = k.arange(d, n=width)
 
-        t_u = k.solve_triangular(ls_u, ds_scaled, lower=True)
-        m_u = _adjoint(k, k.solve_triangular(ls_u, _adjoint(k, t_u), lower=True))
-        lower_m = k.tril(m_u, k=-1)
-        x_u = lower_m + lower_m + eye_k * k.real(k.diagonal(m_u))[None, :]
-        out_e = delta - e_bar
-        out_hi = out_e // 2
-        out_lo = out_e - out_hi
-        dls = k.ldexp(k.ldexp(k.tril(k.matmul(ls_u, x_u)), out_hi[:, None]), out_lo[:, None])
+        def _scale_pow2(val, shift):
+            hi = shift // 2
+            lo = shift - hi
+            return k.ldexp(k.ldexp(val, hi), lo)
+
+        def _div_primal(val, exp_i, mant_i):
+            s = -exp_i
+            s_up = k.maximum(s, 0)
+            s_dn = -k.maximum(-s, 0)
+            return _scale_pow2(_scale_pow2(val, s_up) / mant_i, s_dn)
+
+        def _lyap_col(rem, data):
+            j, l_col, e_j, u_j = data
+            r_col = k.gather(k.transpose(rem), j)
+            r_jj = k.real(k.gather(r_col, j))
+            x_jj = _div_primal(r_jj, e_j + 1, u_j)
+            x_jj_c = k.astype(x_jj, dtype=d.dtype)
+            below = col_indices > j
+            l_below = k.where(below, l_col, 0)
+            rhs_below = k.where(below, r_col, 0) - l_below * x_jj_c
+            x_below = k.where(below, _div_primal(rhs_below, e_j, u_j), 0)
+            x_col = k.where(below, x_below, k.where(k.eq(col_indices, j), x_jj_c, 0))
+            next_rem = (
+                rem
+                - l_below[:, None] * k.conj(x_below)[None, :]
+                - x_below[:, None] * k.conj(l_below)[None, :]
+            )
+            return next_rem, x_col
+
+        _, dls_t = k.scan(_lyap_col, r_init, (col_indices, k.transpose(ls_blk), e_diag, mant_diag))
+        dls = k.tril(k.transpose(dls_t))
         if n:
             top = k.concatenate((dl, k.zeros((n, width), dtype=lower.dtype, like=lower)), axis=1)
             bottom = k.concatenate((dwh, dls), axis=1)

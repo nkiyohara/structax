@@ -1525,3 +1525,97 @@ def test_append_cholesky_jvp_near_max_and_multiscale_l(autodiff_backend):
             )
             assert torch.isfinite(val).all() and torch.isfinite(tan).all()
             np.testing.assert_allclose(tan[2, 1].item(), expected_dw, rtol=1e-6)
+
+
+def test_append_cholesky_multiscale_d_near_fmax_jvp_and_vjp(autodiff_backend):
+    """Multi-scale diagonal D near-fmax JVP and VJP must not overflow or produce NaN."""
+    for dtype in (np.float32, np.float64):
+        fmax = float(np.finfo(dtype).max)
+        half_val = dtype(0.1875 * fmax)
+        dd_val = dtype(0.375 * fmax)
+        l_np = np.ones((1, 1), dtype=dtype)
+        b_np = np.zeros((1, 2), dtype=dtype)
+        d_jvp_np = np.diag([dtype(256.0), dtype(1.0)])
+        dd_jvp_np = np.diag([dtype(0.0), dd_val])
+        d_vjp_np = np.diag([dtype(1.0), dtype(0.0625)])
+        cot_out_np = np.zeros((3, 3), dtype=dtype)
+        cot_out_np[1, 1] = dd_val
+
+        if autodiff_backend.name == "jax":
+            val_j, tan_j = jax.jit(
+                lambda: jax.jvp(
+                    lambda d_arg: cholesky_append(jnp.asarray(l_np), jnp.asarray(b_np), d_arg)[0],
+                    (jnp.asarray(d_jvp_np),),
+                    (jnp.asarray(dd_jvp_np),),
+                )
+            )()
+            assert np.all(np.isfinite(to_host_array(val_j)))
+            assert np.all(np.isfinite(to_host_array(tan_j)))
+            np.testing.assert_allclose(to_host_array(tan_j)[2, 2], half_val, rtol=1e-6)
+
+            def _vjp_fn(d_arg):
+                _, vjp_fun = jax.vjp(
+                    lambda x: cholesky_append(jnp.asarray(l_np), jnp.asarray(b_np), x)[0],
+                    d_arg,
+                )
+                return vjp_fun(jnp.asarray(cot_out_np))[0]
+
+            cot_d_j = jax.jit(_vjp_fn)(jnp.asarray(d_vjp_np))
+            assert np.all(np.isfinite(to_host_array(cot_d_j)))
+            np.testing.assert_allclose(to_host_array(cot_d_j)[0, 0], half_val, rtol=1e-6)
+        else:
+            torch = pytest.importorskip("torch")
+            with stx.use_backend("torch"):
+                l_t = torch.tensor(l_np)
+                b_t = torch.tensor(b_np)
+                val_t, tan_t = torch.func.jvp(
+                    lambda d_arg: cholesky_append(l_t, b_t, d_arg)[0],
+                    (torch.tensor(d_jvp_np),),
+                    (torch.tensor(dd_jvp_np),),
+                )
+                assert torch.isfinite(val_t).all() and torch.isfinite(tan_t).all()
+                np.testing.assert_allclose(tan_t[2, 2].item(), half_val, rtol=1e-6)
+
+                d_req = torch.tensor(d_vjp_np, requires_grad=True)
+                out_t, code_t = cholesky_append(l_t, b_t, d_req)
+                assert int(code_t) == 0
+                (cot_d_t,) = torch.autograd.grad(
+                    out_t, d_req, grad_outputs=torch.tensor(cot_out_np)
+                )
+                assert torch.isfinite(cot_d_t).all()
+                np.testing.assert_allclose(cot_d_t[0, 0].item(), half_val, rtol=1e-6)
+
+
+def test_append_cholesky_tiny_d_subnormal_tangent_jax_jit():
+    """Tiny D with dD = tiny under JAX JIT must preserve exact non-zero tangent."""
+    cases = [
+        (np.float32, np.float32(2.0**-100), np.float32(2.0**-77)),
+        (np.float64, np.float64(2.0**-900), np.float64(2.0**-573)),
+    ]
+    for dtype, d_val, expected in cases:
+        tiny = np.finfo(dtype).tiny
+        l_j = jnp.ones((1, 1), dtype=dtype)
+        b_j = jnp.zeros((1, 1), dtype=dtype)
+        d_j = jnp.array([[d_val]], dtype=dtype)
+        dd_j = jnp.array([[tiny]], dtype=dtype)
+        val, tan = jax.jit(
+            lambda: jax.jvp(
+                lambda d_arg: cholesky_append(l_j, b_j, d_arg)[0],
+                (d_j,),
+                (dd_j,),
+            )
+        )()
+        assert np.all(np.isfinite(to_host_array(val)))
+        assert np.all(np.isfinite(to_host_array(tan)))
+        np.testing.assert_allclose(to_host_array(tan)[1, 1], expected, rtol=1e-6, atol=0.0)
+
+
+def test_cholesky_update_large_scale_no_numpy_errstate_overflow():
+    """Large d = 1e200 under np.errstate(over='raise') must not overflow scale_det**2."""
+    with stx.use_backend("numpy"), np.errstate(over="raise"):
+        l_arr = np.array([[1e200]], dtype=np.float64)
+        u_arr = np.array([[0.0]], dtype=np.float64)
+        w_arr = np.array([1.0], dtype=np.float64)
+        out, code = cholesky_update(l_arr, u_arr, w_arr)
+        assert int(code) == 0
+        np.testing.assert_allclose(out[0, 0], 1e200, rtol=1e-14)
