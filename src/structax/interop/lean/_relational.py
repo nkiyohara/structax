@@ -1,18 +1,11 @@
-"""Compositional relational-SSA verification prototype (Issue #143).
-
-Independent query trees, real `structax.ir.Program` lowering into an audited
-`SSATrace` (kernel/view/step/port tables), and untrusted local derivation hints
-(`FactorHint`, `DiagHint`, `WoodburyHint`, `SchurHint`, `BlockDiagHint`,
-`KronActionHint`) compose generically into Lean 4 proofs under `Program.Holds`
-and `success_cone`.
-"""
+"""Compositional relational-SSA verification prototype (Issue #143)."""
 
 from __future__ import annotations
 
 import re
 import subprocess
+from collections import Counter
 from dataclasses import dataclass
-from math import isnan
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal, NamedTuple, TypeVar, Union
@@ -20,11 +13,17 @@ from typing import Literal, NamedTuple, TypeVar, Union
 import numpy as np
 
 from ...errors import Unsupported
+from ...ir import Instruction, Output, Value
 from ...ir import Program as IRProgram
-from ...ir import Value
 from ...ir.layout import InputSlot
 from ...kernels.cost import Poly
+from ._block import _factor_tests
+from ._kernel import Factors, Graph, _size, _sizes, _static, require, row_slice, row_stack
+from ._kronecker import _ROW, _casts, _moved
+from ._kronecker import _leaves as _scalar_leaves
 from ._registers import Registers, ir_header, real_weight, shape_type
+from ._solve_gates import ResultGates, _starts_ok, divisor_test, result_gates
+from ._tensor import _shape as _ir_shape
 
 _T = TypeVar("_T")
 _ALLOWED_AXIOMS = ("propext", "Classical.choice", "Quot.sound")
@@ -35,8 +34,7 @@ _LEAN_KW = frozenset(
     "abbrev admit axiom by def do else end false fun if import in inductive lemma let match "
     "namespace native_decide open sorry structure then theorem true where with".split()
 )
-_PRED_U = frozenset({"isfinite", "diagonal", "abs", "triu", "all", "max"})
-_PRED_O = frozenset({"ne", "gt", "ge", "lt", "le", "logical_and", "logical_or", "logical_not"})
+_REAL_DTYPES = (np.dtype("float32"), np.dtype("float64"))
 
 
 def _req(cond: bool, msg: str) -> None:
@@ -57,69 +55,37 @@ def _weight(w: str | None, name: str) -> str:
     return f"({n} / {d})" if d != 1 else f"({n})"
 
 
-def _shape(v: Value) -> tuple[int, ...]:
-    out = [d.value if isinstance(d, Poly) else d for d in v.shape]
-    _req(all(type(c) is int and c > 0 for c in out), f"Expected positive shape, got {v.shape}")
-    return tuple(int(c) for c in out if isinstance(c, int))
+def _pos_shape(v: Value) -> tuple[int, ...]:
+    sh = _ir_shape(v)
+    _req(bool(sh) and all(c > 0 for c in sh), f"Expected positive shape, got {sh}")
+    return sh
 
 
-class InputMatrix(NamedTuple):
-    slot: int
-    rows: int
-    cols: int
-
-
-class InputDiag(NamedTuple):
-    slot: int
-    size: int
-
-
-class UpdateOp(NamedTuple):
-    base: OpNode
-    left: InputMatrix
-    right: InputMatrix
-
-
-class BlockOp(NamedTuple):
-    a: OpNode
-    b: InputMatrix
-    c: InputMatrix
-    d: OpNode
-
-
-class BlockDiagOp(NamedTuple):
-    a: OpNode
-    d: OpNode
-
-
-class KronOp(NamedTuple):
-    left: InputMatrix
-    right: InputMatrix
-
-
+InputMatrix = NamedTuple("InputMatrix", [("slot", int), ("rows", int), ("cols", int)])
+InputDiag = NamedTuple("InputDiag", [("slot", int), ("size", int)])
+KronOp = NamedTuple("KronOp", [("left", InputMatrix), ("right", InputMatrix)])
+UpdateOp = NamedTuple(
+    "UpdateOp", [("base", "OpNode"), ("left", InputMatrix), ("right", InputMatrix)]
+)
+BlockOp = NamedTuple(
+    "BlockOp", [("a", "OpNode"), ("b", InputMatrix), ("c", InputMatrix), ("d", "OpNode")]
+)
+BlockDiagOp = NamedTuple("BlockDiagOp", [("a", "OpNode"), ("d", "OpNode")])
 OpNode = Union[InputMatrix, InputDiag, UpdateOp, BlockOp, BlockDiagOp, KronOp]
-
-
-class SolveGoal(NamedTuple):
-    operator: OpNode
-    rhs_slot: int
-    rows: int
-    cols: int
-
-
-class ActionGoal(NamedTuple):
-    operator: KronOp
-    operand_slot: int
-    in_rows: int
-    out_rows: int
-    cols: int
-
-
-class SharedSolveGoal(NamedTuple):
-    operator: OpNode
-    rhs_action: ActionGoal
-
-
+SolveGoal = NamedTuple(
+    "SolveGoal", [("operator", OpNode), ("rhs_slot", int), ("rows", int), ("cols", int)]
+)
+ActionGoal = NamedTuple(
+    "ActionGoal",
+    [
+        ("operator", KronOp),
+        ("operand_slot", int),
+        ("in_rows", int),
+        ("out_rows", int),
+        ("cols", int),
+    ],
+)
+SharedSolveGoal = NamedTuple("SharedSolveGoal", [("operator", OpNode), ("rhs_action", ActionGoal)])
 Goal = Union[SolveGoal, ActionGoal, SharedSolveGoal]
 
 
@@ -190,6 +156,7 @@ class KernelEntry:
     shape: tuple[int, ...]
     ref_id: str = ""
     witness: str = ""
+    substeps: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -211,6 +178,7 @@ class ArithStep:
     operands: tuple[str, ...]
     shape: tuple[int, ...]
     weight: str | None = None
+    guard_step: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -232,22 +200,19 @@ class SSATrace:
     views: tuple[ViewEntry, ...]
     steps: tuple[ArithStep, ...]
     ports: tuple[PortSpec, ...]
+    extra_sites: tuple[int, ...] = ()
 
 
 def validate_trace(trace: SSATrace) -> tuple[dict[str, tuple[int, ...]], dict[str, int]]:
     """Validate kernel/view/step tables, distinct sites/witnesses, guards, and causal order."""
     _req(bool(trace.input_slots) and bool(trace.ports), "Trace needs input slots and output ports")
-    shapes: dict[str, tuple[int, ...]] = {}
-    rstep: dict[str, int] = {}
-    rsites: dict[str, set[int]] = {}
+    shapes, rstep, rsites = dict[str, tuple[int, ...]](), dict[str, int](), dict[str, set[int]]()
     for i, sl in enumerate(trace.input_slots):
         _req(sl.index == i, f"Input slots must be 0..n-1, got {sl.index} at {i}")
         shape_type(sl.shape)
         shapes[f"in{i}"], rstep[f"in{i}"], rsites[f"in{i}"] = sl.shape, -1, set()
-    seen_s: dict[int, str] = {}
-    fmap: dict[str, KernelEntry] = {}
-    wits: set[str] = set()
-    seen_p: set[str] = set()
+    seen_s, fmap = dict[int, str](), dict[str, KernelEntry]()
+    wits, seen_p = set[str](), set[str]()
 
     def claim(site: int, who: str) -> None:
         _req(site >= 0, f"Status site must be non-negative on {who}, got {site}")
@@ -260,20 +225,20 @@ def validate_trace(trace: SSATrace) -> tuple[dict[str, tuple[int, ...]], dict[st
         _req(len(k.sites) == exp and len(k.regs) == 1, f"{k.kind} {k.name!r} arity mismatch")
         if k.kind == "factor":
             _ident(k.witness, "factor witness")
-            _req(k.name not in fmap, f"Duplicate factor kernel {k.name!r}")
-            _req(k.witness not in wits, f"Duplicate witness {k.witness!r} across factors")
+            _req(k.name not in fmap and k.witness not in wits, f"Duplicate witness {k.witness!r}")
             wits.add(k.witness)
             fmap[k.name] = k
         for s in k.sites:
             claim(s, f"{k.kind} {k.name}")
+    for es in trace.extra_sites:
+        claim(es, "extra check")
     for pt in trace.ports:
         _ident(pt.name, "output port")
         _req(pt.name not in seen_p, f"Duplicate output port {pt.name!r}")
         seen_p.add(pt.name)
         claim(pt.finite_site, f"port {pt.name}")
 
-    seen_st: set[int] = set()
-    def_s: set[int] = set()
+    seen_st, def_s = set[int](), set(trace.extra_sites)
 
     def def_r(nm: str, sh: tuple[int, ...], sn: int, st: set[int]) -> None:
         _ident(nm, "register")
@@ -305,9 +270,10 @@ def validate_trace(trace: SSATrace) -> tuple[dict[str, tuple[int, ...]], dict[st
                 chk_g(it.guard, up, f"Factor {it.name!r}")
                 def_s.update(it.sites)
             elif it.kind == "solve":
-                _req(it.ref_id in fmap, f"Solve {it.name!r} unknown factor {it.ref_id!r}")
-                fk = fmap[it.ref_id]
-                _req(fk.step < sn and fk.shape[0] == it.shape[0] and sh == it.shape, "Solve bad")
+                _req(it.ref_id in fmap and len(it.substeps) == 2, f"Solve {it.name!r} bad ref")
+                fk, (ps, ls) = fmap[it.ref_id], it.substeps
+                ok_s = fk.step < ps < ls < sn and fk.shape[0] == it.shape[0] and sh == it.shape
+                _req(ok_s, f"Solve {it.name!r} bad order/shape")
                 chk_g(it.guard, up | set(fk.guard) | set(fk.sites), f"Solve {it.name!r}")
                 def_r(it.name, it.shape, sn, set(it.guard))
             else:
@@ -336,55 +302,252 @@ def validate_trace(trace: SSATrace) -> tuple[dict[str, tuple[int, ...]], dict[st
             _req(len(it.operands) == ar, f"Step {it.name!r} expected {ar} operands")
             if it.kind == "scale":
                 _weight(it.weight, it.name)
-            def_r(it.name, it.shape, sn, set().union(*(rd(o, sn, it.name)[1] for o in it.operands)))
+            _req(it.guard_step is None or sn < it.guard_step, f"Step {it.name!r} bad guard_step")
+            end_s = it.guard_step if it.guard_step is not None else sn
+            def_r(
+                it.name, it.shape, end_s, set().union(*(rd(o, sn, it.name)[1] for o in it.operands))
+            )
     for pt in trace.ports:
         _req(pt.value_reg in shapes and pt.tested_reg in shapes, f"Port {pt.name!r} undefined reg")
     return shapes, rstep
 
 
+def _tested_val(graph: Graph, gates: ResultGates) -> Value:
+    (test,) = graph.defs[gates.final].inputs
+    _, finite, _ = graph.defs[test].inputs
+    _, every = graph.defs[finite].inputs
+    ins = graph.defs[every]
+    (x,) = graph.defs[ins.inputs[0]].inputs if ins.op == "all" else ins.inputs
+    return x
+
+
+def _port_leaves(
+    graph: Graph, v: Value, cols: tuple[int, ...], sids: dict[Value, int], fin: Value
+) -> list[int]:
+    if _starts_ok(graph, v, cols):
+        return []
+    ok_s = _ir_shape(v) in ((), cols) and v.dtype == np.dtype("int32")
+    require(ok_s and v.per_column == (bool(v.shape) or v is fin), "status scope")
+    if v in sids:
+        return [sids[v]]
+    ins = graph.defs.get(v)
+    if not cols and ins is not None and ins.op == "max":
+        (sc,) = graph.read(v, "max", 1)
+        require(sc is fin, "a reduction of the final scalar test")
+        return _port_leaves(graph, sc, cols, sids, fin)
+    lhs, rhs = graph.read(v, "maximum", 2)
+    require(bool(v.shape) == bool(lhs.shape or rhs.shape), "column-preserving joins")
+    return _port_leaves(graph, lhs, cols, sids, fin) + _port_leaves(graph, rhs, cols, sids, fin)
+
+
+def _anc(defs: dict[Value, Instruction], roots: list[Value]) -> set[Value]:
+    seen, stk = set[Value](), list(roots)
+    while stk:
+        cur = stk.pop()
+        if cur not in seen:
+            seen.add(cur)
+            if cur in defs:
+                stk.extend(defs[cur].inputs)
+    return seen
+
+
 def encode_program(
     program: IRProgram, *, input_slots: tuple[InputSlot, ...] | None = None
 ) -> SSATrace:
-    """Lower a real `structax.ir.Program` into an audited `SSATrace` with kernel/view tables."""
+    """Lower a real `structax.ir.Program` into `SSATrace` via shipped `Graph` matchers."""
     _req(bool(program.inputs) and bool(program.results), "Program needs inputs and results")
+    _req(all(len(i.outputs) > 0 for i in program.body), "Leftover zero-output instruction")
     slots = input_slots or tuple(
-        InputSlot(i, _shape(v), v.dtype) for i, v in enumerate(program.inputs)
+        InputSlot(i, _pos_shape(v), v.dtype) for i, v in enumerate(program.inputs)
     )
     _req(len(slots) == len(program.inputs), "InputSlot count must match program.inputs")
-    vreg: dict[Value, str] = {}
-    vg: dict[Value, set[int]] = {}
+    dt, i32 = slots[0].dtype, np.dtype("int32")
+    _req(dt in _REAL_DTYPES and all(s.dtype == dt for s in slots), "Expected one real dtype")
     for i, (v, sl) in enumerate(zip(program.inputs, slots, strict=True)):
-        _req(_shape(v) == sl.shape, f"Input {i} shape mismatch")
-        vreg[v], vg[v] = f"in{i}", set()
-    needed = {v for res in program.results for v in res.leaves()}
-    live: set[int] = set()
-    for idx in range(len(program.body) - 1, -1, -1):
-        ins = program.body[idx]
-        if any(o in needed for o in ins.outputs):
-            live.add(idx)
-            needed.update(a for a in ins.inputs if isinstance(a, Value))
-    for idx, ins in enumerate(program.body):
-        _req(idx in live, f"Unused/leftover instruction {ins.op!r} at step {idx}")
+        _req(_pos_shape(v) == sl.shape and v.dtype == sl.dtype, f"Input {i} mismatch")
+    graph, body = Graph(program), program.body
+    ok_sl = all(
+        not v.repeats and (v.source is None or i.op == "guard") for v, i in graph.defs.items()
+    )
+    require(ok_sl, "a straight-line program")
+    step_of: dict[Value, int] = {v: -1 for v in program.inputs}
+    for idx, ins in enumerate(body):
+        for o in ins.outputs:
+            step_of[o] = idx
+    readers: Counter[Value] = Counter(x for i in body for x in i.inputs)
+    for r in program.results:
+        readers.update(r.leaves())
 
-    consts: dict[Value, object] = {}
-    sites_of: dict[Value, set[int]] = {}
-    prior_of: dict[Value, tuple[set[int], int]] = {}
-    pred_m: dict[Value, tuple[Value, bool]] = {}
-    chk: dict[int, tuple[Value, bool]] = {}
-    vlink: dict[Value, Value] = {}
-    gated: dict[Value, tuple[Value, set[int]]] = {}
-    masks: dict[Value, tuple[Value, set[int]]] = {}
-    lu_st: dict[Value, int] = {}
-    div_site: dict[Value, int] = {}
-    tri_l: dict[Value, tuple[int, Value, set[int]]] = {}
-    slices: dict[Value, list[tuple[int, int, int, Value]]] = {}
-    cast3d: dict[Value, tuple[Value, tuple[int, int, int], bool]] = {}
-    f_raw: list[tuple[str, int, str, list[int | None], tuple[int, ...], tuple[int, ...]]] = []
-    kernels: list[KernelEntry] = []
-    views: list[ViewEntry] = []
-    steps: list[ArithStep] = []
-    cnt: dict[str, int] = {}
-    next_site = 1
+    prim_recs: list[tuple[Output, Value]] = []
+    kept_recs: list[tuple[Output, Value]] = []
+    for r in program.results:
+        _req(isinstance(r, Output) and isinstance(r.value, Value), "Expected Value output")
+        assert isinstance(r.value, Value)
+        r_ins = graph.defs.get(r.value)
+        if r_ins is not None and r_ins.op == "where":
+            _req(not kept_recs, "Primary outputs must precede kept factor records")
+            prim_recs.append((r, r.value))
+        else:
+            kept_recs.append((r, r.value))
+    _req(bool(prim_recs), "Program must have at least one masked primary output")
+    gates_l = [result_gates(graph, r, _pos_shape(rv), dt) for r, rv in prim_recs]
+    diag_vals, res_sites, port_subjs = set[Value](), list[Value](), list[Value]()
+    for (rec, _), gt in zip(prim_recs, gates_l, strict=True):
+        subj = gt.subject
+        if rec.diagnostics:
+            dns = tuple(nm for nm, _ in rec.diagnostics)
+            _req(dns == ("backward_error", "residual_norm", "rhs_norm"), "Bad solve diagnostics")
+            be, d_outs = rec.diagnostics[0][1], tuple(v for _, v in rec.diagnostics)
+            bem = graph.defs.get(be)
+            ok_m = bem is not None and bem.op == "backward_error_metrics" and bem.outputs == d_outs
+            _req(ok_m and bool(subj.guards), "Bad metrics or missing residual guard")
+            assert bem is not None
+            raw_s, rs = graph.unguard(subj), subj.guards[-1]
+            (cmp_v,) = graph.read(rs, "check", 1, otherwise=2)
+            _req(graph.read(cmp_v, "le", 2)[0] is be, "Residual check must test backward_error")
+            res_sites.append(rs)
+            d_anc = _anc(graph.defs, [*bem.inputs, *bem.outputs, cmp_v, rs])
+            d_only = {v for v in d_anc - _anc(graph.defs, [raw_s]) if v in graph.defs}
+            diag_vals.update(d_only)
+            graph.used.update(d_only)
+            subj = raw_s
+        port_subjs.append(subj)
+
+    casts = _casts(program, matched=frozenset(diag_vals))
+    _req(casts.keys().isdisjoint(program.inputs), "Casts cannot alias inputs")
+    cast_steps = _moved(casts)
+    graph.used.update(cast_steps)
+    sids: dict[Value, int] = {}
+
+    def assign_site(v: Value) -> int:
+        _req(v not in sids, "Duplicate status site binding")
+        sids[v] = len(sids) + 1
+        return sids[v]
+
+    def _chk_r(x: Value, y: Value, sh: tuple[int, ...]) -> bool:
+        return x.dtype == dt and y.dtype == dt and _pos_shape(x) == sh and _pos_shape(y) == sh
+
+    lu_info: list[tuple[str, int, Value, Value, Value, Value, Value, Value]] = []
+    gd_to_lu, by_op = dict[Value, int](), dict[str, list[Instruction]]()
+    st_fwd = {"lower": True, "orientation": "plain", "unit": True}
+    st_bk = {"lower": False, "orientation": "plain", "unit": False}
+    for ins in body:
+        by_op.setdefault(ins.op, []).append(ins)
+    gds_by_in: dict[Value, list[Value]] = {}
+    for gi in by_op.get("guard", ()):
+        gds_by_in.setdefault(gi.inputs[0], []).append(gi.outputs[0])
+    tris = by_op.get("solve_triangular", ())
+    for fi, ins in enumerate(by_op.get("lu", ())):
+        _req(not ins.static and len(ins.inputs) == 1 and len(ins.outputs) == 2, "Bad lu op")
+        (core,), (pk, piv) = ins.inputs, ins.outputs
+        sh = _pos_shape(core)
+        _req(len(sh) == 2 and sh[0] == sh[1] and core.dtype == dt, "LU needs square real mat")
+        maps = [i.outputs[0] for i in by_op.get("pivots_to_permutation", ()) if i.inputs == (piv,)]
+        gds = gds_by_in.get(pk, [])
+        _req(len(maps) == 1 and len(gds) == 1, "One row map and one guarded copy per LU")
+        rows, gd = maps[0], gds[0]
+        ok_w = graph.read(rows, "pivots_to_permutation", 1) == (piv,) and graph.unguard(gd) is pk
+        _req(ok_w and readers[pk] == 2 and readers[piv] == 1, "Bad LU wiring or leak")
+        ok_p = (
+            piv.dtype == i32
+            and rows.dtype == i32
+            and _pos_shape(piv) == _pos_shape(rows) == (sh[0],)
+        )
+        _req(_chk_r(pk, gd, sh) and ok_p and bool(gd.guards), "LU factor shape/dtype or guard bad")
+        fs, skip_g = gd.guards[-1], set(gd.guards) | set(core.guards) | set(res_sites)
+        fws = [i.outputs[0] for i in tris if i.inputs[:1] == (gd,) and _static(i, st_fwd)]
+        bks = [i.outputs[0] for y in fws for i in tris if i.inputs == (gd, y)]
+        bg = [s for b in bks for g in gds_by_in.get(b, ()) for s in g.guards]
+        cp = [s for s in dict.fromkeys(bg) if s not in skip_g]
+        _req(bool(cp), f"LU factor f{fi} missing pivot check site")
+        ps_v = cp[0]
+        _factor_tests(graph, Factors(core, pk, pk, gd, gd, rows, None), fs, ps_v)
+        graph.used.update(ins.outputs)
+        assign_site(fs)
+        assign_site(ps_v)
+        gd_to_lu[gd] = len(lu_info)
+        lu_info.append((f"f{fi}", step_of[pk], core, pk, rows, gd, fs, ps_v))
+
+    solve_out: dict[Value, tuple[int, Value, int, int]] = {}
+    diag_row: dict[Value, tuple[str, Value, Value, int]] = {}
+    div_out: dict[Value, tuple[str, Value, int, int]] = {}
+    raw_sl: dict[Value, list[tuple[int, int, int, Value]]] = {}
+    for idx, ins in enumerate(body):
+        ov = ins.outputs[0]
+        if ov in diag_vals:
+            continue
+        if ins.op == "solve_triangular" and dict(ins.static).get("lower"):
+            gd, perm = graph.read(ov, "solve_triangular", 2, **st_fwd)
+            _req(gd in gd_to_lu, "solve_triangular must read guarded LU factor")
+            li = gd_to_lu[gd]
+            f_rows, f_fs, f_ps = lu_info[li][4], lu_info[li][6], lu_info[li][7]
+            rhs, r_in = graph.read(perm, "gather", 2)
+            _req(r_in is f_rows, "gather must read pivots_to_permutation of the same LU")
+            bks = [i.outputs[0] for i in tris if i.inputs == (gd, ov)]
+            _req(len(bks) == 1, "Expected one upper solve_triangular per lower solve")
+            raw = bks[0]
+            _req(graph.read(raw, "solve_triangular", 2, **st_bk) == (gd, ov), "Bad upper solve")
+            sol = graph.guarded_result(raw)
+            ok_u = readers[perm] == 1 and readers[ov] == 1 and readers[raw] == 1
+            _req(ok_u and {f_fs, f_ps} <= set(sol.guards), "Bad LU solve reuse or guard")
+            rsh = _pos_shape(rhs)
+            ok_sh = len(rsh) == 2 and all(
+                v.dtype == dt and _pos_shape(v) == rsh for v in (perm, ov, raw)
+            )
+            _req(ok_sh, "Bad LU solve shape or dtype")
+            solve_out[sol] = (li, rhs, step_of[f_rows], step_of[ov])
+        elif ins.op == "div":
+            rhs, row = graph.read(ov, "div", 2)
+            (prot,) = graph.read(row, "getitem", 1, index=_ROW)
+            gd = graph.guarded_result(ov)
+            _req(bool(gd.guards), "Diagonal division missing divisor guard")
+            if row not in diag_row:
+                pi = graph.defs.get(prot)
+                _req(pi is not None and pi.op == "where", "Expected protected divisor")
+                assert pi is not None
+                dv = pi.inputs[1]
+                skip_d = set(rhs.guards) | set(dv.guards) | set(res_sites)
+                cands = [s for s in gd.guards if s not in skip_d]
+                _req(bool(cands), "Diagonal division missing divisor guard")
+                ds = cands[-1]
+                divisor_test(graph, dv, prot, ds)
+                assign_site(ds)
+                diag_row[row] = (f"dinv{len(diag_row)}", dv, ds, step_of[row])
+            dn, _, ds, _ = diag_row[row]
+            rsh = _pos_shape(rhs)
+            ok_d = ds in gd.guards and rhs.dtype == dt and ov.dtype == dt and len(rsh) == 2
+            _req(ok_d and _pos_shape(row) == (rsh[0], 1), "Bad div shape or guard")
+            div_out[gd] = (dn, rhs, step_of[ov], step_of[gd])
+        elif ins.op == "getitem" and ov not in graph.used and dict(ins.static).get("index") != _ROW:
+            src = ins.inputs[0]
+            raw_sl.setdefault(src, []).append((*row_slice(graph, ov, src), idx, ov))
+
+    split_at: dict[int, tuple[Value, tuple[int, int, int, Value], tuple[int, int, int, Value]]] = {}
+    for src, bkt in raw_sl.items():
+        _req(len(bkt) == 2, f"Expected paired row slices, got {len(bkt)}")
+        (a0, e0, i0, _), (a1, e1, i1, _) = bkt[0], bkt[1]
+        n0 = _pos_shape(src)[0]
+        ok_p = (a0 == 0 and e0 == a1 and e1 == n0) or (a1 == 0 and e1 == a0 and e0 == n0)
+        _req(ok_p, "Bad row partition")
+        split_at[min(i0, i1)] = (src, bkt[0], bkt[1])
+
+    extra_sids = tuple(assign_site(rs) for rs in res_sites)
+    for gt in gates_l:
+        assign_site(gt.final)
+    known_s = frozenset(sids)
+    kept_ok: dict[Value, frozenset[Value]] = {}
+    for _, _, core, _, rows, gd, fs, _ in lu_info:
+        up = frozenset(s for s in core.guards if s in sids)
+        kept_ok[rows], kept_ok[gd] = up, up | {fs}
+        if core not in program.inputs:
+            kept_ok[core] = up
+    for kr, kv in kept_recs:
+        _req(not kr.diagnostics and kv in kept_ok, "Unexpected kept result")
+        _req(_scalar_leaves(graph, kr.status, known_s) == kept_ok[kv], "Kept status mismatch")
+
+    vreg: dict[Value, str] = {v: f"in{i}" for i, v in enumerate(program.inputs)}
+    zvals, cnt = set[Value](), dict[str, int]()
+    kernels, views, steps = list[KernelEntry](), list[ViewEntry](), list[ArithStep]()
 
     def fresh(p: str) -> str:
         cnt[p] = cnt.get(p, 0) + 1
@@ -394,200 +557,115 @@ def encode_program(
         _req(v in vreg, "Instruction reads unencoded register")
         return vreg[v]
 
-    def peel(v: Value) -> Value:
-        while v in gated:
-            v = gated[v][0]
-        return v
+    def gtuple(gs: tuple[Value, ...]) -> tuple[int, ...]:
+        _req(all(g in sids for g in gs), "Guard references unverified site")
+        return tuple(sorted({sids[g] for g in gs}))
 
-    for idx, ins in enumerate(program.body):
-        op, st, ins_in, ins_out = ins.op, dict(ins.static), ins.inputs, ins.outputs
-        if op == "constant":
-            consts[ins_out[0]] = st["value"]
-            if st["value"] == 0 and ins_out[0].dtype == np.dtype("int32"):
-                sites_of[ins_out[0]] = set()
-        elif op in _PRED_U:
-            rt, fn = pred_m.get(ins_in[0], (ins_in[0], False))
-            pred_m[ins_out[0]] = (rt, op == "isfinite" or (op == "all" and fn))
-        elif op in _PRED_O:
-            rts = [pred_m.get(a, (a, False))[0] for a in ins_in if a not in consts]
-            if rts:
-                pred_m[ins_out[0]] = (rts[0], False)
-        elif op == "eq":
-            a, b = ins_in
-            for x, y in ((a, b), (b, a)):
-                if y in consts and consts[y] == 0 and x in sites_of:
-                    vlink[ins_out[0]] = x
-                    break
-        elif op == "check":
-            _req(ins_in[0] in pred_m, f"Check at step {idx} has unrecognized predicate")
-            raw_s, is_fin = pred_m[ins_in[0]]
-            subj, sid, next_site = peel(raw_s), next_site, next_site + 1
-            sites_of[ins_out[0]], chk[sid] = {sid}, (subj, is_fin)
-            if subj in lu_st:
-                fi, pos = lu_st[subj], (0 if is_fin else 1)
-                _req(f_raw[fi][3][pos] is None, f"Duplicate check on factor f{fi}")
-                f_raw[fi][3][pos] = sid
-            elif not is_fin and len(_shape(subj)) == 1:
-                div_site[subj] = sid
-        elif op == "maximum":
-            sa, sb = sites_of[ins_in[0]], sites_of[ins_in[1]]
-            sites_of[ins_out[0]] = sa | sb
-            for pre, cand in ((sa, sb), (sb, sa)):
-                if len(cand) == 1:
-                    s0 = next(iter(cand))
-                    if s0 not in pre and chk[s0][1] and chk[s0][0] not in lu_st:
-                        prior_of[ins_out[0]] = (pre, s0)
-                        break
-        elif op == "guard":
-            out, (val, status) = ins_out[0], ins_in
-            st_s = set(sites_of[status])
-            gated[out], vg[out] = (val, st_s), vg.get(val, set()) | st_s
-            if val in vreg:
-                vreg[out] = vreg[val]
-            if val in lu_st:
-                lu_st[out] = lu_st[val]
-            if val in vlink:
-                vlink[out] = vlink[val]
-        elif op == "where":
-            cond, val, fill = ins_in
-            fv = consts.get(fill)
-            _req(cond in vlink and isinstance(fv, float) and isnan(fv), f"Bad where at {idx}")
-            masks[ins_out[0]] = (val, set(sites_of[vlink[cond]]))
-        elif op == "lu":
-            packed, piv = ins_out
-            sh = _shape(ins_in[0])
-            _req(len(sh) == 2 and sh[0] == sh[1], f"LU expects square matrix at step {idx}")
-            fi, g0 = len(f_raw), tuple(sorted(vg.get(ins_in[0], set())))
-            f_raw.append((f"f{fi}", idx, reg(ins_in[0]), [None, None], g0, sh))
-            lu_st[packed] = lu_st[piv] = fi
-        elif op == "pivots_to_permutation":
-            lu_st[ins_out[0]] = lu_st[ins_in[0]]
-        elif op == "gather":
-            tri_l[ins_out[0]] = (lu_st[ins_in[1]], ins_in[0], set())
-        elif op == "solve_triangular":
-            out, (pk, ri) = ins_out[0], ins_in
-            fi, lo, un = lu_st[pk], st.get("lower"), st.get("unit")
-            g_fi, orig, gset = tri_l[ri]
-            _req(g_fi == fi and lo is un, f"Unsupported/mismatched solve_triangular at step {idx}")
-            ag = gset | vg.get(pk, set()) | vg.get(orig, set())
-            if lo is True:
-                tri_l[out] = (fi, orig, ag)
-            else:
-                nm, gt, sh = fresh("sol"), tuple(sorted(ag)), _shape(out)
-                kernels.append(KernelEntry(nm, "solve", idx, (reg(orig),), (), gt, sh, f"f{fi}"))
-                vreg[out], vg[out] = nm, ag
-        elif op == "div":
-            _req(consts.get(ins_in[0]) == 1.0, f"Only reciprocal 1/d supported at step {idx}")
-            vlink[ins_out[0]] = ins_in[1]
-        elif op == "diag":
-            _req(ins_in[0] in vlink, f"diag at step {idx} must wrap reciprocal 1/d")
-            den, raw_d = vlink[ins_in[0]], peel(vlink[ins_in[0]])
-            _req(raw_d in div_site, f"Diagonal divisor missing check at step {idx}")
-            ds, nm, sz = div_site[raw_d], fresh("dinv"), _shape(raw_d)[0]
-            ag = vg.get(ins_in[0], set()) | vg.get(den, set()) | {ds}
-            gt = tuple(sorted(ag))
-            kernels.append(KernelEntry(nm, "diag_inv", idx, (reg(den),), (ds,), gt, (sz, sz)))
-            vreg[ins_out[0]], vg[ins_out[0]] = nm, ag
+    lu_by_pk = {x[3]: x for x in lu_info}
+    umap: dict[str, Literal["scale", "conj", "trans"]] = {
+        "neg": "scale",
+        "conj": "conj",
+        "transpose": "trans",
+    }
+    for idx, ins in enumerate(body):
+        if all(o in diag_vals for o in ins.outputs):
+            continue
+        out, op = ins.outputs[0], ins.op
+        if out in casts:
+            cs, nm = casts[out], fresh("cast")
+            ve = ViewEntry(nm, "cast", idx, (reg(cs.source),), (nm,), (_pos_shape(out),), cs.view)
+            views.append(ve)
+            vreg[out] = nm
+        elif out in cast_steps or out in graph.used:
+            if idx in split_at:
+                src, (a0, e0, _, v0), (a1, e1, _, v1) = split_at[idx]
+                cw, sp = _pos_shape(src)[1], fresh("split")
+                slt, sht = (f"{sp}_u", f"{sp}_l"), ((e0 - a0, cw), (e1 - a1, cw))
+                views.append(ViewEntry(sp, "split", idx, (reg(src),), slt, sht, f"{a0},{a1}"))
+                vreg[v0], vreg[v1] = slt
+            elif out in lu_by_pk:
+                fn, fst, core, _, _, _, fs, psv = lu_by_pk[out]
+                wi = sum(1 for k in kernels if k.kind == "factor")
+                f_s, f_g, f_sh = (sids[fs], sids[psv]), gtuple(core.guards), _pos_shape(core)
+                ke = KernelEntry(fn, "factor", fst, (reg(core),), f_s, f_g, f_sh, "", f"wF{wi}")
+                kernels.append(ke)
+            elif out in diag_row:
+                dn, dv, ds, dstep = diag_row[out]
+                sz, dg = _pos_shape(dv)[0], tuple(sorted({*gtuple(dv.guards), sids[ds]}))
+                ke = KernelEntry(dn, "diag_inv", dstep, (reg(dv),), (sids[ds],), dg, (sz, sz))
+                kernels.append(ke)
+                vreg[out] = dn
+            elif out in solve_out:
+                li, rhs, ps, ls = solve_out[out]
+                nm, sg, ssh = fresh("sol"), gtuple(out.guards), _pos_shape(out)
+                fid = lu_info[li][0]
+                ke = KernelEntry(nm, "solve", idx, (reg(rhs),), (), sg, ssh, fid, "", (ps, ls))
+                kernels.append(ke)
+                vreg[out] = nm
+            elif out in div_out:
+                dn, rhs, ms, gsi = div_out[out]
+                nm = fresh("s")
+                steps.append(ArithStep(nm, ms, "mul", (dn, reg(rhs)), _pos_shape(out), None, gsi))
+                vreg[out] = nm
         elif op == "eye":
-            nm, d = fresh("eye"), _shape(ins_out[0])[0]
-            views.append(ViewEntry(nm, "eye", idx, (), (nm,), ((d, d),)))
-            vreg[ins_out[0]], vg[ins_out[0]] = nm, set()
-        elif op == "getitem":
-            out, src, ix = ins_out[0], ins_in[0], st.get("index")
-            _req(isinstance(ix, tuple) and len(ix) == 1, "Row slice only")
-            assert isinstance(ix, tuple)
-            slc = ix[0]
-            _req(isinstance(slc, tuple) and len(slc) == 4 and slc[0] == "slice", "Row slice only")
-            assert isinstance(slc, tuple)
-            r0 = slc[1].value if isinstance(slc[1], Poly) else slc[1]
-            r1 = slc[2].value if isinstance(slc[2], Poly) else slc[2]
-            _req(type(r0) is int and type(r1) is int and slc[3] is None, "Unit int slice only")
-            assert isinstance(r0, int) and isinstance(r1, int)
-            slices.setdefault(src, []).append((r0, r1, idx, out))
-            bkt = slices[src]
-            if len(bkt) == 2:
-                (a0, e0, i0, v0), (a1, e1, i1, v1) = sorted(bkt, key=lambda t: t[0])
-                sh = _shape(src)
-                _req(a0 == 0 and e0 == a1 and e1 == sh[0], f"Row slices must partition {sh[0]}")
-                sp = fresh("split")
-                sl_t, sh_t = (f"{sp}_u", f"{sp}_l"), ((e0, sh[1]), (e1 - e0, sh[1]))
-                views.append(ViewEntry(sp, "split", max(i0, i1), (reg(src),), sl_t, sh_t))
-                vreg[v0], vg[v0] = sl_t[0], set(vg.get(src, set()))
-                vreg[v1], vg[v1] = sl_t[1], set(vg.get(src, set()))
-                del slices[src]
+            nr = dict(ins.static).get("n")
+            graph.read(out, "eye", 0, dtype=dt, n=nr)
+            ns, nm = _size(nr), fresh("eye")
+            views.append(ViewEntry(nm, "eye", idx, (), (nm,), ((ns, ns),)))
+            vreg[out] = nm
+        elif op == "zeros" and out.dtype == dt:
+            sr = dict(ins.static).get("shape")
+            graph.read(out, "zeros", 0, dtype=dt, shape=sr)
+            _req(_sizes(sr) == _pos_shape(out), "zeros shape mismatch")
+            zvals.add(out)
         elif op == "concatenate":
-            _req(st.get("axis", 0) == 0 and len(ins_in) == 2, "Expected axis=0 binary concat")
-            u, lo, nm = ins_in[0], ins_in[1], fresh("stack")
-            sh_o = _shape(ins_out[0])
-            views.append(ViewEntry(nm, "stack", idx, (reg(u), reg(lo)), (nm,), (sh_o,)))
-            vreg[ins_out[0]], vg[ins_out[0]] = nm, vg.get(u, set()) | vg.get(lo, set())
-        elif op == "reshape":
-            out, src, sh = ins_out[0], ins_in[0], _shape(ins_out[0])
-            if len(sh) == 3:
-                cast3d[out] = (src, (sh[0], sh[1], sh[2]), False)
-            elif len(sh) == 2:
-                orig, sp_s = (src, ".reshape")
-                if src in cast3d and cast3d[src][2]:
-                    orig, (a, b, r), _ = cast3d.pop(src)
-                    sp_s = f".swap {a} {b} {r}"
-                nm = fresh("cast")
-                views.append(ViewEntry(nm, "cast", idx, (reg(orig),), (nm,), (sh,), sp_s))
-                vreg[out], vg[out] = nm, set(vg.get(orig, set()))
+            u, lo = row_stack(graph, out)
+            nm = fresh("stack")
+            views.append(ViewEntry(nm, "stack", idx, (reg(u), reg(lo)), (nm,), (_pos_shape(out),)))
+            vreg[out] = nm
+        elif op in ("matmul", "add"):
+            a, b = graph.read(out, op, 2)
+            if op == "add" and (b in zvals or a in zvals):
+                vreg[out] = reg(a if b in zvals else b)
             else:
-                raise Unsupported(f"Unsupported reshape {sh} at step {idx}")
-        elif op == "moveaxis" and ins_in[0] in cast3d and not cast3d[ins_in[0]][2]:
-            _req((st.get("source"), st.get("destination")) in ((0, 1), (1, 0)), "Bad moveaxis")
-            orig, dims, _ = cast3d.pop(ins_in[0])
-            cast3d[ins_out[0]] = (orig, dims, True)
-        elif op in ("matmul", "add", "neg", "mul", "conj", "transpose"):
-            out = ins_out[0]
-            if op == "mul" and any(a in pred_m for a in ins_in):
-                pred_m[out] = (next(pred_m[a][0] for a in ins_in if a in pred_m), False)
-                continue
-            nm, sh = fresh("s"), _shape(out)
-            if op in ("matmul", "add"):
-                a, b = ins_in
                 ak: Literal["mul", "add"] = "mul" if op == "matmul" else "add"
-                steps.append(ArithStep(nm, idx, ak, (reg(a), reg(b)), sh))
-                vreg[out], vg[out] = nm, vg.get(a, set()) | vg.get(b, set())
-            elif op == "mul":
-                cv, xv = (ins_in[0], ins_in[1]) if ins_in[0] in consts else (ins_in[1], ins_in[0])
-                _req(cv in consts, f"mul at step {idx} requires a static rational scalar")
-                w = real_weight(consts[cv], xv.dtype)
-                steps.append(ArithStep(nm, idx, "scale", (reg(xv),), sh, w))
-                vreg[out], vg[out] = nm, set(vg.get(xv, set()))
-            else:
-                a = ins_in[0]
-                _req(op != "transpose" or len(_shape(a)) == 2, f"Unsupported transpose at {idx}")
-                uk: Literal["scale", "conj", "trans"] = (
-                    "scale" if op == "neg" else "conj" if op == "conj" else "trans"
-                )
-                steps.append(ArithStep(nm, idx, uk, (reg(a),), sh, "(-1)" if op == "neg" else None))
-                vreg[out], vg[out] = nm, set(vg.get(a, set()))
-        else:
+                nm = fresh("s")
+                steps.append(ArithStep(nm, idx, ak, (reg(a), reg(b)), _pos_shape(out)))
+                vreg[out] = nm
+        elif op == "mul":
+            a, b = graph.read(out, "mul", 2)
+            cv, xv = (a, b) if (not a.shape and a in graph.defs) else (b, a)
+            _req(cv.dtype == dt, "Scalar multiplier dtype mismatch")
+            nm, w = fresh("s"), real_weight(graph.literal(cv, cv.dtype), dt)
+            steps.append(ArithStep(nm, idx, "scale", (reg(xv),), _pos_shape(out), w))
+            vreg[out] = nm
+        elif op in umap:
+            (a,) = graph.read(out, op, 1)
+            _req(op != "transpose" or len(_pos_shape(a)) == 2, "Only 2D transpose supported")
+            nm, uw = fresh("s"), ("(-1)" if op == "neg" else None)
+            steps.append(ArithStep(nm, idx, umap[op], (reg(a),), _pos_shape(out), uw))
+            vreg[out] = nm
+        elif op == "guard":
+            raw = graph.unguard(out)
+            _req(raw in vreg, "Guard wraps unencoded register")
+            vreg[out] = vreg[raw]
+        elif op not in ("constant", "zeros", "maximum", "max"):
             raise Unsupported(f"Unsupported IR instruction {op!r} at step {idx}")
 
-    _req(not slices and not cast3d, "Unpaired slice or incomplete 3D cast in program")
-    for fi, (fn, fstep, fm, fs, fg, fsh) in enumerate(f_raw):
-        _req(fs[0] is not None and fs[1] is not None, f"Factor {fn} missing finite/pivot check")
-        assert fs[0] is not None and fs[1] is not None
-        ke = KernelEntry(fn, "factor", fstep, (fm,), (fs[0], fs[1]), fg, fsh, witness=f"wF{fi}")
-        kernels.append(ke)
-    kernels.sort(key=lambda k: k.step)
     ports: list[PortSpec] = []
-    for i, res in enumerate(program.results):
-        val = res.value
-        _req(isinstance(val, Value) and val in masks, f"Output {i} is missing safety mask")
-        assert isinstance(val, Value)
-        gv, msites = masks[val]
-        _req(gv in gated, f"Output {i} is missing guard edge")
-        rv, gsites = gated[gv]
-        st_s = sites_of[res.status]
-        pr, fsid = prior_of.get(res.status, (set(), next(iter(st_s)) if len(st_s) == 1 else -1))
-        _req(fsid >= 0 and chk[fsid][1], f"Output {i} status must join prior cone with finite")
-        t = tuple(tuple(sorted(x)) for x in (pr, gsites, st_s, msites))
-        ports.append(PortSpec(f"out{i}", reg(rv), reg(chk[fsid][0]), fsid, t[0], t[1], t[2], t[3]))
-    trace = SSATrace(slots, tuple(kernels), tuple(views), tuple(steps), tuple(ports))
+    for i, (gt, subj) in enumerate(zip(gates_l, port_subjs, strict=True)):
+        cols, fin = _ir_shape(gt.reported), gt.final
+        p_t = tuple(
+            tuple(sorted({s for v in vs for s in _port_leaves(graph, v, cols, sids, fin)}))
+            for vs in ((gt.prior,), gt.guarded.guards, (gt.reported,), (gt.mask,))
+        )
+        tv = _tested_val(graph, gt)
+        tv = subj if (tv is gt.subject and subj is not gt.subject) else tv
+        ports.append(PortSpec(f"out{i}", reg(subj), reg(tv), sids[fin], *p_t))
+
+    graph.close()
+    kernels.sort(key=lambda k: k.step)
+    trace = SSATrace(slots, tuple(kernels), tuple(views), tuple(steps), tuple(ports), extra_sids)
     validate_trace(trace)
     return trace
 
@@ -608,7 +686,7 @@ class DiagHint(NamedTuple):
 class WoodburyHint(NamedTuple):
     tag: str
     eye_id: str
-    regs: tuple[str, str, str, str, str, str]  # (left, right, rhs, core, proj, ans)
+    regs: tuple[str, str, str, str, str, str]
     base_u: SolveHint
     base_b: SolveHint
     core: SolveHint
@@ -620,7 +698,7 @@ class SchurHint(NamedTuple):
     tag: str
     split_id: str
     stack_id: str
-    regs: tuple[str, str, str, str, str, str]  # (b, c, d, schur_rhs, back, pivot_rows)
+    regs: tuple[str, str, str, str, str, str]
     coupling: SolveHint
     forward: SolveHint
     schur: SolveHint
@@ -637,28 +715,15 @@ class BlockDiagHint(NamedTuple):
     lower: SolveHint
 
 
-class KronActionHint(NamedTuple):
-    tag: str
-    regs: tuple[str, str, str]  # (left, right, operand)
-    casts: tuple[str, str, str]  # (start_id, turn_id, flat_id)
-
-
+KronActionHint = NamedTuple(
+    "KronActionHint",
+    [("tag", str), ("regs", tuple[str, str, str]), ("casts", tuple[str, str, str])],
+)
 SolveHint = Union[FactorHint, DiagHint, WoodburyHint, SchurHint, BlockDiagHint]
 OutputHint = Union[SolveHint, KronActionHint]
-
-
-class OutputBundle(NamedTuple):
-    goal: Goal
-    port_name: str
-    derivation: OutputHint
-
-
-def _sites(sites: tuple[int, ...]) -> str:
-    return "[" + ", ".join(f"⟨{s}⟩" for s in sites) + "]"
-
-
-def _chk(expr: str) -> str:
-    return f"(by decide +kernel : {expr} = true)"
+OutputBundle = NamedTuple(
+    "OutputBundle", [("goal", Goal), ("port_name", str), ("derivation", OutputHint)]
+)
 
 
 def emit_certificate(trace: SSATrace, outputs: tuple[OutputBundle, ...]) -> str:
@@ -669,14 +734,10 @@ def emit_certificate(trace: SSATrace, outputs: tuple[OutputBundle, ...]) -> str:
     dt: np.dtype[np.float64] = np.dtype(np.float64)
     extras = [p for vw in trace.views for p in zip(vw.slots, vw.shapes, strict=True)]
     extras.extend((k.name, k.shape) for k in trace.kernels if k.kind != "factor")
-    eidx = {nm: i for i, (nm, _) in enumerate(extras)}
-    kmap = {k.name: k for k in trace.kernels}
-    vmap = {v.name: v for v in trace.views}
-    amap = {a.name: a for a in trace.steps}
-    env: dict[str, Value] = {
-        nm: Value(tuple(Poly.constant(d) for d in sh), dt)
-        for nm, sh in (*extras, *((f"in{s.index}", s.shape) for s in trace.input_slots))
-    }
+    eidx, kmap = {nm: i for i, (nm, _) in enumerate(extras)}, {k.name: k for k in trace.kernels}
+    vmap, amap = {v.name: v for v in trace.views}, {a.name: a for a in trace.steps}
+    in_s = [(f"in{s.index}", s.shape) for s in trace.input_slots]
+    env = {nm: Value(tuple(Poly.constant(d) for d in sh), dt) for nm, sh in (*extras, *in_s)}
     regs = Registers(list(env.values()), "startScope")
     for st in trace.steps:
         val = Value(tuple(Poly.constant(d) for d in st.shape), dt)
@@ -688,13 +749,16 @@ def emit_certificate(trace: SSATrace, outputs: tuple[OutputBundle, ...]) -> str:
     s0 = f"def extraScope : List Shape := [{ex_sh}]\n"
     s1 = "def startScope : List Shape := extraScope ++ inputs\n"
     prog_src = s0 + s1 + regs.region("program", "finished", typed=True)
-    used: set[str] = set()
-    tags: set[str] = set()
-    defs: list[str] = []
-    wits: dict[str, str] = {}
-    eyes: dict[str, str] = {}
-    casts: list[tuple[str, str]] = []
-    kerns: list[tuple[str, str]] = []
+    used, tags, defs = set[str](), set[str](), list[str]()
+    wits, eyes = dict[str, str](), dict[str, str]()
+    fac_defs, diag_owner = dict[str, str](), dict[str, str]()
+    casts, kerns = list[tuple[str, str]](), list[tuple[str, str]]()
+
+    def _s(st: tuple[int, ...]) -> str:
+        return "[" + ", ".join(f"⟨{s}⟩" for s in st) + "]"
+
+    def _c(expr: str) -> str:
+        return f"(by decide +kernel : {expr} = true)"
 
     def utag(t: str) -> str:
         _ident(t, "derivation tag")
@@ -720,11 +784,19 @@ def emit_certificate(trace: SSATrace, outputs: tuple[OutputBundle, ...]) -> str:
                 used.add(nm)
                 mark(*amap[nm].operands)
 
+    def ensure_fac(fk: KernelEntry) -> str:
+        if fk.name not in fac_defs:
+            fd = f"fk_{fk.name}"
+            a = f"{fref(fk.regs[0])}, {fk.step}, ⟨{fk.sites[0]}⟩, ⟨{fk.sites[1]}⟩"
+            defs.append(f"def {fd} : FactorStep finished {fk.shape[0]} := ⟨{a}, {_s(fk.guard)}⟩")
+            fac_defs[fk.name] = fd
+        return fac_defs[fk.name]
+
     def info(d: OutputHint) -> tuple[str, set[int], list[str]]:
         if isinstance(d, FactorHint):
             sk = get(kmap, d.solve_id, "solve")
             fk = get(kmap, sk.ref_id, "factor")
-            return sk.name, set(sk.guard) | set(fk.guard) | set(fk.sites), [f"f_{d.tag}"]
+            return sk.name, set(sk.guard) | set(fk.guard) | set(fk.sites), [f"fk_{fk.name}"]
         if isinstance(d, DiagHint):
             dk = get(kmap, d.inv_id, "diag_inv")
             return d.mul_reg, set(dk.guard) | set(dk.sites), [f"d_{d.tag}"]
@@ -746,17 +818,19 @@ def emit_certificate(trace: SSATrace, outputs: tuple[OutputBundle, ...]) -> str:
         eq = f"toMat (program.run σ {ref}) = toMat (σ {sref(rg)})"
         return [f"  have {pid}_rhs : {eq} := rfl\n  rw [{pid}_rhs] at {pid}"]
 
-    def split_stack(sp_id: str, st_id: str, tag: str, dn: str) -> tuple[str, str, str, str]:
+    def split_stack(
+        sp_id: str, st_id: str, tag: str, dn: str
+    ) -> tuple[ViewEntry, ViewEntry, str, str, str, str]:
         sp, st = get(vmap, sp_id, "split"), get(vmap, st_id, "stack")
         used.update((sp.name, st.name))
         mark(*sp.regs, *st.regs)
-        a = f"{fref(sp.regs[0])}, {sref(sp.slots[0])}, {sref(sp.slots[1])}, 0, {sp.shapes[0][0]}"
-        sp_s = f"⟨{a}, {sp.step}⟩"
+        f0, f1 = (int(x) for x in sp.spec.split(",")) if "," in sp.spec else (0, sp.shapes[0][0])
+        a = f"{fref(sp.regs[0])}, {sref(sp.slots[0])}, {sref(sp.slots[1])}, {f0}, {f1}"
         st_s = f"⟨{fref(st.regs[0])}, {fref(st.regs[1])}, {sref(st.slots[0])}, {st.step}⟩"
         hs, hst = f"hSplit_{tag}", f"hStack_{tag}"
         casts.append((hs, f"{dn}.rhsSplit.Holds σ (program.run σ)"))
         casts.append((hst, f"{dn}.outStack.Holds σ (program.run σ)"))
-        return sp_s, st_s, hs, hst
+        return sp, st, f"⟨{a}, {sp.step}⟩", st_s, hs, hst
 
     def eq_lem(
         nm: str, sh: str, rg: str, ex: str, eq: str, evs: list[tuple[str, str]], sp: str
@@ -769,44 +843,48 @@ def emit_certificate(trace: SSATrace, outputs: tuple[OutputBundle, ...]) -> str:
         return [h1, *ev, f"    simpa [{sp}, {hs}] using h"]
 
     def hv_m(pid: str, thm: str, rule: str, rest: str) -> str:
-        return f"  have {pid} := {thm} (M := machine) holds {_chk(f'{rule}.check machine')} {rest}"
+        return f"  have {pid} := {thm} (M := machine) holds {_c(f'{rule}.check machine')} {rest}"
 
-    def emit_s(d: SolveHint, cone: str, j_e: str) -> tuple[list[str], str]:
+    def emit_s(d: SolveHint, cone: str, j_e: str) -> tuple[list[str], str, str]:
         if isinstance(d, FactorHint):
             tag, sk = utag(d.tag), get(kmap, d.solve_id, "solve")
             fk = get(kmap, sk.ref_id, "factor")
             used.update((fk.name, sk.name))
             mark(fk.regs[0], sk.regs[0])
-            fd, ud, (rows, cols) = f"f_{tag}", f"u_{tag}", sk.shape
-            f_a = f"{fref(fk.regs[0])}, {fk.step}, ⟨{fk.sites[0]}⟩, ⟨{fk.sites[1]}⟩"
-            defs.append(f"def {fd} : FactorStep finished {rows} := ⟨{f_a}, {_sites(fk.guard)}⟩")
-            u_f = f"{sref(sk.name)}, {fref(sk.regs[0])}, {sk.step}, {_sites(sk.guard)}"
+            fd, ud, (rows, cols) = ensure_fac(fk), f"u_{tag}", sk.shape
+            ps_i, ls_i = sk.substeps
+            u_f = f"{sref(sk.name)}, {fref(sk.regs[0])}, {ps_i}, {ls_i}, {sk.step}, {_s(sk.guard)}"
             defs.append(f"def {ud} : SolveStep startScope finished {rows} {cols} := ⟨{u_f}⟩")
             w = fk.witness
             wits.setdefault(w, f"Factorization {rows} ℝ")
             bd = f"{w}.Substitutes ⟨y, toMat (σ {ud}.slot)⟩ (toMat (program.run σ {ud}.rhs))"
             sub = f"∀ c, ∃ y, {bd} c" if d.all_cols else f"∃ y, {bd} {j_e}"
             g = f"(∀ s ∈ {fd}.sites, obs s = 0) → (∀ s ∈ {ud}.guard, obs s = 0)"
-            kerns.append(
-                (f"hKern_{tag}", f"{g} → {w}.Factors (toMat (program.run σ {fd}.matrix)) ∧ {sub}")
-            )
+            kf_h = f"{g} → {w}.Factors (toMat (program.run σ {fd}.matrix)) ∧ {sub}"
+            kerns.append((f"hKern_{tag}", kf_h))
             thm, pid = ("factors_solves_all" if d.all_cols else "factors_solves"), f"hSol_{tag}"
             sh = f"rect {rows} {cols}"
             eq = f"toMat (program.run σ (s := {sh}) {fref(sk.name)}) = toMat (σ {ud}.slot)"
-            l1 = f"  have {pid} := {thm} {_chk(f'{ud}.check {fd} {cone}')} hCone {w} hKern_{tag}"
+            l1 = f"  have {pid} := {thm} {_c(f'{ud}.check {fd} {cone}')} hCone {w} hKern_{tag}"
             l2 = f"  have {pid}_slot : {eq} := rfl\n  rw [← {pid}_slot] at {pid}"
-            return [l1, l2, *rhs_rw(pid, f"{ud}.rhs", sk.regs[0])], pid
+            return [l1, l2, *rhs_rw(pid, f"{ud}.rhs", sk.regs[0])], pid, f"{ud}.step"
         if isinstance(d, DiagHint):
             tag, dk = utag(d.tag), get(kmap, d.inv_id, "diag_inv")
             _req(d.mul_reg in amap, f"Unknown diag mul step {d.mul_reg!r}")
             step = amap[d.mul_reg]
-            _req(step.kind == "mul" and step.operands[0] == dk.name, "DiagHint mul_reg mismatch")
+            ok_d = (
+                step.kind == "mul" and step.operands[0] == dk.name and step.guard_step is not None
+            )
+            _req(ok_d, "DiagHint mul_reg mismatch or missing divisor guard")
+            assert step.guard_step is not None
             rhs_r, cols, sz = step.operands[1], step.shape[1], dk.shape[0]
             used.add(dk.name)
             mark(d.mul_reg, dk.regs[0])
-            dd = f"d_{tag}"
+            dd, own = f"d_{tag}", diag_owner.get(dk.name)
+            se = f"{own}.divisorSite" if own else f"⟨{dk.sites[0]}⟩"
+            diag_owner.setdefault(dk.name, dd)
             d_a = f"{fref(dk.regs[0])}, {sref(dk.name)}, {fref(rhs_r)}, {fref(d.mul_reg)}"
-            d_b = f"{dk.step}, {step.step}, ⟨{dk.sites[0]}⟩, {_sites(dk.guard)}"
+            d_b = f"{dk.step}, {step.step}, {step.guard_step}, {se}, {_s(dk.guard)}"
             defs.append(f"def {dd} : DiagStep startScope finished {sz} {cols} := ⟨{d_a}, {d_b}⟩")
             g = f"obs {dd}.divisorSite = 0 → (∀ s ∈ {dd}.guard, obs s = 0)"
             ex = f"∃ w : Reciprocal {sz} ℝ, toMat (σ {dd}.inverse) = w.matrix ∧"
@@ -814,9 +892,9 @@ def emit_certificate(trace: SSATrace, outputs: tuple[OutputBundle, ...]) -> str:
                 (f"hDiag_{tag}", f"{g} → {ex} w.Contracts fun i => program.run σ {dd}.divisor i 0")
             )
             pid, thm = f"hSol_{tag}", ("diag_solves_all" if d.all_cols else "diag_solves")
-            tl, ck = ("" if d.all_cols else f" {j_e}"), _chk(f"{dd}.check machine {cone}")
+            tl, ck = ("" if d.all_cols else f" {j_e}"), _c(f"{dd}.check machine {cone}")
             l1 = f"  have {pid} := {thm} (M := machine) holds {ck} hCone hDiag_{tag}{tl}"
-            return [l1, *rhs_rw(pid, f"{dd}.rhs", rhs_r)], pid
+            return [l1, *rhs_rw(pid, f"{dd}.rhs", rhs_r)], pid, f"{dd}.guardStep"
         if isinstance(d, WoodburyHint):
             tag, eye = utag(d.tag), get(vmap, d.eye_id, "eye")
             used.add(eye.name)
@@ -826,19 +904,14 @@ def emit_certificate(trace: SSATrace, outputs: tuple[OutputBundle, ...]) -> str:
             n, r, m = *shapes[l_r], shapes[rhs_r][1]
             s_bu, s_bb, s_c, s_a = (rstep[x] for x in (bu, bb, cs, ans_r))
             _req(s_bu < s_c and s_bb < s_c and s_c < s_a, f"Woodbury {tag!r} violates step order")
+            (lu, pu, su_e), (lb, pb, sb_e), (lc, pc, sc_e) = [
+                emit_s(x, cone, j_e) for x in (d.base_u, d.base_b, d.core)
+            ]
             wd, eye_h = f"w_{tag}", f"hEye_{eye.name}"
-            wf = ", ".join(
-                [
-                    sref(eye.slots[0]),
-                    *map(fref, (l_r, r_r, rhs_r, bu, bb, core_r, proj_r, cs, ans_r)),
-                    f"{s_bu}, {s_bb}, {s_c}, {s_a}",
-                ]
-            )
+            w_regs = (l_r, r_r, rhs_r, bu, bb, core_r, proj_r, cs, ans_r)
+            wf = ", ".join([sref(eye.slots[0]), *map(fref, w_regs), su_e, sb_e, sc_e, str(s_a)])
             defs.append(f"def {wd} : WoodburyRule startScope finished {n} {r} {m} := ⟨{wf}⟩")
             eyes.setdefault(eye_h, f"toMat (σ {sref(eye.slots[0])}) = (1 : Mat {r} {r} ℝ)")
-            (lu, pu), (lb, pb), (lc, pc) = (
-                emit_s(x, cone, j_e) for x in (d.base_u, d.base_b, d.core)
-            )
             pid, thm = f"hSol_{tag}", ("woodbury_solves_all" if d.all_cols else "woodbury_solves")
             ln = [*lu, *lb, *lc, hv_m(pid, thm, wd, f"{eye_h} {pu} {pb} {pc}")]
             if d.neg_left_from is not None:
@@ -849,24 +922,26 @@ def emit_certificate(trace: SSATrace, outputs: tuple[OutputBundle, ...]) -> str:
                 sp = "toMat, Expr.eval, Rat.cast_neg, Rat.cast_one, neg_one_smul"
                 ln.extend(eq_lem(f"{pid}_neg", sh, f"{wd}.left", ex, eq, [(sh, src)], sp))
                 ln.append(f"  rw [{pid}_neg, Matrix.neg_mul, ← sub_eq_add_neg] at {pid}")
-            return ln, pid
+            return ln, pid, f"{wd}.answerStep"
         if isinstance(d, SchurHint):
             tag, sd = utag(d.tag), f"sc_{d.tag}"
-            sp_s, st_s, hs, hst = split_stack(d.split_id, d.stack_id, tag, sd)
-            sp_v, st_v = get(vmap, d.split_id, "split"), get(vmap, d.stack_id, "stack")
+            (lk, pk, _), (lw, pw, sw_e), (l_sc, p_sc, ss_e) = [
+                emit_s(x, cone, j_e) for x in (d.coupling, d.forward, d.schur)
+            ]
+            sp_v, st_v, sp_s, st_s, hs, hst = split_stack(d.split_id, d.stack_id, tag, sd)
             p, q, m = sp_v.shapes[0][0], sp_v.shapes[1][0], sp_v.shapes[0][1]
             b_r, c_r, d_r, srhs_r, back_r, piv_r = d.regs
-            kr, wr, or_ = info(d.coupling)[0], info(d.forward)[0], info(d.schur)[0]
+            kr, w_r, or_ = info(d.coupling)[0], info(d.forward)[0], info(d.schur)[0]
             mark(*d.regs)
-            s1, s2, s3 = rstep[wr], rstep[or_], rstep[back_r]
+            s1, s2, s3 = rstep[w_r], rstep[or_], rstep[back_r]
             _req(sp_v.step < s1 < s2 < s3 < st_v.step, f"Schur {tag!r} violates step ordering")
-            sa_r, sb_r = map(fref, (b_r, c_r, d_r)), map(fref, (kr, wr, srhs_r, or_, back_r, piv_r))
-            sf = ", ".join([*sa_r, sp_s, *sb_r, st_s, fref(st_v.slots[0]), f"{s1}, {s2}, {s3}"])
-            defs.append(f"def {sd} : SchurRule startScope finished {p} {q} {m} := ⟨{sf}⟩")
-            (lk, pk), (lw, pw), (ls, ps) = (
-                emit_s(x, cone, j_e) for x in (d.coupling, d.forward, d.schur)
+            sa_r, sb_r = (
+                map(fref, (b_r, c_r, d_r)),
+                map(fref, (kr, w_r, srhs_r, or_, back_r, piv_r)),
             )
-            ln = [*lk, *lw, *ls]
+            sf = ", ".join([*sa_r, sp_s, *sb_r, st_s, fref(st_v.slots[0]), sw_e, ss_e, str(s3)])
+            defs.append(f"def {sd} : SchurRule startScope finished {p} {q} {m} := ⟨{sf}⟩")
+            ln = [*lk, *lw, *l_sc]
             if d.schur_reg is not None and d.a_reg is not None:
                 mark(d.schur_reg, d.a_reg)
                 ra, sr, sh = fref(d.a_reg), fref(d.schur_reg), f"rect {p} {p}"
@@ -879,43 +954,47 @@ def emit_certificate(trace: SSATrace, outputs: tuple[OutputBundle, ...]) -> str:
                 sp2 = "toMat, Expr.eval, Rat.cast_neg, Rat.cast_one, neg_one_smul, ← sub_eq_add_neg"
                 ck, tl = ("SolvesAll", "") if d.all_cols else ("Solves", " _")
                 ln.extend(eq_lem(f"hSEq_{tag}", sh, sr, ex, eq, evs, sp2))
-                c_s = f"  change {ck} (toMat (program.run σ (s := {sh}) {sr})) _ _{tl} at {ps}"
-                ln.append(f"{c_s}\n  rw [hSEq_{tag}] at {ps}")
+                c_s = f"  change {ck} (toMat (program.run σ (s := {sh}) {sr})) _ _{tl} at {p_sc}"
+                ln.append(f"{c_s}\n  rw [hSEq_{tag}] at {p_sc}")
             pid, thm = f"hSol_{tag}", ("schur_solves_all" if d.all_cols else "schur_solves")
             bd = "back_direct (M := machine) holds (by decide +kernel)"
             bk = f"(fun c => {bd} c)" if d.all_cols else f"({bd} {j_e})"
-            return [*ln, hv_m(pid, thm, sd, f"{hs} {hst} {pk} {pw} {ps} {bk}")], pid
+            hv = hv_m(pid, thm, sd, f"{hs} {hst} {pk} {pw} {p_sc} {bk}")
+            return [*ln, hv], pid, f"{sd}.outStack.step"
         tag, bd = utag(d.tag), f"bd_{d.tag}"
-        sp_s, st_s, hs, hst = split_stack(d.split_id, d.stack_id, tag, bd)
-        sp_v, st_v = get(vmap, d.split_id, "split"), get(vmap, d.stack_id, "stack")
+        (lu, pu, su_e), (ll, pl, sl_e) = emit_s(d.upper, cone, j_e), emit_s(d.lower, cone, j_e)
+        sp_v, st_v, sp_s, st_s, hs, hst = split_stack(d.split_id, d.stack_id, tag, bd)
         u_r, l_r = info(d.upper)[0], info(d.lower)[0]
         su, sl = rstep[u_r], rstep[l_r]
         _req(sp_v.step < su < st_v.step and sp_v.step < sl < st_v.step, f"BlockDiag {tag!r} order")
         dims = f"{sp_v.shapes[0][0]} {sp_v.shapes[1][0]} {sp_v.shapes[0][1]}"
-        bf = f"{sp_s}, {fref(u_r)}, {fref(l_r)}, {st_s}, {fref(st_v.slots[0])}, {su}, {sl}"
+        bf = f"{sp_s}, {fref(u_r)}, {fref(l_r)}, {st_s}, {fref(st_v.slots[0])}, {su_e}, {sl_e}"
         defs.append(f"def {bd} : BlockDiagRule startScope finished {dims} := ⟨{bf}⟩")
-        (lu, pu), (ll, pl) = emit_s(d.upper, cone, j_e), emit_s(d.lower, cone, j_e)
         pid = f"hSol_{tag}"
-        return [*lu, *ll, hv_m(pid, "block_diag_solves", bd, f"{hs} {hst} {pu} {pl}")], pid
+        hv = hv_m(pid, "block_diag_solves", bd, f"{hs} {hst} {pu} {pl}")
+        return [*lu, *ll, hv], pid, f"{bd}.outStack.step"
 
-    proofs: list[str] = []
-    concls: list[str] = []
-    kron_ids: dict[int, tuple[str, str]] = {}
+    proofs, concls, kron_ids = list[str](), list[str](), dict[int, tuple[str, str]]()
     for i, (bundle, pt) in enumerate(zip(outputs, trace.ports, strict=True)):
         _req(bundle.port_name == pt.name, f"Bundle {i} port {bundle.port_name!r} != {pt.name!r}")
         d_reg, cset, odefs = info(bundle.derivation)
         _req(pt.value_reg == d_reg, f"Port {pt.name!r} value {pt.value_reg!r} != {d_reg!r}")
         _req(pt.tested_reg == pt.value_reg, f"Port {pt.name!r} tested {pt.tested_reg!r} != value")
-        cone, full = tuple(sorted(cset)), cset | {pt.finite_site}
-        _req(set(pt.prior) == cset, f"Port {pt.name!r} prior {pt.prior} != cone {cone}")
+        cone = tuple(sorted(cset | (set(trace.extra_sites) & set(pt.prior))))
+        full = set(cone) | {pt.finite_site}
+        _req(set(pt.prior) == set(cone), f"Port {pt.name!r} prior {pt.prior} != cone {cone}")
         for lb, act in (("guard", pt.guard), ("status", pt.status), ("mask", pt.mask)):
             _req(set(act) == full, f"Port {pt.name!r} {lb} {act} != {sorted(full)}")
         sh = shape_type(shapes[pt.value_reg])
-        st_l = ", ".join(_sites(x) for x in (pt.prior, pt.guard, pt.status, pt.mask))
+        st_l = ", ".join(_s(x) for x in (pt.prior, pt.guard, pt.status, pt.mask))
         pn, cn = f"port_{i}", f"cone_{i}"
         p_f = f"{fref(pt.value_reg)}, {fref(pt.tested_reg)}, ⟨{st_l}, ⟨{pt.finite_site}⟩⟩"
-        defs.append(f"def {pn} : OutputPort finished {sh} := ⟨{p_f}⟩")
-        defs.append(f"def {cn} : List Site := {_sites(cone)}")
+        defs.extend(
+            (
+                f"def {pn} : OutputPort finished {sh} := ⟨{p_f}⟩",
+                f"def {cn} : List Site := {_s(cone)}",
+            )
+        )
         goal = bundle.goal
         rw_in = ", ".join(f"hIn{idx}" for idx in sorted(goal_slots(goal)))
         unfold = ", ".join(["toMat", *odefs])
@@ -942,7 +1021,7 @@ def emit_certificate(trace: SSATrace, outputs: tuple[OutputBundle, ...]) -> str:
             for h, fl in zip(hs_k, ("start", "turn", "flat"), strict=True):
                 casts.append((h, f"{kd}.{fl}.Holds machine σ"))
             kron_ids[i] = (kid, kd)
-            hk_a = f"kron_action_holds (M := machine) holds {_chk(f'{kd}.check machine')}"
+            hk_a = f"kron_action_holds (M := machine) holds {_c(f'{kd}.check machine')}"
             proofs.append(f"  have {kid} := {hk_a} {hs_k[0]} {hs_k[1]} {hs_k[2]}")
             op_m = render_op_matrix(goal.operator)
             rhs_e = _in_mat(goal.in_rows, goal.cols, goal.operand_slot)
@@ -950,7 +1029,7 @@ def emit_certificate(trace: SSATrace, outputs: tuple[OutputBundle, ...]) -> str:
             b1 = f"    have hk := {kid}; simp only [{unfold}, {rw_in}] at hk"
             body, ok_v = [f"{b1}; dsimp only [toMat, {pn}]; exact hk"], "_"
         else:
-            s_lines, pid = emit_s(bundle.derivation, cn, "j")
+            s_lines, pid, _ = emit_s(bundle.derivation, cn, "j")
             target_m = render_op_matrix(goal.operator)
             if isinstance(goal, SolveGoal):
                 rhs_m, sh_lines = f"({_in_mat(goal.rows, goal.cols, goal.rhs_slot)})", []
@@ -971,36 +1050,34 @@ def emit_certificate(trace: SSATrace, outputs: tuple[OutputBundle, ...]) -> str:
             h_c = f"    have hCone := (hPort_{i}.2 hOk).2.1"
             ind = [f"  {ln}" for x in s_lines for ln in x.splitlines()]
             body, ok_v = [h_c, *ind, t1, *sh_lines, t2], "hOk"
-        h_p = f"  have hPort_{i} := success_cone holds {_chk(f'{pn}.check {cn}')} obs"
+        h_p = f"  have hPort_{i} := success_cone holds {_c(f'{pn}.check {cn}')} obs"
         o_l = f"{h_p}\n  have hOut_{i} : {concl} := by\n    refine ⟨hPort_{i}.1, fun {ok_v} => ?_⟩"
         proofs.append("\n".join([o_l, *body]))
         concls.append(f"({concl})")
 
-    all_n = (
-        {x.name for x in trace.kernels}
-        | {x.name for x in trace.views}
-        | {x.name for x in trace.steps}
-    )
-    leftover = sorted(all_n - used)
+    all_n = {k.name for k in trace.kernels} | {v.name for v in trace.views}
+    leftover = sorted((all_n | {a.name for a in trace.steps}) - used)
     _req(not leftover, f"Unused/leftover trace entries not certified: {leftover}")
-    all_s = tuple(
-        [s for k in trace.kernels for s in k.sites] + [p.finite_site for p in trace.ports]
-    )
-    col_dims = {
-        b.goal.cols if isinstance(b.goal, SolveGoal) else b.goal.rhs_action.cols
-        for b in outputs
-        if isinstance(b.goal, (SolveGoal, SharedSolveGoal))
-    }
+    sparts = [f"{fd}.sites" for fd in fac_defs.values()] + [
+        f"{dd}.sites" for dd in diag_owner.values()
+    ]
+    p_s = ", ".join(f"port_{i}.gate.finite" for i in range(len(outputs)))
+    e_s = ", ".join(f"⟨{s}⟩" for s in trace.extra_sites)
+    sparts.append("[" + ", ".join(x for x in (e_s, p_s) if x) + "]")
+    all_sites_expr = " ++ ".join(sparts)
+    s_goals = [b.goal for b in outputs if isinstance(b.goal, (SolveGoal, SharedSolveGoal))]
+    col_dims = {g.cols if isinstance(g, SolveGoal) else g.rhs_action.cols for g in s_goals}
     _req(len(col_dims) <= 1, "Solve outputs in one certificate must share column width")
     col_dim = next(iter(col_dims), None)
     params = ["(σ : Env (Val ℝ) startScope)", "(obs : Site → ℕ)"]
     if col_dim is not None:
         params.append(f"(j : Fin {col_dim})")
     params.extend(f"({k} : {v})" for k, v in (*wits.items(), *eyes.items(), *casts, *kerns))
+    in_ids = sorted(set().union(*(goal_slots(b.goal) for b in outputs)))
     in_lines = [
         f"  have hIn{i} : program.run σ (s := {shape_type(shapes[f'in{i}'])}) {fref(f'in{i}')} = "
         f"rho σ (s := {shape_type(shapes[f'in{i}'])}) (reg inputs {i}) := rfl"
-        for i in sorted(set().union(*(goal_slots(b.goal) for b in outputs)))
+        for i in in_ids
     ]
     concl_t = " ∧\n    ".join(["allSites.Nodup", *concls])
     ftup = ", ".join(["(by decide +kernel)", *(f"hOut_{i}" for i in range(len(outputs)))])
@@ -1020,17 +1097,17 @@ def emit_certificate(trace: SSATrace, outputs: tuple[OutputBundle, ...]) -> str:
         '        throwError "unexpected dependency {ax}"\n'
         'run_cmd IO.println s!"certified with Lean {Lean.versionString}"'
     )
-    top = [header, "open Structax.IR.KroneckerPencil (Machine Cast View skip)", prog_src]
+    hdr = [header, "open Structax.IR.KroneckerPencil (Machine Cast View skip)", prog_src]
     mid = ["def machine : Machine startScope finished := ⟨program⟩", *defs]
-    tail = [f"def allSites : List Site := {_sites(all_s)}", thm, audit]
-    return "\n\n".join([*top, *mid, *tail]) + "\n"
+    return (
+        "\n\n".join([*hdr, *mid, f"def allSites : List Site := {all_sites_expr}", thm, audit])
+        + "\n"
+    )
 
 
-class VerificationResult(NamedTuple):
-    ok: bool
-    returncode: int
-    stdout: str
-    stderr: str
+VerificationResult = NamedTuple(
+    "VerificationResult", [("ok", bool), ("returncode", int), ("stdout", str), ("stderr", str)]
+)
 
 
 def verify_certificate(
@@ -1044,9 +1121,6 @@ def verify_certificate(
         res = subprocess.run(
             cmd, cwd=Path(lean_root).resolve(), text=True, capture_output=True, timeout=timeout
         )
-    ok = (
-        res.returncode == 0
-        and not res.stderr
-        and all(s in res.stdout for s in ("ready with Lean", "certified with Lean"))
-    )
+    has_ok = all(s in res.stdout for s in ("ready with Lean", "certified with Lean"))
+    ok = res.returncode == 0 and not res.stderr and has_ok
     return VerificationResult(ok, res.returncode, res.stdout, res.stderr)

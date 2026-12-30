@@ -237,6 +237,14 @@ def propFunAlias : TreePred := fun t => eval t = 0
 abbrev ProgPred (Γ Δ : List Shape) (K : Type) [RCLike K] :=
   Program Γ Δ → Env (Val K) Γ → Env (Val K) Δ → Prop
 def propProgAlias : ProgPred Γ Δ K := fun _ _ _ => True
+-- Critic R2 plain `def` function-type alias + vacuous `(h : Empty)` controls.
+def FnPred := Tree → Prop
+def propDefPred : FnPred := fun t => eval t = 0
+def propEmpty (_t : Tree) (_p : Program Γ Δ) (_ρ : Env (Val K) Γ) (_env : Env (Val K) Δ) : Prop :=
+  True
+theorem propEmpty_iff (h : Empty) (t : Tree) (p : Program Γ Δ) (ρ : Env (Val K) Γ)
+    (env : Env (Val K) Δ) : propEmpty t p ρ env ↔ @Eq (Env (Val K) Δ) env (p.run ρ) := by
+  cases h
 noncomputable def badConeData (t : Tree) (p : Program Γ Δ) (ρ : Env (Val K) Γ)
     {s : Shape} (r : Ref Δ s) : Val K s :=
   if eval t = 0 then p.run ρ r else 0
@@ -334,10 +342,18 @@ end {term}Test
     )
     detached = "Structax.IR.Detached"
     expected.add((detached, "TreeTest.Tree", detached, "TreeTest.evalAlias"))
-    for name in ("propDetached", "propAliasReturn", "propCodeAlias", "propFunAlias"):
+    for name in ("propDetached", "propAliasReturn", "propCodeAlias", "propFunAlias", "propDefPred"):
         expected.add((detached, "TreeTest.Tree", detached, f"TreeTest.{name}"))
     expected.add(("Structax.IR", "Structax.IR.Program", detached, "TreeTest.propProgAlias"))
-    for name in ("propFake", "propVac", "propHidden", "PropEq", "propTaut", "propPartial"):
+    for name in (
+        "propFake",
+        "propVac",
+        "propHidden",
+        "PropEq",
+        "propTaut",
+        "propPartial",
+        "propEmpty",
+    ):
         expected.add((detached, "TreeTest.Tree", detached, f"TreeTest.{name}"))
         expected.add(("Structax.IR", "Structax.IR.Program", detached, f"TreeTest.{name}"))
     for name in ("Agrees", "propConstEq", "badConeData"):

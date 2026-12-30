@@ -325,74 +325,95 @@ def inputs : List Shape := [⟨2, some 2⟩, ⟨2, none⟩]
 # ---------------------------------------------------------------------------
 
 
+def _proto_guard(tr, val, *extra):
+    return tr.emit("guard", val, *dict.fromkeys((*val.guards, *extra)))[0]
+
+
 def _proto_lu_factor(tr, mat):
     from structax import checks
     from structax import kernels as k
 
     packed, piv = k.lu(mat)
-    st_f = tr.emit("check", k.all(k.isfinite(packed)), otherwise=1)[0]
-    res = checks.resolved(k.abs(k.diagonal(packed)), k.max(k.abs(k.triu(packed)), axis=1))
+    rows = k.pivots_to_permutation(piv)
+    st_f = tr.emit("check", k.all(k.isfinite(packed)), otherwise=2)[0]
+    gd = _proto_guard(tr, packed, st_f)
+    res = checks.resolved(k.abs(k.diagonal(gd)), k.max(k.abs(k.triu(gd)), axis=1))
     st_p = tr.emit("check", res, otherwise=2)[0]
-    st = k.maximum(st_f, st_p)
-    return tr.emit("guard", packed, st)[0], piv, st
+    return gd, rows, st_f, st_p
 
 
-def _proto_lu_solve(packed_g, piv, rhs):
+def _proto_lu_solve(tr, gd, rows, st_p, rhs):
     from structax import kernels as k
 
-    perm = k.pivots_to_permutation(piv)
-    y = k.solve_triangular(packed_g, k.gather(rhs, perm), lower=True, unit=True)
-    return k.solve_triangular(packed_g, y, lower=False, unit=False)
+    y = k.solve_triangular(gd, k.gather(rhs, rows), lower=True, orientation="plain", unit=True)
+    raw = k.solve_triangular(gd, y, lower=False, orientation="plain", unit=False)
+    return _proto_guard(tr, raw, st_p)
 
 
-def _proto_finalize(tr, val, prior_st):
+def _proto_diag_prep(tr, d_vec, dt):
+    from structax import kernels as k
+
+    nz = k.logical_and(k.isfinite(d_vec), k.ne(d_vec, k.constant(value=0.0, dtype=dt)))
+    prot = k.where(nz, d_vec, k.constant(value=1.0, dtype=dt))
+    st_d = tr.emit("check", k.all(nz), otherwise=2)[0]
+    return prot[:, None], st_d
+
+
+def _proto_finalize(tr, val, dt):
     from structax import kernels as k
     from structax.ir import Output
 
-    st_fin = tr.emit("check", k.all(k.isfinite(val)), otherwise=1)[0]
-    st = st_fin if prior_st is None else k.maximum(prior_st, st_fin)
-    vg = tr.emit("guard", val, st)[0]
-    ok = k.eq(st, k.constant(value=0, dtype=np.dtype("int32")))
-    masked = k.where(ok, vg, k.constant(value=np.nan, dtype=np.dtype(np.float64)))
-    return Output(masked, st)
+    i32 = np.dtype(np.int32)
+    cols = val.shape[1:]
+    prior = tr.result(val, columns=cols).status
+    ok_p = k.eq(prior, k.constant(value=0, dtype=i32))
+    t_lit = k.constant(value=True, dtype=np.dtype(bool))
+    holds = k.logical_and(t_lit, k.all(k.isfinite(val), axis=(0,)))
+    test = k.where(ok_p, holds, t_lit)
+    st_fin = tr.emit("check", test, otherwise=2, per_column=True)[0]
+    vg = _proto_guard(tr, val, st_fin)
+    res = tr.result(vg, columns=cols)
+    ok_t = k.eq(res.status, k.constant(value=0, dtype=i32))
+    masked = k.where(ok_t, vg, k.constant(value=np.nan, dtype=dt))
+    return Output(masked, res.status)
 
 
 def _woodbury_on_block_bundle():
     """Compose Woodbury on top of 2x2 Block elimination from a real `stx.ir.Program`."""
     from structax import kernels as k
     from structax.interop.lean import _relational as rel
-    from structax.ir import Builder, Program, Value
+    from structax.ir import Builder, Value
 
     dt = np.dtype(np.float64)
     p, q, r, m = 2, 2, 2, 2
     n = p + q
     ins = tuple(Value(sh, dt) for sh in ((p, p), (p, q), (q, p), (q, q), (n, r), (r, n), (n, m)))
     a, b, c, d, u, v, rhs = ins
-    with Builder(ins) as tr:
-        d_pk, d_piv, st_d = _proto_lu_factor(tr, d)
-        k_sol = _proto_lu_solve(d_pk, d_piv, c)
+    with Builder(ins, default_dtype=dt) as tr:
+        d_gd, d_rows, _, st_dp = _proto_lu_factor(tr, d)
+        k_sol = _proto_lu_solve(tr, d_gd, d_rows, st_dp, c)
         schur = k.add(a, k.neg(k.matmul(b, k_sol)))
-        s_pk, s_piv, st_s = _proto_lu_factor(tr, schur)
+        s_gd, s_rows, _, st_sp = _proto_lu_factor(tr, schur)
         u_top, u_bot = u[0:p], u[p:n]
-        wu = _proto_lu_solve(d_pk, d_piv, u_bot)
+        wu = _proto_lu_solve(tr, d_gd, d_rows, st_dp, u_bot)
         srhs_u = k.add(u_top, k.neg(k.matmul(b, wu)))
-        xu1 = _proto_lu_solve(s_pk, s_piv, srhs_u)
+        xu1 = _proto_lu_solve(tr, s_gd, s_rows, st_sp, srhs_u)
         xu2 = k.add(wu, k.neg(k.matmul(k_sol, xu1)))
         base_u = k.concatenate((xu1, xu2), axis=0)
         b_top, b_bot = rhs[0:p], rhs[p:n]
-        wb = _proto_lu_solve(d_pk, d_piv, b_bot)
+        wb = _proto_lu_solve(tr, d_gd, d_rows, st_dp, b_bot)
         srhs_b = k.add(b_top, k.neg(k.matmul(b, wb)))
-        xb1 = _proto_lu_solve(s_pk, s_piv, srhs_b)
+        xb1 = _proto_lu_solve(tr, s_gd, s_rows, st_sp, srhs_b)
         xb2 = k.add(wb, k.neg(k.matmul(k_sol, xb1)))
         base_b = k.concatenate((xb1, xb2), axis=0)
         eye = k.eye(n=r, dtype=dt)
         core = k.add(eye, k.matmul(v, base_u))
         proj = k.matmul(v, base_b)
-        c_pk, c_piv, st_c = _proto_lu_factor(tr, core)
-        z = _proto_lu_solve(c_pk, c_piv, proj)
+        c_gd, c_rows, _, st_cp = _proto_lu_factor(tr, core)
+        z = _proto_lu_solve(tr, c_gd, c_rows, st_cp, proj)
         ans = k.add(base_b, k.neg(k.matmul(base_u, z)))
-        out = _proto_finalize(tr, ans, k.maximum(k.maximum(st_d, st_s), st_c))
-    trace = rel.encode_program(Program(tr.inputs, tuple(tr.body), (out,)))
+        out = _proto_finalize(tr, ans, dt)
+    trace = rel.encode_program(tr.finish((out,)))
     op = rel.UpdateOp(
         rel.BlockOp(
             rel.InputMatrix(0, p, p),
@@ -440,35 +461,32 @@ def _schur_by_woodbury_bundle():
     """Compose Schur complement solved by Woodbury from a real `stx.ir.Program`."""
     from structax import kernels as k
     from structax.interop.lean import _relational as rel
-    from structax.ir import Builder, Program, Value
+    from structax.ir import Builder, Value
 
     dt = np.dtype(np.float64)
     p, q, m = 3, 2, 2
     n = p + q
     ins = tuple(Value(sh, dt) for sh in ((p,), (p, q), (q, p), (q, q), (n, m)))
     d_vec, b, c, d_mat, rhs = ins
-    with Builder(ins) as tr:
-        d_pk, d_piv, st_d = _proto_lu_factor(tr, d_mat)
-        k_sol = _proto_lu_solve(d_pk, d_piv, c)
+    with Builder(ins, default_dtype=dt) as tr:
+        d_gd, d_rows, _, st_dp = _proto_lu_factor(tr, d_mat)
+        k_sol = _proto_lu_solve(tr, d_gd, d_rows, st_dp, c)
         b_top, b_bot = rhs[0:p], rhs[p:n]
-        w_sol = _proto_lu_solve(d_pk, d_piv, b_bot)
+        w_sol = _proto_lu_solve(tr, d_gd, d_rows, st_dp, b_bot)
         srhs = k.add(b_top, k.neg(k.matmul(b, w_sol)))
-        nz = k.all(k.gt(k.abs(d_vec), k.constant(value=0.0, dtype=dt)))
-        st_div = tr.emit("check", nz, otherwise=2)[0]
-        d_g = tr.emit("guard", d_vec, st_div)[0]
-        inv_d = k.diag(k.div(k.constant(value=1.0, dtype=dt), d_g))
-        base_u = k.matmul(inv_d, k.neg(b))
-        base_b = k.matmul(inv_d, srhs)
+        d_row, st_div = _proto_diag_prep(tr, d_vec, dt)
+        base_u = _proto_guard(tr, k.div(k.neg(b), d_row), st_div)
+        base_b = _proto_guard(tr, k.div(srhs, d_row), st_div)
         eye = k.eye(n=q, dtype=dt)
         core = k.add(eye, k.matmul(k_sol, base_u))
         proj = k.matmul(k_sol, base_b)
-        c_pk, c_piv, st_c = _proto_lu_factor(tr, core)
-        z = _proto_lu_solve(c_pk, c_piv, proj)
+        c_gd, c_rows, _, st_cp = _proto_lu_factor(tr, core)
+        z = _proto_lu_solve(tr, c_gd, c_rows, st_cp, proj)
         x1 = k.add(base_b, k.neg(k.matmul(base_u, z)))
         x2 = k.add(w_sol, k.neg(k.matmul(k_sol, x1)))
         ans = k.concatenate((x1, x2), axis=0)
-        out = _proto_finalize(tr, ans, k.maximum(k.maximum(st_d, st_div), st_c))
-    trace = rel.encode_program(Program(tr.inputs, tuple(tr.body), (out,)))
+        out = _proto_finalize(tr, ans, dt)
+    trace = rel.encode_program(tr.finish((out,)))
     op = rel.BlockOp(
         rel.InputDiag(0, p),
         rel.InputMatrix(1, p, q),
@@ -496,38 +514,41 @@ def _schur_by_woodbury_bundle():
     return trace, (rel.OutputBundle(goal, "out0", deriv),)
 
 
-def _mixed_plan_bundle(*, solve_reads_in2: bool = False):
-    """#137-style mixed plan from a real `stx.ir.Program` (equal 2x2 axes, 2+2 blocks)."""
-    from structax import kernels as k
-    from structax.interop.lean import _relational as rel
-    from structax.ir import Builder, Program, Value
+def _mixed_plan_program():
+    """Real planner `#137` mixed plan (equal 2x2 axes, 2+2 blocks)."""
+    import structax as stx
 
-    dt = np.dtype(np.float64)
+    rng = np.random.default_rng(0)
+    ma, mb, mx = (
+        rng.standard_normal((2, 2)),
+        rng.standard_normal((2, 2)),
+        rng.standard_normal((4, 2)),
+    )
+    vd, mt = np.array([2.0, -3.0]), rng.standard_normal((2, 2)) + 6.0 * np.eye(2)
+    with stx.use_backend("numpy"):
+        kop = stx.kron(stx.dense(ma), stx.dense(mb))
+        bd = stx.block_diag(stx.diag(vd), stx.dense(mt))
+        return stx.plan((stx.apply(kop, mx), stx.apply(stx.inv(bd) @ kop, mx)))._program
+
+
+def _mixed_plan_bundle(program=None, *, solve_reads_in2: bool = False):
+    """#137 mixed plan bundle backed directly by the real planner `stx.ir.Program`."""
+    from structax.interop.lean import _relational as rel
+
+    prog = _mixed_plan_program() if program is None else program
+    if solve_reads_in2:
+        guarded = next(i for i in prog.body if prog.results[0].value in i.outputs).inputs[1]
+        shared = next(i for i in prog.body if guarded in i.outputs).inputs[0]
+        body = tuple(
+            replace(i, inputs=(prog.inputs[2],))
+            if i.op == "getitem" and i.inputs == (shared,)
+            else i
+            for i in prog.body
+        )
+        prog = replace(prog, body=body)
     m, n, p, q, r = 2, 2, 2, 2, 2
     a, b = 2, 2
-    ins = tuple(Value(sh, dt) for sh in ((m, p), (n, q), (p * q, r), (a,), (b, b)))
-    ma, mb, mx, vd, mt = ins
-    with Builder(ins) as tr:
-        grid0 = k.reshape(mx, shape=(p, q * r))
-        left_p = k.matmul(ma, grid0)
-        t1 = k.moveaxis(k.reshape(left_p, shape=(m, q, r)), source=0, destination=1)
-        grid1 = k.reshape(t1, shape=(q, m * r))
-        right_p = k.matmul(mb, grid1)
-        t2 = k.moveaxis(k.reshape(right_p, shape=(n, m, r)), source=0, destination=1)
-        y_flat = k.reshape(t2, shape=(m * n, r))
-        rhs_src = mx if solve_reads_in2 else y_flat
-        y_top, y_bot = rhs_src[0:a], rhs_src[a : a + b]
-        nz = k.all(k.gt(k.abs(vd), k.constant(value=0.0, dtype=dt)))
-        st_div = tr.emit("check", nz, otherwise=2)[0]
-        vd_g = tr.emit("guard", vd, st_div)[0]
-        inv_d = k.diag(k.div(k.constant(value=1.0, dtype=dt), vd_g))
-        z_top = k.matmul(inv_d, y_top)
-        t_pk, t_piv, st_t = _proto_lu_factor(tr, mt)
-        z_bot = _proto_lu_solve(t_pk, t_piv, y_bot)
-        z_stack = k.concatenate((z_top, z_bot), axis=0)
-        out0 = _proto_finalize(tr, y_flat, None)
-        out1 = _proto_finalize(tr, z_stack, k.maximum(st_div, st_t))
-    trace = rel.encode_program(Program(tr.inputs, tuple(tr.body), (out0, out1)))
+    trace = rel.encode_program(prog)
     act_goal = rel.ActionGoal(
         rel.KronOp(rel.InputMatrix(0, m, p), rel.InputMatrix(1, n, q)), 2, p * q, m * n, r
     )
@@ -569,7 +590,8 @@ def test_relational_prototype_rejects_all_negative_and_mutation_controls(lean_li
 
     wb_trace, wb_bundles = _woodbury_on_block_bundle()
     sw_trace, sw_bundles = _schur_by_woodbury_bundle()
-    mx_trace, mx_bundles = _mixed_plan_bundle()
+    mx_prog = _mixed_plan_program()
+    mx_trace, mx_bundles = _mixed_plan_bundle(mx_prog)
 
     def defs_only(source: str) -> str:
         body = source.split("open Structax.IR.KroneckerPencil (Machine Cast View skip)\n", 1)[1]
@@ -583,58 +605,117 @@ def test_relational_prototype_rejects_all_negative_and_mutation_controls(lean_li
         assert old in source, f"Expected {old!r} in emitted certificate"
         return source.replace(old, new, 1)
 
+    def _edit_prog(prog, ins, **changes):
+        new = replace(ins, **changes)
+        return replace(prog, body=tuple(new if i is ins else i for i in prog.body))
+
+    def _plain_cast_prog(prog, at):
+        ex = [i for i in prog.body if i.op == "moveaxis"][at]
+        rs = next(i for i in prog.body if i.op == "reshape" and i.inputs == ex.outputs)
+        p2 = _edit_prog(prog, rs, inputs=ex.inputs)
+        return replace(p2, body=tuple(i for i in p2.body if i is not ex))
+
+    def _exchanged_regions_prog(prog):
+        gd = next(i for i in prog.body if prog.results[0].value in i.outputs).inputs[1]
+        sh = next(i for i in prog.body if gd in i.outputs).inputs[0]
+        r0, r1 = [i for i in prog.body if i.op == "getitem" and i.inputs == (sh,)]
+        return _edit_prog(_edit_prog(prog, r0, static=r1.static), r1, static=r0.static)
+
+    def _factor_order_prog(prog):
+        a0, b0, *_ = prog.inputs
+        l0, r0 = [i for i in prog.body if i.op == "matmul"]
+        return _edit_prog(
+            _edit_prog(prog, l0, inputs=(b0, l0.inputs[1])), r0, inputs=(a0, r0.inputs[1])
+        )
+
+    def _changed_reduction_prog(prog):
+        a0, *_ = prog.inputs
+        _, r0 = [i for i in prog.body if i.op == "matmul"]
+        return _edit_prog(prog, r0, inputs=(a0, r0.inputs[1]))
+
+    def _substituted_block_prog(prog):
+        lu_i = next(i for i in prog.body if i.op == "lu")
+        return _edit_prog(prog, lu_i, inputs=prog.inputs[1:2])
+
     decidable_controls = [
+        # Derived allSites controls: mutate FactorStep / DiagStep / OutputPort directly!
         (
             "b1a_wb_schur_core_claim_d_sites",
             patch(
-                wb_src,
-                "def allSites : List Site := [⟨1⟩, ⟨2⟩, ⟨3⟩, ⟨4⟩, ⟨5⟩, ⟨6⟩, ⟨7⟩]",
-                "def allSites : List Site := [⟨1⟩, ⟨2⟩, ⟨1⟩, ⟨2⟩, ⟨1⟩, ⟨2⟩, ⟨7⟩]",
+                patch(wb_src, ", 26, ⟨3⟩, ⟨4⟩,", ", 26, ⟨1⟩, ⟨2⟩,"),
+                ", 82, ⟨5⟩, ⟨6⟩,",
+                ", 82, ⟨1⟩, ⟨2⟩,",
             ),
             "decide allSites.Nodup",
         ),
         (
             "b1b_mx_divisor_claims_block_site",
+            patch(mx_src, ", 19, 20, 23, ⟨3⟩, [⟨3⟩]⟩", ", 19, 20, 23, ⟨2⟩, [⟨2⟩]⟩"),
+            "decide allSites.Nodup",
+        ),
+        (
+            "crit_r2_mx_fk_f0_site_2_to_1",
             patch(
-                mx_src,
-                "def allSites : List Site := [⟨1⟩, ⟨2⟩, ⟨3⟩, ⟨4⟩, ⟨5⟩]",
-                "def allSites : List Site := [⟨3⟩, ⟨2⟩, ⟨3⟩, ⟨4⟩, ⟨5⟩]",
+                patch(mx_src, ", 25, ⟨1⟩, ⟨2⟩, []⟩", ", 25, ⟨1⟩, ⟨1⟩, []⟩"),
+                ", 26, 32, 47, [⟨1⟩, ⟨2⟩]⟩",
+                ", 26, 32, 47, [⟨1⟩]⟩",
             ),
             "decide allSites.Nodup",
         ),
         (
             "mx_duplicate_output_sites",
-            patch(
-                mx_src,
-                "def allSites : List Site := [⟨1⟩, ⟨2⟩, ⟨3⟩, ⟨4⟩, ⟨5⟩]",
-                "def allSites : List Site := [⟨1⟩, ⟨2⟩, ⟨3⟩, ⟨4⟩, ⟨4⟩]",
-            ),
+            patch(mx_src, "[⟨1⟩, ⟨2⟩, ⟨3⟩, ⟨5⟩], ⟨5⟩⟩⟩", "[⟨1⟩, ⟨2⟩, ⟨3⟩, ⟨4⟩], ⟨4⟩⟩⟩"),
             "decide allSites.Nodup",
         ),
+        # Derived step-order controls: child step fields flow directly into parent rules!
         (
             "wb_step_order_factor_after_solve",
-            patch(wb_src, ", 81, ⟨5⟩, ⟨6⟩,", ", 999, ⟨5⟩, ⟨6⟩,"),
-            "u_core.check f_core cone_0",
+            patch(wb_src, ", 82, ⟨5⟩, ⟨6⟩,", ", 999, ⟨5⟩, ⟨6⟩,"),
+            "u_core.check fk_f2 cone_0",
         ),
         (
             "b2_wb_base_solve_after_answer",
-            patch(wb_src, ", 61, 76, 103, 106⟩", ", 999, 76, 103, 106⟩"),
+            patch(wb_src, ", (reg startScope 2), 60⟩", ", (reg startScope 2), 999⟩"),
             "w_top.check machine",
         ),
         (
             "wb_step_order_core_before_base",
-            patch(wb_src, ", 61, 76, 103, 106⟩", ", 61, 76, 50, 106⟩"),
+            patch(wb_src, ", 83, 101, 103, [⟨1⟩", ", 83, 101, 50, [⟨1⟩"),
             "w_top.check machine",
         ),
         (
             "sw_step_order_schur_before_pivot",
-            patch(sw_src, ", 28, 73, 74⟩", ", 28, 20, 74⟩"),
+            patch(sw_src, "u_core.step, 74⟩", "u_core.step, 20⟩"),
             "sc_top.check machine",
         ),
         (
             "crit_mx_child_steps_900_901",
-            patch(mx_src, ", 20, 44⟩", ", 900, 901⟩"),
+            patch(
+                patch(mx_src, ", 25, ⟨1⟩, ⟨2⟩, []⟩", ", 900, ⟨1⟩, ⟨2⟩, []⟩"),
+                ", 26, 32, 47, [⟨1⟩, ⟨2⟩]⟩",
+                ", 901, 902, 903, [⟨1⟩, ⟨2⟩]⟩",
+            ),
             "bd_bd.check machine",
+        ),
+        (
+            "crit_r2_mx_skipped_pivot_conversion",
+            patch(mx_src, ", 26, 32, 47, [⟨1⟩, ⟨2⟩]⟩", ", 25, 32, 47, [⟨1⟩, ⟨2⟩]⟩"),
+            "u_blk.check fk_f0 cone_1",
+        ),
+        (
+            "crit_r2_mx_skipped_lower_solve",
+            patch(mx_src, ", 26, 32, 47, [⟨1⟩, ⟨2⟩]⟩", ", 26, 26, 47, [⟨1⟩, ⟨2⟩]⟩"),
+            "u_blk.check fk_f0 cone_1",
+        ),
+        (
+            "crit_r2_mx_removed_divisor_guard_step",
+            patch(mx_src, ", 19, 20, 23, ⟨3⟩, [⟨3⟩]⟩", ", 19, 20, 20, ⟨3⟩, [⟨3⟩]⟩"),
+            "d_diag.check machine cone_1",
+        ),
+        (
+            "crit_r2_mx_removed_divisor_guard_site",
+            patch(mx_src, ", 19, 20, 23, ⟨3⟩, [⟨3⟩]⟩", ", 19, 20, 23, ⟨3⟩, []⟩"),
+            "d_diag.check machine cone_1",
         ),
         (
             "wb_wrong_correction_sign",
@@ -666,23 +747,27 @@ def test_relational_prototype_rejects_all_negative_and_mutation_controls(lean_li
             "wb_missing_pivot_site_in_guard",
             patch(
                 wb_src,
-                ", 103, [⟨1⟩, ⟨2⟩, ⟨3⟩, ⟨4⟩, ⟨5⟩, ⟨6⟩]⟩",
-                ", 103, [⟨1⟩, ⟨2⟩, ⟨3⟩, ⟨4⟩, ⟨5⟩]⟩",
+                ", 83, 101, 103, [⟨1⟩, ⟨2⟩, ⟨3⟩, ⟨4⟩, ⟨5⟩, ⟨6⟩]⟩",
+                ", 83, 101, 103, [⟨1⟩, ⟨2⟩, ⟨3⟩, ⟨4⟩, ⟨5⟩]⟩",
             ),
-            "u_core.check f_core cone_0",
+            "u_core.check fk_f2 cone_0",
         ),
         (
             "crit_wb_oor_factor_guard_999",
             patch(
                 wb_src,
-                ", 81, ⟨5⟩, ⟨6⟩, [⟨1⟩, ⟨2⟩, ⟨3⟩, ⟨4⟩]⟩",
-                ", 81, ⟨5⟩, ⟨6⟩, [⟨1⟩, ⟨2⟩, ⟨3⟩, ⟨4⟩, ⟨999⟩]⟩",
+                ", 82, ⟨5⟩, ⟨6⟩, [⟨1⟩, ⟨2⟩, ⟨3⟩, ⟨4⟩]⟩",
+                ", 82, ⟨5⟩, ⟨6⟩, [⟨1⟩, ⟨2⟩, ⟨3⟩, ⟨4⟩, ⟨999⟩]⟩",
             ),
-            "u_core.check f_core cone_0",
+            "u_core.check fk_f2 cone_0",
         ),
         (
             "sw_missing_divisor_site_in_guard",
-            patch(sw_src, ", 43, ⟨3⟩, [⟨3⟩]⟩", ", 43, ⟨3⟩, []⟩"),
+            patch(
+                sw_src,
+                ", 40, 44, 45, d_du.divisorSite, [⟨5⟩]⟩",
+                ", 40, 44, 45, d_du.divisorSite, []⟩",
+            ),
             "d_db.check machine cone_0",
         ),
         (
@@ -694,19 +779,20 @@ def test_relational_prototype_rejects_all_negative_and_mutation_controls(lean_li
             ),
             "port_0.check cone_0",
         ),
+        # Real-planner #137 structural mutations encoded straight through encode_program!
         (
             "mx_axis_reversal",
-            patch(mx_src, ".swap 2 2 2⟩, ⟨", ".reshape⟩, ⟨"),
+            rel.emit_certificate(*_mixed_plan_bundle(_plain_cast_prog(mx_prog, 0))),
             "kr_k.check machine",
         ),
         (
             "mx_flatten_without_exchange",
-            patch(mx_src, ", .swap 2 2 2⟩, (reg", ", .reshape⟩, (reg"),
+            rel.emit_certificate(*_mixed_plan_bundle(_plain_cast_prog(mx_prog, 1))),
             "kr_k.check machine",
         ),
         (
             "mx_exchanged_regions",
-            patch(mx_src, ", 0, 2, ", ", 2, 0, "),
+            rel.emit_certificate(*_mixed_plan_bundle(_exchanged_regions_prog(mx_prog))),
             "bd_bd.check machine",
         ),
         (
@@ -743,7 +829,10 @@ def test_relational_prototype_rejects_all_negative_and_mutation_controls(lean_li
     compiled = _compile(tmp_path / "RelationalControls.lean", "\n".join(chunks))
     assert compiled.returncode == 0, compiled.stdout + compiled.stderr
 
-    mx_in2_trace, mx_in2_bundles = _mixed_plan_bundle(solve_reads_in2=True)
+    mx_in2_trace, mx_in2_bundles = _mixed_plan_bundle(mx_prog, solve_reads_in2=True)
+    mx_fo_trace, mx_fo_bundles = _mixed_plan_bundle(_factor_order_prog(mx_prog))
+    mx_cr_trace, mx_cr_bundles = _mixed_plan_bundle(_changed_reduction_prog(mx_prog))
+    mx_sb_trace, mx_sb_bundles = _mixed_plan_bundle(_substituted_block_prog(mx_prog))
     wb_b0 = wb_bundles[0]
     sw_b0 = sw_bundles[0]
     semantic_controls = [
@@ -751,6 +840,7 @@ def test_relational_prototype_rejects_all_negative_and_mutation_controls(lean_li
             "forged_query_drops_update",
             wb_trace,
             (wb_b0._replace(goal=wb_b0.goal._replace(operator=wb_b0.goal.operator.base)),),
+            "Type mismatch",
         ),
         (
             "swapped_bc_blocks",
@@ -764,47 +854,41 @@ def test_relational_prototype_rejects_all_negative_and_mutation_controls(lean_li
                     )
                 ),
             ),
+            "Type mismatch",
         ),
-        ("mx_solve_reads_in2", mx_in2_trace, mx_in2_bundles),
+        (
+            "mx_solve_reads_in2",
+            mx_in2_trace,
+            mx_in2_bundles,
+            "Tactic `rewrite` failed",
+        ),
         (
             "mx_factor_order",
-            replace(
-                mx_trace,
-                steps=(
-                    replace(mx_trace.steps[0], operands=("in1", "cast0")),
-                    replace(mx_trace.steps[1], operands=("in0", "cast1")),
-                    mx_trace.steps[2],
-                ),
-            ),
-            mx_bundles,
+            mx_fo_trace,
+            mx_fo_bundles,
+            "KronRule.check machine kr_k",
         ),
         (
             "mx_changed_reduction",
-            replace(
-                mx_trace,
-                steps=(
-                    mx_trace.steps[0],
-                    replace(mx_trace.steps[1], operands=("in0", "cast1")),
-                    mx_trace.steps[2],
-                ),
-            ),
-            mx_bundles,
+            mx_cr_trace,
+            mx_cr_bundles,
+            "KronRule.check machine kr_k",
         ),
         (
             "mx_substituted_block",
-            replace(
-                mx_trace,
-                kernels=tuple(
-                    replace(k0, regs=("in1",)) if k0.name == "f0" else k0 for k0 in mx_trace.kernels
-                ),
-            ),
-            mx_bundles,
+            mx_sb_trace,
+            mx_sb_bundles,
+            "Type mismatch",
         ),
     ]
-    for name, tr, bundles in semantic_controls:
+    for name, tr, bundles, expected_reason in semantic_controls:
         src = rel.emit_certificate(tr, bundles)
         res = rel.verify_certificate(src, ROOT)
         assert not res.ok, f"Semantic negative control {name!r} unexpectedly passed Lean!"
+        diag = res.stdout + res.stderr
+        assert expected_reason.lower() in diag.lower(), (
+            f"{name!r} failed with unexpected Lean output (expected {expected_reason!r}):\n{diag}"
+        )
 
 
 @pytest.mark.slow
@@ -848,8 +932,8 @@ private lemma idFac_subst {c : ℕ} (x : Mat 2 c ℝ) (j : Fin c) :
     idFac.Substitutes ⟨x, x⟩ x j := by
   simp [idFac, Factorization.Substitutes]
 
-private lemma f_core_eq : toMat (program.run testEnv f_core.matrix) = 1 := by
-  rw [← congrFun (congrFun (program.eval_expand testEnv) _) f_core.matrix]
+private lemma f_core_eq : toMat (program.run testEnv fk_f1.matrix) = 1 := by
+  rw [← congrFun (congrFun (program.eval_expand testEnv) _) fk_f1.matrix]
   change (1 : Mat 2 2 ℝ) +
     (0 : Mat 2 3 ℝ) * ((1 : Mat 3 3 ℝ) * (((-1 : ℚ) : ℝ) • (0 : Mat 3 2 ℝ))) = 1
   simp
