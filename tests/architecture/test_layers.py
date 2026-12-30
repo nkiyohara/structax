@@ -2,6 +2,8 @@
 
 import ast
 import re
+import subprocess
+import sys
 from collections import defaultdict
 from functools import lru_cache
 from graphlib import TopologicalSorter
@@ -33,8 +35,9 @@ LAYERS = (
         ("api", "structure_suggestion", "serialization"),
         ("planner", "functions", "integrations", "preconditioning"),
     ),
-    (DOMAINS, ("api",)),
-    (("structures", "tensor_ops", "linalg", "facade"), ("api",)),
+    (("certification",), ("api",)),
+    (DOMAINS, ("certification",)),
+    (("structures", "tensor_ops", "linalg", "facade"), ("certification",)),
     (("structax",), ("structures", "tensor_ops", "linalg", "facade", *DOMAINS)),
 )
 LEAN = "structax.interop.lean"
@@ -324,6 +327,20 @@ def test_lazy_loader_is_the_visible_lean_reference():
 @pytest.mark.parametrize(
     "check,source,target,allowed,forbidden",
     [
+        (
+            test_structax_imports_follow_the_layers,
+            "structax.api.entry",
+            "structax.certification.budgets",
+            "import structax.planner",
+            "import structax.certification.budgets",
+        ),
+        (
+            test_structax_imports_follow_the_layers,
+            "structax.certification.budgets",
+            "structax.interop.scipy",
+            "import structax.api",
+            "import structax.interop.scipy",
+        ),
         (
             test_structax_imports_follow_the_layers,
             "structax.operators.leaf",
@@ -789,3 +806,34 @@ def test_semiseparable_family_dependencies_are_explicit():
 def test_architecture_has_no_exceptions():
     sites = violations(_structax_modules())
     assert not sites, "\n".join(f"{site} ({n})" for site, n in sorted(sites.items()))
+
+
+@pytest.mark.parametrize("lower,upper", [("api", "certification"), ("certification", "interop")])
+def test_certification_import_contract(tmp_path, lower, upper):
+    policy = Path(__file__).parents[2] / "pyproject.toml"
+    (tmp_path / "pyproject.toml").write_text(policy.read_text())
+    package = tmp_path / "structax"
+    package.mkdir()
+    for name in ("__init__", "api", "certification", *DOMAINS):
+        (package / f"{name}.py").touch()
+    for expected, (source, target) in enumerate(((upper, lower), (lower, upper))):
+        (package / f"{target}.py").write_text("")
+        (package / f"{source}.py").write_text(f"import structax.{target}")
+        run = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "from importlinter.cli import lint_imports_command; lint_imports_command()",
+                "--no-cache",
+                "--contract",
+                "certification",
+            ],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            timeout=45,
+        )
+        assert run.returncode == expected, run.stdout + run.stderr
+        if expected:
+            assert f"structax.{lower}" in run.stdout
+            assert f"structax.{upper}" in run.stdout

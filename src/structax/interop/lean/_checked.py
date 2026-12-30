@@ -19,6 +19,7 @@ import numpy as np
 
 from ...api import Plan
 from ...backends import by_name
+from ...certification.guarantees import Claim, Guarantee, TcbTier, describe
 from ...errors import Unsupported
 from ...fields import array_leaves, map_leaves
 from ...ir import Program, Value, run
@@ -34,7 +35,6 @@ from ...result import Diagnostics, Result
 from ...serialization.plans import program_fingerprint
 from ._bounds import Diagonal, VerifiedRun, validate
 from ._diagonal import IMPORTS, SolveInputs, solve_slots, solve_source
-from ._guarantees import Claim, Guarantee, TcbTier, describe
 from ._kernel import _all_live
 from ._manifest import BoundObligation, CertificateGap, ProductObligation
 from ._observations import Observations, steps

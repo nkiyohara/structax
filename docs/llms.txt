@@ -182,6 +182,10 @@ decorated function has the same `.plan(...)` method. Custom rules are passed wit
   [`stx.results`](https://nkiyohara.github.io/structax/dev/reference/planning/#structax.results),
   [`stx.plan`](https://nkiyohara.github.io/structax/dev/reference/planning/#structax.plan),
   [`stx.factor`](https://nkiyohara.github.io/structax/dev/reference/planning/#structax.factor)
+- [`stx.certify`](https://nkiyohara.github.io/structax/dev/reference/certification/#structax.certify)
+  checks an unbatched real action or solve against its concrete Result on the host.
+  Inspect each column of `stx.Certification` for `stx.CertificationLevel.BOUND`
+  before using its forward error enclosure. No Lean installation is needed.
 - [`stx.Limits`](https://nkiyohara.github.io/structax/dev/reference/planning/#structax.Limits),
   [`stx.Result`](https://nkiyohara.github.io/structax/dev/reference/planning/#structax.Result),
   [`stx.Status`](https://nkiyohara.github.io/structax/dev/reference/planning/#structax.Status),

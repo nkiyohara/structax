@@ -24,14 +24,14 @@ def _words(values: np.ndarray) -> tuple[np.ndarray, int, int]:
     return values.view(word), bits, (1 << (8 * word.itemsize - 1 - bits)) - 1
 
 
-def _finite(values: np.ndarray) -> bool:
+def finite(values: np.ndarray) -> bool:
     """No entry is NaN or infinite. Both have the largest exponent field."""
     words, bits, top = _words(values)
     mask = words.dtype.type(top << bits)
     return bool(np.all((words & mask) != mask))
 
 
-def _fractions(values: np.ndarray) -> tuple[Fraction, ...]:
+def fractions(values: np.ndarray) -> tuple[Fraction, ...]:
     """The exact value of each entry of a vector, subnormal numbers included."""
     words, bits, top = _words(values)
     sign = (top + 1) << bits
@@ -48,12 +48,17 @@ def _fractions(values: np.ndarray) -> tuple[Fraction, ...]:
     return tuple(entries)
 
 
-def _sum(values: list[Fraction]) -> Fraction:
+def pairwise_sum(values: list[Fraction]) -> Fraction:
     """Add in pairs. Unrelated denominators would otherwise accumulate in every step."""
     while len(values) > 1:
         values = [sum(values[i : i + 2], Fraction()) for i in range(0, len(values), 2)]
     return values[0] if values else Fraction()
 
 
-def _squared_norm(values: tuple[Fraction, ...]) -> Fraction:
+def squared_norm(values: tuple[Fraction, ...]) -> Fraction:
     return sum((x * x for x in values), Fraction())
+
+
+# Historical spellings on the adapter's re-export of this module.
+_finite = finite
+_fractions = fractions

@@ -1,6 +1,6 @@
 # API reference
 
-Structax exports 86 names at the root, including 19 lazy namespaces. Use
+Structax exports 89 names at the root, including 19 lazy namespaces. Use
 `stx.diag` and `stx.solve` directly. Choose a solver with `stx.methods.CG()`
 or a matrix function with `stx.linalg.sqrtm`. See the
 [v0.6 migration table and pre-1.0 API policy](../guide/migration.md).
@@ -44,6 +44,7 @@ entries, 80 GB in float64, and the plan does not form it.
 | Page | Contents |
 |---|---|
 | [Planning and execution](planning.md) | `compute`, `results`, `plan`, `factor`, `explain`, `cost`; `Result`, `Status`, `Limits`, errors, rules and persistence. Namespaces `stx.api`, `stx.rules`, `stx.serialization`. |
+| [Numerical certification](certification.md) | Check a concrete solve or action using `certify`, `Certification` and `CertificationLevel`. |
 | [Operators](operators.md) | `dense`, `diag`, `low_rank`, `kron`, `block`, `inv`, transforms, maps known by their action, and the tensor algebra of `einsum`. |
 | [Tensor operations](tensor_ops.md) | `stx.tensor_ops` provides tensor spaces, reshaping, reductions and unfoldings. |
 | [Linear algebra](linalg.md) | `stx.linalg` groups matrix functions, specialized solves and spectral queries. |

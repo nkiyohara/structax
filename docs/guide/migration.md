@@ -1,5 +1,14 @@
 # Migrating to Structax v0.7.0
 
+## Numerical certification
+
+Keep the query and the `Result` from `stx.results(query)` and pass both to
+[`stx.certify`](../reference/certification.md) for a numerical error bound.
+The new root types are `stx.Certification` and `stx.CertificationLevel`.
+Existing plan checks and the arithmetic types exported by
+`stx.interop.lean` remain available. For independent arithmetic, import
+`Budget`, `Dyadic` and `Enclosure` directly from `structax.certification`.
+
 ## Streaming state-space inference
 
 Existing calls to `model.filter(y)` are unchanged. To consume observations

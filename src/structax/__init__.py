@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from .algebra import einsum
     from .api import batch, compute, cost, explain, factor, plan, results, to_dense
     from .backends import use_backend
+    from .certification import Certification, CertificationLevel, certify
     from .errors import (
         NumericalError,
         PlanningError,
@@ -142,6 +143,10 @@ _EXPORTS = {
         ),
         (lambda: _import_module(".backends", __name__), "use_backend"),
         (
+            lambda: _import_module(".certification", __name__),
+            "certify Certification CertificationLevel",
+        ),
+        (
             lambda: _import_module(".errors", __name__),
             "StructaxError NumericalError PlanningError SearchBudgetExceeded Unsupported",
         ),
@@ -209,6 +214,9 @@ __all__ = [
     "Result",
     "Status",
     "Diagnostics",
+    "certify",
+    "Certification",
+    "CertificationLevel",
     "use_backend",
     "StructaxError",
     "NumericalError",

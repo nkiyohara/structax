@@ -259,6 +259,23 @@ be inferred. Keep arrays out of layout metadata.
   example and a mutation it rejects. Keep old failures distinct from features
   that do not exist yet.
 
+### Numerical certification
+
+`certification/` sits above `api` and below the domains. It owns the exact
+rational reference, dyadic arithmetic, enclosures and stability budgets.
+The root `certify` entry point reads the query AST and concrete result
+through backend host transfers. It must work with no plan or proof process.
+Keep replay and kernel evidence issuance in the verification adapter.
+
+Read original array words, including subnormals, and use exact dyadic
+actions to compute the residual of each returned column. Track the norm
+upper bound separately from positive stability. Propagate both through
+structure without forming composite entries. A status, declared promise,
+solver diagnostic or rounded tolerance never supplies stability. Check
+outward proposals by multiplication and compare squared residuals exactly.
+Refuse unsupported structure, exhausted work, invalid storage and failed
+columns. A numerical bound makes no claim about the producing program.
+
 ### Lean verification boundaries
 
 * **One-way dependency.** No module outside `interop.lean` may import it or
@@ -300,7 +317,7 @@ be inferred. Keep arrays out of layout metadata.
   `ErrorBounds.Composition` add to the frozen `ErrorBounds` modules and change none of
   them. Keep `NormBounds` apart from `MinSingular` and `Coercivity`, and from
   `StabilityBounds` in Python. A lower norm bound may enter only the denominator of a
-  backward error or another norm bound. A rule of `interop.lean._budgets` evaluates one of
+  backward error or another norm bound. A rule of `certification.budgets` evaluates one of
   these laws on the evidence of its operands. It reads no entry of the composite, and it
   returns no stability evidence when a premise is missing. Add a Lean counterexample for each
   premise that a rule refuses to drop. Rules are structures and definitions, since a new
@@ -317,7 +334,7 @@ be inferred. Keep arrays out of layout metadata.
   conditions on Python integers. Keep the two in step, and keep every witness untrusted:
   code that proposes one may round, and the check alone decides. Never divide in a check.
   Multiply a proposed quotient by its denominator, as `truncated_reciprocal_alone` shows
-  why a rounded reciprocal is no substitute. `_bounds` and `_budgets` stay on `Fraction` as
+  why a rounded reciprocal is no substitute. `_bounds` and `certification.budgets` stay on `Fraction` as
   the independent reference for differential tests, so do not route them through this
   module. `KernelReplayed` is issued in one place, after the Lean kernel has reduced the
   check on the literal bits with `decide +kernel` and the axiom audit has passed.

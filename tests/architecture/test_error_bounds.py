@@ -10,6 +10,7 @@ import pytest
 from support.denormals import flushed
 
 import structax as stx
+from structax.certification import rationals
 from structax.interop import lean
 from structax.interop.lean import _bounds, _checked, _rationals
 from structax.result import Status
@@ -597,3 +598,8 @@ def test_error_algebra_uses_only_standard_axioms(lean_library, tmp_path):
     gap = "theorem gap : (1 : Nat) = 2 := sorry\n"
     audit = _compile(imports + gap + _checked._audit("gap"), tmp_path / "Gap.lean")
     assert audit.returncode == 1 and "unexpected dependency sorryAx" in audit.stdout
+
+
+def test_exact_arithmetic_reexports_are_the_same_implementation():
+    assert _rationals._fractions is rationals.fractions
+    assert _rationals._finite is rationals.finite

@@ -8,6 +8,7 @@ from fractions import Fraction
 import numpy as np
 import pytest
 
+from structax import certification
 from structax.interop.lean import (
     Budget,
     Enclosure,
@@ -715,3 +716,14 @@ def test_rational_roots_stay_sharp_at_extreme_magnitudes(scale):
     square = 5 * F(scale) ** 2
     assert norm.lower**2 < square < norm.upper**2
     assert norm.upper - norm.lower <= norm.lower / 2**62
+
+
+def test_budget_reexports_are_the_same_implementation():
+    assert _budgets is certification.budgets
+    assert _enclosures is certification.enclosures
+    assert Budget is certification.Budget
+    assert Enclosure is certification.Enclosure
+    assert NormBounds is certification.NormBounds
+    assert StabilityBounds is certification.StabilityBounds
+    assert TcbTier is certification.TcbTier
+    assert Verdict is certification.Verdict

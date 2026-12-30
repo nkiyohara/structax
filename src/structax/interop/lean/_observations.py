@@ -8,11 +8,12 @@ from math import prod
 
 import numpy as np
 
+from ...certification.rationals import finite as _finite
+from ...certification.rationals import fractions as _fractions
 from ...ir import Instruction, Program
 from ...result import Diagnostics, Result, Status
 from ._bounds import ProductBound
 from ._product import Step
-from ._rationals import _finite, _fractions
 
 
 def steps(roots: Iterable[Step]) -> tuple[Step, ...]:

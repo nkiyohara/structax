@@ -14,6 +14,14 @@ from typing import Any
 import numpy as np
 
 from ...backends import by_name
+from ...certification.budgets import Budget, SolveErrors, Vector
+from ...certification.budgets import error_enclosure as _error
+from ...certification.budgets import root_bounds as _root
+from ...certification.enclosures import Enclosure
+from ...certification.guarantees import Guarantee
+from ...certification.rationals import finite as _finite
+from ...certification.rationals import fractions as _fractions
+from ...certification.rationals import pairwise_sum as _sum
 from ...errors import Unsupported
 from ...ir import Output, Program, Value, run
 from ...ir.layout import InputLayout, InputSlot, input_slots
@@ -21,13 +29,9 @@ from ...operators import BlockDiagonal, Dense, Diagonal, Inverse, Kronecker, Pro
 from ...queries import Apply, Query
 from ._block import _factor_tests
 from ._bounds import VerifiedRun, publish
-from ._budgets import Budget, SolveErrors, Vector, _error, _root
 from ._checked import _PRIMITIVES, _CheckedExecution, _ir_contract
-from ._enclosures import Enclosure
-from ._guarantees import Guarantee
 from ._kernel import Graph, pivoted_solve, require, row_slice, row_stack
 from ._kronecker import _ACCEPTED, _MOVES, _OPAQUE, _REAL, _ROW, _casts, _Emitter, _leaves, _moved
-from ._rationals import _finite, _fractions, _sum
 from ._registers import Registers, ir_header, real_weight, unchanged_inputs
 from ._solve_gates import ResultGates, divisor_test, result_gates
 from ._tensor import _shape

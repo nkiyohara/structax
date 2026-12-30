@@ -8,6 +8,7 @@ from typing import Literal
 import numpy as np
 
 from ...api import default_rules
+from ...certification.guarantees import Guarantee
 from ...errors import Unsupported
 from ...ir import Program
 from ...ir.layout import InputLayout
@@ -24,7 +25,6 @@ from ...serialization.plans import program_fingerprint
 from ._checked import CheckerProtocolError, _CheckedExecution, _CheckedProgram, selected_outputs
 from ._dispatch import Issued, admit, covering, requirement
 from ._gram import CheckedGramSolve
-from ._guarantees import Guarantee
 from ._kronecker import CheckedKroneckerAction, CheckedKroneckerSolve
 from ._mixed import CheckedMixedPlan
 from ._shifted_cholesky import CheckedDefiniteSolve, LargeDefiniteSolve

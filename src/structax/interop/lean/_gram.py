@@ -12,6 +12,11 @@ from pathlib import Path
 import numpy as np
 
 from ...backends import by_name
+from ...certification.budgets import Budget, SolveErrors
+from ...certification.enclosures import Verdict
+from ...certification.guarantees import Guarantee
+from ...certification.rationals import finite as _finite
+from ...certification.rationals import fractions as _fractions
 from ...checks import solve_tolerance
 from ...errors import Unsupported
 from ...ir import Program, run
@@ -19,11 +24,7 @@ from ...ir.layout import InputLayout
 from ...operators import Dense, Product
 from ...queries import Apply
 from ._bounds import VerifiedRun, publish
-from ._budgets import Budget, SolveErrors
 from ._checked import _CheckedExecution, _ir_contract
-from ._enclosures import Verdict
-from ._guarantees import Guarantee
-from ._rationals import _finite, _fractions
 from ._woodbury import _ALLOWED, _SOLVE_AGREEMENT, _source, _system
 
 _CERTIFICATE = "ErrorBounds.WoodburyCertificate"
