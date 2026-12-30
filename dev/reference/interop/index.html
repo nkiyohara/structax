@@ -2268,6 +2268,8 @@
       
         
       
+        
+      
     
     
     
@@ -2330,6 +2332,33 @@
     
   
   Planning and execution
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../certification/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Numerical certification
 
     
   </span>
@@ -8513,7 +8542,7 @@ the source.</p>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">lean_root</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">|</span> <span class="n"><span title="pathlib.Path">Path</span></span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">outputs</span><span class="p">:</span> <span class="n"><span title="collections.abc.Iterable">Iterable</span></span><span class="p">[</span><span class="n"><span title="int">int</span></span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">require</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Guarantee (structax.interop.lean._guarantees.Guarantee)" href="./#structax.interop.lean.Guarantee">Guarantee</a></span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">require</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Guarantee (structax.certification.guarantees.Guarantee)" href="./#structax.interop.lean.Guarantee">Guarantee</a></span>
 <a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="o">|</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"bound"</span><span class="p">,</span> <span class="s2">"exact"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"bound"</span><span class="p">,</span>
 <a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">evidence</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">|</span> <span class="n"><span title="pathlib.Path">Path</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">timeout</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">=</span> <span class="mi">120</span><span class="p">,</span>
@@ -8646,7 +8675,7 @@ established and is computed again each time. A failed column has no bound, and a
   </span>
 
 <a href="#structax.interop.lean.Checked.guarantees" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">guarantees</span><span class="p">:</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            Guarantee (structax.interop.lean._guarantees.Guarantee)" href="./#structax.interop.lean.Guarantee">Guarantee</a></span><span class="p">,</span> <span class="o">...</span><span class="p">]</span>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">guarantees</span><span class="p">:</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            Guarantee (structax.certification.guarantees.Guarantee)" href="./#structax.interop.lean.Guarantee">Guarantee</a></span><span class="p">,</span> <span class="o">...</span><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -9116,7 +9145,7 @@ Compiled code, including <code>native_decide</code>, never earns this tier.</p>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">Enclosure</span><span class="p">(</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">quantity</span><span class="p">:</span> <span class="n"><span title="str">str</span></span><span class="p">,</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">tcb_tier</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            TcbTier (structax.interop.lean._guarantees.TcbTier)" href="./#structax.interop.lean.TcbTier">TcbTier</a></span><span class="p">,</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">tcb_tier</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            TcbTier (structax.certification.guarantees.TcbTier)" href="./#structax.interop.lean.TcbTier">TcbTier</a></span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">exact</span><span class="p">:</span> <span class="n"><span title="fractions.Fraction">Fraction</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">lower</span><span class="p">:</span> <span class="n"><span title="fractions.Fraction">Fraction</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">upper</span><span class="p">:</span> <span class="n"><span title="fractions.Fraction">Fraction</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
@@ -9164,7 +9193,7 @@ required. <code>tcb_tier</code> says how the claim was checked.</p>
 
 
 <a href="#structax.interop.lean.Enclosure.decide" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">decide</span><span class="p">(</span><span class="n">tolerance</span><span class="p">:</span> <span class="n"><span title="fractions.Fraction">Fraction</span></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Verdict (structax.interop.lean._enclosures.Verdict)" href="./#structax.interop.lean.Verdict">Verdict</a></span>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">decide</span><span class="p">(</span><span class="n">tolerance</span><span class="p">:</span> <span class="n"><span title="fractions.Fraction">Fraction</span></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Verdict (structax.certification.enclosures.Verdict)" href="./#structax.interop.lean.Verdict">Verdict</a></span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -9256,7 +9285,7 @@ It raises a <code>ValueError</code> if a budget stores anything else, for exampl
 
   
       dataclass
-   (structax.interop.lean._budgets.Budget)" href="./#structax.interop.lean.Budget">Budget</a></span><span class="p">,</span> <span class="o">...</span><span class="p">]</span>
+   (structax.certification.budgets.Budget)" href="./#structax.interop.lean.Budget">Budget</a></span><span class="p">,</span> <span class="o">...</span><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -9311,7 +9340,7 @@ It raises a <code>ValueError</code> if a budget stores anything else, for exampl
 
   
       dataclass
-   (structax.interop.lean._budgets.Budget)" href="./#structax.interop.lean.Budget">Budget</a></span>
+   (structax.certification.budgets.Budget)" href="./#structax.interop.lean.Budget">Budget</a></span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -9344,7 +9373,7 @@ It raises a <code>ValueError</code> if a budget stores anything else, for exampl
 
   
       dataclass
-   (structax.interop.lean._budgets.Budget)" href="./#structax.interop.lean.Budget">Budget</a></span>
+   (structax.certification.budgets.Budget)" href="./#structax.interop.lean.Budget">Budget</a></span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -9371,12 +9400,12 @@ dominance the evidence has no positive bound.</p>
 
   
       dataclass
-   (structax.interop.lean._budgets.Budget)" href="./#structax.interop.lean.Budget">Budget</a></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Budget
+   (structax.certification.budgets.Budget)" href="./#structax.interop.lean.Budget">Budget</a></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Budget
 
 
   
       dataclass
-   (structax.interop.lean._budgets.Budget)" href="./#structax.interop.lean.Budget">Budget</a></span>
+   (structax.certification.budgets.Budget)" href="./#structax.interop.lean.Budget">Budget</a></span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -9405,12 +9434,12 @@ dominance the evidence has no positive bound.</p>
 
   
       dataclass
-   (structax.interop.lean._budgets.Budget)" href="./#structax.interop.lean.Budget">Budget</a></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Budget
+   (structax.certification.budgets.Budget)" href="./#structax.interop.lean.Budget">Budget</a></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Budget
 
 
   
       dataclass
-   (structax.interop.lean._budgets.Budget)" href="./#structax.interop.lean.Budget">Budget</a></span>
+   (structax.certification.budgets.Budget)" href="./#structax.interop.lean.Budget">Budget</a></span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -9435,12 +9464,12 @@ dominance the evidence has no positive bound.</p>
 
   
       dataclass
-   (structax.interop.lean._budgets.Budget)" href="./#structax.interop.lean.Budget">Budget</a></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Budget
+   (structax.certification.budgets.Budget)" href="./#structax.interop.lean.Budget">Budget</a></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Budget
 
 
   
       dataclass
-   (structax.interop.lean._budgets.Budget)" href="./#structax.interop.lean.Budget">Budget</a></span>
+   (structax.certification.budgets.Budget)" href="./#structax.interop.lean.Budget">Budget</a></span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -9466,12 +9495,12 @@ dominance the evidence has no positive bound.</p>
 
   
       dataclass
-   (structax.interop.lean._budgets.Budget)" href="./#structax.interop.lean.Budget">Budget</a></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Budget
+   (structax.certification.budgets.Budget)" href="./#structax.interop.lean.Budget">Budget</a></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Budget
 
 
   
       dataclass
-   (structax.interop.lean._budgets.Budget)" href="./#structax.interop.lean.Budget">Budget</a></span>
+   (structax.certification.budgets.Budget)" href="./#structax.interop.lean.Budget">Budget</a></span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -9496,12 +9525,12 @@ dominance the evidence has no positive bound.</p>
 
   
       dataclass
-   (structax.interop.lean._enclosures.Enclosure)" href="./#structax.interop.lean.Enclosure">Enclosure</a></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Budget
+   (structax.certification.enclosures.Enclosure)" href="./#structax.interop.lean.Enclosure">Enclosure</a></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Budget
 
 
   
       dataclass
-   (structax.interop.lean._budgets.Budget)" href="./#structax.interop.lean.Budget">Budget</a></span>
+   (structax.certification.budgets.Budget)" href="./#structax.interop.lean.Budget">Budget</a></span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -9530,7 +9559,7 @@ no negative side.</p>
 
   
       dataclass
-   (structax.interop.lean._budgets.SolveErrors)" href="./#structax.interop.lean.SolveErrors">SolveErrors</a></span> <span class="o">|</span> <span class="kc">None</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span>
+   (structax.certification.budgets.SolveErrors)" href="./#structax.interop.lean.SolveErrors">SolveErrors</a></span> <span class="o">|</span> <span class="kc">None</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -9737,19 +9766,19 @@ for it. At least one is required. A lower norm bound is not accepted for either.
 
   
       dataclass
-   (structax.interop.lean._enclosures.Enclosure)" href="./#structax.interop.lean.Enclosure">Enclosure</a></span><span class="p">,</span>
+   (structax.certification.enclosures.Enclosure)" href="./#structax.interop.lean.Enclosure">Enclosure</a></span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">forward</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Enclosure
 
 
   
       dataclass
-   (structax.interop.lean._enclosures.Enclosure)" href="./#structax.interop.lean.Enclosure">Enclosure</a></span><span class="p">,</span>
+   (structax.certification.enclosures.Enclosure)" href="./#structax.interop.lean.Enclosure">Enclosure</a></span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">backward</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Enclosure
 
 
   
       dataclass
-   (structax.interop.lean._enclosures.Enclosure)" href="./#structax.interop.lean.Enclosure">Enclosure</a></span><span class="p">,</span>
+   (structax.certification.enclosures.Enclosure)" href="./#structax.interop.lean.Enclosure">Enclosure</a></span><span class="p">,</span>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="p">)</span>
 </code></pre></div>
 
@@ -9984,7 +10013,7 @@ example after <code>object.__setattr__</code>. Reading a field does not repeat t
   </span>
 
 <a href="#structax.interop.lean.DyadicCertificate.tcb_tier" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">tcb_tier</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            TcbTier (structax.interop.lean._guarantees.TcbTier)" href="./#structax.interop.lean.TcbTier">TcbTier</a></span>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">tcb_tier</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            TcbTier (structax.certification.guarantees.TcbTier)" href="./#structax.interop.lean.TcbTier">TcbTier</a></span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -10362,7 +10391,7 @@ Different fields can denote equal numbers.</p>
 
   
       dataclass
-   (structax.interop.lean._dyadic.Dyadic)" href="./#structax.interop.lean.Dyadic">Dyadic</a></span>
+   (structax.certification.dyadic.Dyadic)" href="./#structax.interop.lean.Dyadic">Dyadic</a></span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -10386,12 +10415,12 @@ Different fields can denote equal numbers.</p>
   </span>
 
 <a href="#structax.interop.lean.Dyadic.from_bits" class="headerlink" title="Permanent link">&para;</a></h4>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">from_bits</span><span class="p">(</span><span class="n">bits</span><span class="p">:</span> <span class="n"><span title="int">int</span></span><span class="p">,</span> <span class="n">dtype</span><span class="p">:</span> <span class="n"><span title="object">object</span></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Dyadic
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">from_bits</span><span class="p">(</span><span class="n">bits</span><span class="p">:</span> <span class="n"><span title="int">int</span></span><span class="p">,</span> <span class="n">dtype</span><span class="p">:</span> <span class="n"><span title="numpy.typing.DTypeLike">DTypeLike</span></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Dyadic
 
 
   
       dataclass
-   (structax.interop.lean._dyadic.Dyadic)" href="./#structax.interop.lean.Dyadic">Dyadic</a></span>
+   (structax.certification.dyadic.Dyadic)" href="./#structax.interop.lean.Dyadic">Dyadic</a></span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -10435,7 +10464,7 @@ Different fields can denote equal numbers.</p>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">lean_root</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">|</span> <span class="n"><span title="pathlib.Path">Path</span></span><span class="p">,</span>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">outputs</span><span class="p">:</span> <span class="n"><span title="collections.abc.Iterable">Iterable</span></span><span class="p">[</span><span class="n"><span title="int">int</span></span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">require</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Guarantee (structax.interop.lean._guarantees.Guarantee)" href="./#structax.interop.lean.Guarantee">Guarantee</a></span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">require</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Guarantee (structax.certification.guarantees.Guarantee)" href="./#structax.interop.lean.Guarantee">Guarantee</a></span>
 <a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="o">|</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"bound"</span><span class="p">,</span> <span class="s2">"exact"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"bound"</span><span class="p">,</span>
 <a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">arguments</span><span class="p">:</span> <span class="n"><span title="collections.abc.Iterable">Iterable</span></span><span class="p">[</span><span class="n"><span title="object">object</span></span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">derived</span><span class="p">:</span> <span class="n"><span title="collections.abc.Iterable">Iterable</span></span><span class="p">[</span><span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><span title="object">object</span></span><span class="p">,</span> <span class="n"><span title="object">object</span></span><span class="p">]]</span> <span class="o">=</span> <span class="p">(),</span>
@@ -10662,13 +10691,13 @@ The other members follow <code>Checked</code>.</p>
 
   
       dataclass
-   (structax.interop.lean._budgets.SolveErrors)" href="./#structax.interop.lean.SolveErrors">SolveErrors</a></span>
+   (structax.certification.budgets.SolveErrors)" href="./#structax.interop.lean.SolveErrors">SolveErrors</a></span>
 <a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>            <span class="o">|</span> <span class="n"><a class="autorefs autorefs-internal" title="            Enclosure
 
 
   
       dataclass
-   (structax.interop.lean._enclosures.Enclosure)" href="./#structax.interop.lean.Enclosure">Enclosure</a></span>
+   (structax.certification.enclosures.Enclosure)" href="./#structax.interop.lean.Enclosure">Enclosure</a></span>
 <a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>            <span class="o">|</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>            <span class="o">...</span><span class="p">,</span>
 <a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>        <span class="p">]</span>
@@ -10890,7 +10919,7 @@ of the query has one. An operand has None.</p>
 
   
       dataclass
-   (structax.interop.lean._enclosures.Enclosure)" href="./#structax.interop.lean.Enclosure">Enclosure</a></span><span class="p">,</span> <span class="o">...</span><span class="p">]</span>
+   (structax.certification.enclosures.Enclosure)" href="./#structax.interop.lean.Enclosure">Enclosure</a></span><span class="p">,</span> <span class="o">...</span><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -11102,7 +11131,7 @@ grows with their number. It is computed on each access.</p>
 
   
       dataclass
-   (structax.interop.lean._enclosures.Enclosure)" href="./#structax.interop.lean.Enclosure">Enclosure</a></span><span class="p">,</span> <span class="o">...</span><span class="p">]</span>
+   (structax.certification.enclosures.Enclosure)" href="./#structax.interop.lean.Enclosure">Enclosure</a></span><span class="p">,</span> <span class="o">...</span><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
