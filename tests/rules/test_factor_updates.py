@@ -1619,3 +1619,177 @@ def test_cholesky_update_large_scale_no_numpy_errstate_overflow():
         out, code = cholesky_update(l_arr, u_arr, w_arr)
         assert int(code) == 0
         np.testing.assert_allclose(out[0, 0], 1e200, rtol=1e-14)
+
+
+def test_append_cholesky_second_order_hessian_and_hvp(autodiff_backend):
+    """Live pivot mantissa must preserve exact 2nd-order derivatives and multi-column HVPs."""
+    # Scalar d2 sqrt(D) / dD2 = -0.25 * D^(-3/2) at D=1 (-0.25) and D=4 (-0.03125).
+    for dtype, rtol in ((np.float32, 1e-5), (np.float64, 1e-11)):
+        for d_val, expected in ((1.0, -0.25), (4.0, -0.03125)):
+            if autodiff_backend.name == "jax":
+                l_j = jnp.ones((1, 1), dtype=dtype)
+                b_j = jnp.zeros((1, 1), dtype=dtype)
+
+                def _f(x):
+                    return cholesky_append(l_j, b_j, jnp.reshape(x, (1, 1)))[0][1, 1]
+
+                _, h_val = jax.jit(
+                    lambda: jax.jvp(
+                        jax.grad(_f),
+                        (jnp.asarray(d_val, dtype=dtype),),
+                        (jnp.asarray(1.0, dtype=dtype),),
+                    )
+                )()
+                np.testing.assert_allclose(to_host_array(h_val), expected, rtol=rtol, atol=0.0)
+            else:
+                torch = pytest.importorskip("torch")
+                tdtype = torch.float32 if dtype is np.float32 else torch.float64
+                with stx.use_backend("torch"):
+                    l_t = torch.ones((1, 1), dtype=tdtype)
+                    b_t = torch.zeros((1, 1), dtype=tdtype)
+                    x = torch.tensor(d_val, dtype=tdtype, requires_grad=True)
+                    y = cholesky_append(l_t, b_t, x.reshape(1, 1))[0][1, 1]
+                    (g1,) = torch.autograd.grad(y, x, create_graph=True)
+                    (g2,) = torch.autograd.grad(g1, x)
+                    np.testing.assert_allclose(g2.item(), expected, rtol=rtol, atol=0.0)
+
+    # Multi-column k=3 real & complex HVP parity against dense Cholesky rebuild.
+    rng = np.random.default_rng(909)
+    n, k = 2, 3
+    for is_complex in (False, True):
+        raw = rng.normal(size=(n + k, n + k))
+        if is_complex:
+            raw = raw + 1j * rng.normal(size=(n + k, n + k))
+        full = raw @ raw.conj().T + 6.0 * np.eye(n + k)
+        l_np = np.linalg.cholesky(full[:n, :n])
+        b_np = full[:n, n:]
+        d_np = full[n:, n:]
+        v_raw = rng.normal(size=(k, k))
+        if is_complex:
+            v_raw = v_raw + 1j * rng.normal(size=(k, k))
+        v_np = 0.5 * (v_raw + v_raw.conj().T)
+        w_np = rng.normal(size=(n + k, n + k))
+
+        if autodiff_backend.name == "jax":
+            l_j = jnp.asarray(l_np)
+            b_j = jnp.asarray(b_np)
+            a_j = l_j @ l_j.conj().T
+            w_j = jnp.asarray(w_np)
+            d_j = jnp.asarray(d_np)
+            v_j = jnp.asarray(v_np)
+
+            def _app_loss(d_arg):
+                out, _ = cholesky_append(l_j, b_j, d_arg)
+                return jnp.sum(w_j * jnp.real(out) + 0.5 * jnp.abs(out) ** 2)
+
+            def _ref_loss(d_arg):
+                mat = jnp.block([[a_j, b_j], [b_j.conj().T, d_arg]])
+                out = jnp.linalg.cholesky(mat)
+                return jnp.sum(w_j * jnp.real(out) + 0.5 * jnp.abs(out) ** 2)
+
+            _, hvp_got = jax.jit(lambda: jax.jvp(jax.grad(_app_loss), (d_j,), (v_j,)))()
+            _, hvp_ref = jax.jit(lambda: jax.jvp(jax.grad(_ref_loss), (d_j,), (v_j,)))()
+            np.testing.assert_allclose(
+                to_host_array(hvp_got), to_host_array(hvp_ref), rtol=1e-10, atol=1e-10
+            )
+        elif not is_complex:
+            torch = pytest.importorskip("torch")
+            with stx.use_backend("torch"):
+                l_t = torch.tensor(l_np)
+                b_t = torch.tensor(b_np)
+                a_t = l_t @ l_t.T
+                w_t = torch.tensor(w_np)
+                v_t = torch.tensor(v_np)
+
+                d1 = torch.tensor(d_np, requires_grad=True)
+                out1, _ = cholesky_append(l_t, b_t, d1)
+                loss1 = (w_t * out1 + 0.5 * out1 * out1).sum()
+                (g1,) = torch.autograd.grad(loss1, d1, create_graph=True)
+                (hvp1,) = torch.autograd.grad((g1 * v_t).sum(), d1)
+
+                d2 = torch.tensor(d_np, requires_grad=True)
+                mat2 = torch.cat(
+                    [torch.cat([a_t, b_t], dim=1), torch.cat([b_t.T, d2], dim=1)], dim=0
+                )
+                out2 = torch.linalg.cholesky(mat2)
+                loss2 = (w_t * out2 + 0.5 * out2 * out2).sum()
+                (g2,) = torch.autograd.grad(loss2, d2, create_graph=True)
+                (hvp2,) = torch.autograd.grad((g2 * v_t).sum(), d2)
+                torch.testing.assert_close(hvp1, hvp2, rtol=1e-10, atol=1e-10)
+
+
+def test_append_cholesky_jvp_fractional_scale_near_fmax(autodiff_backend):
+    """D = (7/32)^2, dD = 0.375 * fmax must give exact (6/7) * fmax without overflow."""
+    for dtype in (np.float32, np.float64):
+        fmax = float(np.finfo(dtype).max)
+        d_val = dtype((7.0 / 32.0) ** 2)
+        dd_val = dtype(0.375 * fmax)
+        expected = dtype((6.0 / 7.0) * fmax)
+        if autodiff_backend.name == "jax":
+            l_j = jnp.ones((1, 1), dtype=dtype)
+            b_j = jnp.zeros((1, 1), dtype=dtype)
+            d_j = jnp.array([[d_val]], dtype=dtype)
+            dd_j = jnp.array([[dd_val]], dtype=dtype)
+            val, tan = jax.jit(
+                lambda: jax.jvp(
+                    lambda d_arg: cholesky_append(l_j, b_j, d_arg)[0],
+                    (d_j,),
+                    (dd_j,),
+                )
+            )()
+            assert np.all(np.isfinite(to_host_array(val)))
+            assert np.all(np.isfinite(to_host_array(tan)))
+            np.testing.assert_allclose(to_host_array(tan)[1, 1], expected, rtol=1e-6)
+        else:
+            torch = pytest.importorskip("torch")
+            tdtype = torch.float32 if dtype is np.float32 else torch.float64
+            with stx.use_backend("torch"):
+                l_t = torch.ones((1, 1), dtype=tdtype)
+                b_t = torch.zeros((1, 1), dtype=tdtype)
+                d_t = torch.tensor([[float(d_val)]], dtype=tdtype)
+                dd_t = torch.tensor([[float(dd_val)]], dtype=tdtype)
+                val, tan = torch.func.jvp(
+                    lambda d_arg: cholesky_append(l_t, b_t, d_arg)[0],
+                    (d_t,),
+                    (dd_t,),
+                )
+                assert torch.isfinite(val).all() and torch.isfinite(tan).all()
+                np.testing.assert_allclose(tan[1, 1].item(), expected, rtol=1e-6)
+
+
+def test_append_cholesky_vjp_tiny_seed_small_d(autodiff_backend):
+    """VJP with seed = tiny and D = 2.25 * 2^-100 (f32) / 2^-900 (f64) must not flush to zero."""
+    cases = [
+        (np.float32, np.float32(2.25 * (2.0**-100)), np.float32(1.5 * (2.0**-50))),
+        (np.float64, np.float64(2.25 * (2.0**-900)), np.float64(1.5 * (2.0**-450))),
+    ]
+    for dtype, d_val, root_val in cases:
+        tiny = np.finfo(dtype).tiny
+        expected = dtype(tiny / (2.0 * root_val))
+        cot_np = np.zeros((2, 2), dtype=dtype)
+        cot_np[1, 1] = tiny
+        if autodiff_backend.name == "jax":
+            l_j = jnp.ones((1, 1), dtype=dtype)
+            b_j = jnp.zeros((1, 1), dtype=dtype)
+
+            def _vjp_fn(d_arg):
+                _, vjp_fun = jax.vjp(lambda x: cholesky_append(l_j, b_j, x)[0], d_arg)
+                return vjp_fun(jnp.asarray(cot_np))[0]
+
+            cot_d = jax.jit(_vjp_fn)(jnp.array([[d_val]], dtype=dtype))
+            assert np.all(np.isfinite(to_host_array(cot_d)))
+            np.testing.assert_allclose(to_host_array(cot_d)[0, 0], expected, rtol=1e-6, atol=0.0)
+        else:
+            torch = pytest.importorskip("torch")
+            tdtype = torch.float32 if dtype is np.float32 else torch.float64
+            with stx.use_backend("torch"):
+                l_t = torch.ones((1, 1), dtype=tdtype)
+                b_t = torch.zeros((1, 1), dtype=tdtype)
+                d_req = torch.tensor([[float(d_val)]], dtype=tdtype, requires_grad=True)
+                out_t, code_t = cholesky_append(l_t, b_t, d_req)
+                assert int(code_t) == 0
+                (cot_d_t,) = torch.autograd.grad(
+                    out_t, d_req, grad_outputs=torch.tensor(cot_np, dtype=tdtype)
+                )
+                assert torch.isfinite(cot_d_t).all()
+                np.testing.assert_allclose(cot_d_t[0, 0].item(), expected, rtol=1e-6, atol=0.0)

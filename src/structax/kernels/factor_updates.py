@@ -519,34 +519,43 @@ def _cholesky_append(lower, b, d, *, rtol=None, backend):
         #   x_j[j] = Re(r_j[j]) / (2 L_S[j, j])
         #   x_j[i] = (r_j[i] - L_S[i, j] x_j[j]) / L_S[j, j]   (i > j)
         #   R <- R - l_below x_below^H - x_below l_below^H
-        # This avoids L_S^{-2}, avoids cross-column scaling distortion on
-        # multi-scale D (both JVP and VJP), avoids 0.25 * tiny underflow, and
-        # is strictly linear in directions so JAX VJP transposition holds.
+        # Only the integer exponent e_diag is detached; mant_diag stays live for
+        # exact 2nd-order derivatives/HVPs. Every power-of-two factor is built
+        # from constant ones via k.ldexp (JAX 0.10.2 transpose-safe) and grouped
+        # monotonically (>= 1 when amplifying, <= 1 when attenuating) so neither
+        # JVP nor VJP has intermediate overflow or subnormal FTZ.
         ds_diag = k.real(k.diagonal(ds))
         ds_off = 0.5 * ds + 0.5 * _adjoint(k, ds)
         r_init = k.tril(ds_off, k=-1) + eye_k * k.astype(ds_diag, dtype=d.dtype)[None, :]
 
-        ls_diag = k.real(k.diagonal(backend.stop_gradient(ls_blk)))
-        ls_diag_pos = ls_diag > 0
-        mant_diag, e_diag_raw = k.frexp(k.where(ls_diag_pos, ls_diag, 1))
-        # Shift frexp mantissa from [0.5, 1) into [1, 2) so dividing by u_j never amplifies.
-        mant_diag = mant_diag + mant_diag
+        ls_diag_live = k.real(k.diagonal(ls_blk))
+        ls_diag_det = backend.stop_gradient(ls_diag_live)
+        ls_diag_pos = ls_diag_det > 0
+        _, e_diag_raw = k.frexp(k.where(ls_diag_pos, ls_diag_det, 1))
         e_diag = k.where(ls_diag_pos, e_diag_raw - 1, 0)
         e_diag = k.where(
             e_diag > max_shift, max_shift, k.where(e_diag < -max_shift, -max_shift, e_diag)
         )
-        col_indices = k.arange(d, n=width)
+        inv_hi = (-e_diag) // 2
+        inv_lo = (-e_diag) - inv_hi
+        one_k = k.ones((width,), dtype=ls_diag_live.dtype, like=ls_diag_live)
+        mant_diag = (ls_diag_live * k.ldexp(one_k, inv_hi)) * k.ldexp(one_k, inv_lo)
+        mant_diag = k.where(ls_diag_pos, mant_diag, 1)
 
-        def _scale_pow2(val, shift):
-            hi = shift // 2
-            lo = shift - hi
-            return k.ldexp(k.ldexp(val, hi), lo)
+        one_r = k.ones((), dtype=ls_diag_live.dtype, like=ls_diag_live)
+        two_r = one_r + one_r
+        col_indices = k.arange(d, n=width)
 
         def _div_primal(val, exp_i, mant_i):
             s = -exp_i
-            s_up = k.maximum(s, 0)
-            s_dn = -k.maximum(-s, 0)
-            return _scale_pow2(_scale_pow2(val, s_up) / mant_i, s_dn)
+            amplify = s > 0
+            q = k.where(amplify, s - 1, s)
+            q1 = q // 2
+            q2 = q - q1
+            f1 = k.ldexp(one_r, q1)
+            f2 = k.ldexp(one_r, q2)
+            scale_m = k.where(amplify, two_r, one_r) / mant_i
+            return ((val * f1) * scale_m) * f2
 
         def _lyap_col(rem, data):
             j, l_col, e_j, u_j = data
