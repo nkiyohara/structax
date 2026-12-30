@@ -378,6 +378,11 @@ def _proto_finalize(tr, val, dt):
     return Output(masked, res.status)
 
 
+def _proto_kept_lu(tr, core, rows, gd, ins):
+    recs = (tr.result(rows, columns=()), tr.result(gd, columns=()))
+    return recs if core in ins else (tr.result(core, columns=()), *recs)
+
+
 def _woodbury_on_block_bundle():
     """Compose Woodbury on top of 2x2 Block elimination from a real `stx.ir.Program`."""
     from structax import kernels as k
@@ -413,7 +418,12 @@ def _woodbury_on_block_bundle():
         z = _proto_lu_solve(tr, c_gd, c_rows, st_cp, proj)
         ans = k.add(base_b, k.neg(k.matmul(base_u, z)))
         out = _proto_finalize(tr, ans, dt)
-    trace = rel.encode_program(tr.finish((out,)))
+        kept = (
+            *_proto_kept_lu(tr, d, d_rows, d_gd, ins),
+            *_proto_kept_lu(tr, schur, s_rows, s_gd, ins),
+            *_proto_kept_lu(tr, core, c_rows, c_gd, ins),
+        )
+    trace = rel.encode_program(tr.finish((out, *kept)))
     op = rel.UpdateOp(
         rel.BlockOp(
             rel.InputMatrix(0, p, p),
@@ -486,7 +496,11 @@ def _schur_by_woodbury_bundle():
         x2 = k.add(w_sol, k.neg(k.matmul(k_sol, x1)))
         ans = k.concatenate((x1, x2), axis=0)
         out = _proto_finalize(tr, ans, dt)
-    trace = rel.encode_program(tr.finish((out,)))
+        kept = (
+            *_proto_kept_lu(tr, d_mat, d_rows, d_gd, ins),
+            *_proto_kept_lu(tr, core, c_rows, c_gd, ins),
+        )
+    trace = rel.encode_program(tr.finish((out, *kept)))
     op = rel.BlockOp(
         rel.InputDiag(0, p),
         rel.InputMatrix(1, p, q),
@@ -566,15 +580,71 @@ def _mixed_plan_bundle(program=None, *, solve_reads_in2: bool = False):
     return trace, (rel.OutputBundle(act_goal, "out0", d0), rel.OutputBundle(solve_goal, "out1", d1))
 
 
+def _planner_dense_bundle():
+    """Standalone real planner dense LU solve bundle (Critic & Opus B4)."""
+    import structax as stx
+    from structax.interop.lean import _relational as rel
+
+    rng = np.random.default_rng(11)
+    a = rng.standard_normal((2, 2)) + 5.0 * np.eye(2)
+    b = rng.standard_normal((2, 2))
+    with stx.use_backend("numpy"):
+        pl = stx.plan(stx.apply(stx.inv(stx.dense(a)), b))
+    trace = rel.encode_program(pl._program, layout=pl._layout)
+    goal = rel.SolveGoal(rel.InputMatrix(0, 2, 2), 1, 2, 2)
+    return trace, (rel.OutputBundle(goal, "out0", rel.FactorHint("den", "sol0")),)
+
+
+def _planner_diagonal_bundle():
+    """Standalone real planner diagonal solve bundle."""
+    import structax as stx
+    from structax.interop.lean import _relational as rel
+
+    dv = np.array([2.0, -3.0])
+    b = np.ones((2, 2))
+    with stx.use_backend("numpy"):
+        pl = stx.plan(stx.apply(stx.inv(stx.diag(dv)), b))
+    trace = rel.encode_program(pl._program, layout=pl._layout)
+    goal = rel.SolveGoal(rel.InputDiag(0, 2), 1, 2, 2)
+    return trace, (rel.OutputBundle(goal, "out0", rel.DiagHint("diag", "dinv0", "s0")),)
+
+
+def _planner_block_diag_bundle():
+    """Standalone real planner block-diagonal solve bundle."""
+    import structax as stx
+    from structax.interop.lean import _relational as rel
+
+    rng = np.random.default_rng(12)
+    dv = np.array([2.0, -3.0])
+    d = rng.standard_normal((2, 2)) + 5.0 * np.eye(2)
+    b = rng.standard_normal((4, 2))
+    with stx.use_backend("numpy"):
+        bd = stx.block_diag(stx.diag(dv), stx.dense(d))
+        pl = stx.plan(stx.apply(stx.inv(bd), b))
+    trace = rel.encode_program(pl._program, layout=pl._layout)
+    goal = rel.SolveGoal(rel.BlockDiagOp(rel.InputDiag(0, 2), rel.InputMatrix(1, 2, 2)), 2, 4, 2)
+    deriv = rel.BlockDiagHint(
+        "bd",
+        "split0",
+        "stack0",
+        upper=rel.DiagHint("diag", "dinv0", "s0"),
+        lower=rel.FactorHint("blk", "sol0"),
+    )
+    return trace, (rel.OutputBundle(goal, "out0", deriv),)
+
+
 @pytest.mark.slow
 def test_relational_prototype_certifies_composed_queries(lean_library):
-    """Go/No-Go Criterion 1: Woodbury on Block, Schur solved by Woodbury, and #137 mixed plan."""
+    """Go/No-Go Criterion 1: Woodbury-on-Block, Schur-by-Woodbury, #137 mixed, dense/diag/bd."""
     from structax.interop.lean import _relational as rel
 
     for name, builder in (
         ("woodbury_on_block", _woodbury_on_block_bundle),
         ("schur_by_woodbury", _schur_by_woodbury_bundle),
         ("mixed_tensor_plan", _mixed_plan_bundle),
+        ("planner_dense", _planner_dense_bundle),
+        ("planner_diagonal", _planner_diagonal_bundle),
+        ("planner_block_diag", _planner_block_diag_bundle),
     ):
         trace, bundles = builder()
         source = rel.emit_certificate(trace, bundles)
@@ -650,15 +720,15 @@ def test_relational_prototype_rejects_all_negative_and_mutation_controls(lean_li
         ),
         (
             "b1b_mx_divisor_claims_block_site",
-            patch(mx_src, ", 19, 20, 23, ⟨3⟩, [⟨3⟩]⟩", ", 19, 20, 23, ⟨2⟩, [⟨2⟩]⟩"),
+            patch(mx_src, ", 19, 20, 23, ⟨1⟩, [⟨1⟩]⟩", ", 19, 20, 23, ⟨2⟩, [⟨2⟩]⟩"),
             "decide allSites.Nodup",
         ),
         (
-            "crit_r2_mx_fk_f0_site_2_to_1",
+            "crit_r2_mx_fk_f0_site_3_to_2",
             patch(
-                patch(mx_src, ", 25, ⟨1⟩, ⟨2⟩, []⟩", ", 25, ⟨1⟩, ⟨1⟩, []⟩"),
-                ", 26, 32, 47, [⟨1⟩, ⟨2⟩]⟩",
-                ", 26, 32, 47, [⟨1⟩]⟩",
+                patch(mx_src, ", 25, ⟨2⟩, ⟨3⟩, []⟩", ", 25, ⟨2⟩, ⟨2⟩, []⟩"),
+                ", 26, 32, 47, [⟨2⟩, ⟨3⟩]⟩",
+                ", 26, 32, 47, [⟨2⟩]⟩",
             ),
             "decide allSites.Nodup",
         ),
@@ -691,30 +761,30 @@ def test_relational_prototype_rejects_all_negative_and_mutation_controls(lean_li
         (
             "crit_mx_child_steps_900_901",
             patch(
-                patch(mx_src, ", 25, ⟨1⟩, ⟨2⟩, []⟩", ", 900, ⟨1⟩, ⟨2⟩, []⟩"),
-                ", 26, 32, 47, [⟨1⟩, ⟨2⟩]⟩",
-                ", 901, 902, 903, [⟨1⟩, ⟨2⟩]⟩",
+                patch(mx_src, ", 25, ⟨2⟩, ⟨3⟩, []⟩", ", 900, ⟨2⟩, ⟨3⟩, []⟩"),
+                ", 26, 32, 47, [⟨2⟩, ⟨3⟩]⟩",
+                ", 901, 902, 903, [⟨2⟩, ⟨3⟩]⟩",
             ),
             "bd_bd.check machine",
         ),
         (
             "crit_r2_mx_skipped_pivot_conversion",
-            patch(mx_src, ", 26, 32, 47, [⟨1⟩, ⟨2⟩]⟩", ", 25, 32, 47, [⟨1⟩, ⟨2⟩]⟩"),
+            patch(mx_src, ", 26, 32, 47, [⟨2⟩, ⟨3⟩]⟩", ", 25, 32, 47, [⟨2⟩, ⟨3⟩]⟩"),
             "u_blk.check fk_f0 cone_1",
         ),
         (
             "crit_r2_mx_skipped_lower_solve",
-            patch(mx_src, ", 26, 32, 47, [⟨1⟩, ⟨2⟩]⟩", ", 26, 26, 47, [⟨1⟩, ⟨2⟩]⟩"),
+            patch(mx_src, ", 26, 32, 47, [⟨2⟩, ⟨3⟩]⟩", ", 26, 26, 47, [⟨2⟩, ⟨3⟩]⟩"),
             "u_blk.check fk_f0 cone_1",
         ),
         (
             "crit_r2_mx_removed_divisor_guard_step",
-            patch(mx_src, ", 19, 20, 23, ⟨3⟩, [⟨3⟩]⟩", ", 19, 20, 20, ⟨3⟩, [⟨3⟩]⟩"),
+            patch(mx_src, ", 19, 20, 23, ⟨1⟩, [⟨1⟩]⟩", ", 19, 20, 20, ⟨1⟩, [⟨1⟩]⟩"),
             "d_diag.check machine cone_1",
         ),
         (
             "crit_r2_mx_removed_divisor_guard_site",
-            patch(mx_src, ", 19, 20, 23, ⟨3⟩, [⟨3⟩]⟩", ", 19, 20, 23, ⟨3⟩, []⟩"),
+            patch(mx_src, ", 19, 20, 23, ⟨1⟩, [⟨1⟩]⟩", ", 19, 20, 23, ⟨1⟩, []⟩"),
             "d_diag.check machine cone_1",
         ),
         (
@@ -765,7 +835,7 @@ def test_relational_prototype_rejects_all_negative_and_mutation_controls(lean_li
             "sw_missing_divisor_site_in_guard",
             patch(
                 sw_src,
-                ", 40, 44, 45, d_du.divisorSite, [⟨5⟩]⟩",
+                ", 40, 44, 45, d_du.divisorSite, [⟨3⟩]⟩",
                 ", 40, 44, 45, d_du.divisorSite, []⟩",
             ),
             "d_db.check machine cone_0",

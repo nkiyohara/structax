@@ -108,7 +108,16 @@ def _appended(program: Program, ins, **changes) -> Program:
     return replace(program, body=(*program.body, replace(ins, **changes)))
 
 
-def build_woodbury_on_block_program(*, extra_dead_op: bool = False) -> Program:
+def _kept_lu(
+    tr: Builder, core: Value, rows: Value, gd: Value, ins: tuple[Value, ...]
+) -> tuple[Output, ...]:
+    recs = (tr.result(rows, columns=()), tr.result(gd, columns=()))
+    return recs if core in ins else (tr.result(core, columns=()), *recs)
+
+
+def build_woodbury_on_block_program(
+    *, extra_dead_op: bool = False, drop_mask: bool = False
+) -> Program:
     """Build a real executable `stx.ir.Program` for Woodbury on top of 2x2 Block elimination."""
     p, q, r, m = 2, 2, 2, 2
     n = p + q
@@ -137,8 +146,13 @@ def build_woodbury_on_block_program(*, extra_dead_op: bool = False) -> Program:
         c_gd, c_rows, _, st_cp = _lu_factor(tr, core)
         z = _lu_solve(tr, c_gd, c_rows, st_cp, proj)
         ans = k.add(base_b, k.neg(k.matmul(base_u, z)))
-        out = _finalize(tr, ans)
-    prog = tr.finish((out,))
+        out = _finalize(tr, ans, mask=not drop_mask)
+        kept = (
+            *_kept_lu(tr, d, d_rows, d_gd, ins),
+            *_kept_lu(tr, schur, s_rows, s_gd, ins),
+            *_kept_lu(tr, core, c_rows, c_gd, ins),
+        )
+    prog = tr.finish((out, *kept))
     if extra_dead_op:
         prog = _appended(prog, _only(prog, "add"))
     return prog
@@ -168,7 +182,11 @@ def build_schur_by_woodbury_program() -> Program:
         x2 = k.add(w_sol, k.neg(k.matmul(k_sol, x1)))
         ans = k.concatenate((x1, x2), axis=0)
         out = _finalize(tr, ans)
-    return tr.finish((out,))
+        kept = (
+            *_kept_lu(tr, d_mat, d_rows, d_gd, ins),
+            *_kept_lu(tr, core, c_rows, c_gd, ins),
+        )
+    return tr.finish((out, *kept))
 
 
 def build_mixed_plan_program(
@@ -408,7 +426,7 @@ def test_numerical_agreement_for_composed_algorithms():
     u = rng.standard_normal((4, 2)) * 0.3
     v = rng.standard_normal((2, 4)) * 0.3
     rhs = rng.standard_normal((4, 2))
-    (out_wb,) = run(build_woodbury_on_block_program(), (a, b, c, d, u, v, rhs), backend=np_be)
+    out_wb, *_ = run(build_woodbury_on_block_program(), (a, b, c, d, u, v, rhs), backend=np_be)
     assert not np.any(out_wb.status)
     np.testing.assert_allclose(
         out_wb.value,
@@ -423,7 +441,7 @@ def test_numerical_agreement_for_composed_algorithms():
     c2 = rng.standard_normal((2, 3)) * 0.3
     d2 = rng.standard_normal((2, 2)) + 5.0 * np.eye(2)
     rhs2 = rng.standard_normal((5, 2))
-    (out_sw,) = run(build_schur_by_woodbury_program(), (d_vec, b2, c2, d2, rhs2), backend=np_be)
+    out_sw, *_ = run(build_schur_by_woodbury_program(), (d_vec, b2, c2, d2, rhs2), backend=np_be)
     assert not np.any(out_sw.status)
     np.testing.assert_allclose(
         out_sw.value,
@@ -522,15 +540,17 @@ def test_r1_blockers_site_witness_guard_step_and_port_binding():
     # Opus B1b: #137 mixed plan where divisor claims block's site 2
     b1b = replace(
         mx_trace,
-        kernels=tuple(replace(x, sites=(2,)) if x.name == "dinv0" else x for x in mx_trace.kernels),
+        kernels=tuple(
+            replace(x, sites=(2,), guard=(2,)) if x.name == "dinv0" else x for x in mx_trace.kernels
+        ),
     )
     with pytest.raises(Unsupported, match="Duplicate status site"):
         rel.emit_certificate(b1b, mx_bundles)
 
-    # Critic: factor_site = divisor_site = 3
+    # Critic: factor_site = divisor_site = 1
     crit_dup = replace(
         mx_trace,
-        kernels=tuple(replace(x, sites=(3, 2)) if x.name == "f0" else x for x in mx_trace.kernels),
+        kernels=tuple(replace(x, sites=(1, 3)) if x.name == "f0" else x for x in mx_trace.kernels),
     )
     with pytest.raises(Unsupported, match="Duplicate status site"):
         rel.emit_certificate(crit_dup, mx_bundles)
@@ -590,6 +610,8 @@ def test_r1_blockers_site_witness_guard_step_and_port_binding():
             rel.emit_certificate(*_mixed_plan_case(status_mutation=mut))
 
     # Critic: real-Program dropped safety mask rejected by encode_program
+    with pytest.raises(Unsupported, match="missing safety mask"):
+        rel.encode_program(build_woodbury_on_block_program(drop_mask=True))
     with pytest.raises(Unsupported, match="Primary outputs must precede kept factor records"):
         rel.encode_program(build_mixed_plan_program(drop_mask=True))
 
@@ -605,6 +627,8 @@ def test_r1_blockers_site_witness_guard_step_and_port_binding():
         rel.emit_certificate(bad_reg, wb_bundles)
 
     # Opus B3: leftover/unused instruction rejected in BOTH real IRProgram AND SSATrace
+    with pytest.raises(Unsupported, match="Unused/leftover instruction"):
+        rel.encode_program(build_woodbury_on_block_program(extra_dead_op=True))
     with pytest.raises(Unsupported, match="every instruction accounted for"):
         rel.encode_program(build_woodbury_on_block_program(extra_dead_op=True))
     extra_step = replace(
@@ -757,24 +781,32 @@ def test_real_program_kernel_and_predicate_mutations_are_rejected():
     p_ne_to_eq = _edit(base, ne_ins, op="eq")
 
     mutations = [
-        ("both_solve_triangular_transpose", p_both_t),
-        ("upper_solve_triangular_transpose", p_up_t),
-        ("gather_raw_lu_pivots", p_raw_piv),
-        *[(f"check_otherwise_0_{idx}", p) for idx, p in enumerate(p_zero_checks)],
-        ("skipped_lower_solve", p_skip_low),
-        ("skipped_pivots_to_permutation", p_skip_p2p),
-        ("removed_divisor_guard", p_drop_div_gd),
-        ("diagonal_offset_1", p_diag_off),
-        ("triu_k_5", p_triu_k),
-        ("pivot_scale_axis_0", p_max_ax),
-        ("pivot_gt_to_ge", p_gt_to_ge),
-        ("pivot_ge_zero", p_ge_zero),
-        ("divisor_ne_to_eq", p_ne_to_eq),
+        ("both_solve_triangular_transpose", p_both_t, "Expected solve_triangular|missing pivot"),
+        ("upper_solve_triangular_transpose", p_up_t, "Expected solve_triangular"),
+        ("gather_raw_lu_pivots", p_raw_piv, "gather must read pivots_to_permutation|Bad LU wiring"),
+        *[
+            (f"check_otherwise_0_{idx}", p, "Expected check|Unused/leftover|missing pivot|guard")
+            for idx, p in enumerate(p_zero_checks)
+        ],
+        ("skipped_lower_solve", p_skip_low, "missing pivot check site|Unused/leftover"),
+        ("skipped_pivots_to_permutation", p_skip_p2p, "One row map and one guarded copy"),
+        (
+            "removed_divisor_guard",
+            p_drop_div_gd,
+            "Diagonal division missing divisor guard|nonempty value guard",
+        ),
+        ("diagonal_offset_1", p_diag_off, "Expected diagonal"),
+        ("triu_k_5", p_triu_k, "Expected triu"),
+        ("pivot_scale_axis_0", p_max_ax, "Expected max"),
+        ("pivot_gt_to_ge", p_gt_to_ge, "Expected gt"),
+        ("pivot_ge_zero", p_ge_zero, "Expected gt"),
+        ("divisor_ne_to_eq", p_ne_to_eq, "Expected ne"),
     ]
-    for name, mutated in mutations:
+    for name, mutated, pattern in mutations:
         with pytest.raises(Unsupported, match=".*") as exc_info:
             rel.encode_program(mutated)
         assert str(exc_info.value), name
+        assert re.search(pattern, str(exc_info.value)), (name, exc_info.value)
 
 
 def test_issue_137_controls_at_program_level():
@@ -805,22 +837,45 @@ def test_issue_137_controls_at_program_level():
 
     st_kw = {"op": "constant", "key": "value", "value": 0, "dtype": "int32"}
     spellings = {
-        "float_row": partial(_first_row, 0.0),
-        "bool_row": partial(_first_row, False),
-        "float_axis": partial(_respelled, op="all", key="axis", value=(0,), spelling=(0.0,)),
-        "bool_axis": partial(_respelled, op="all", key="axis", value=(0,), spelling=(False,)),
-        "float_status": partial(_respelled, **st_kw, spelling=0.0),
-        "bool_status": partial(_respelled, **st_kw, spelling=False),
-        "bool_stack": partial(_respelled, op="concatenate", key="axis", value=0, spelling=False),
-        "integer_flag": partial(
-            _respelled, op="solve_triangular", key="unit", value=True, spelling=1
+        "float_row": (partial(_first_row, 0.0), "integer static size"),
+        "bool_row": (partial(_first_row, False), "integer static size"),
+        "float_axis": (
+            partial(_respelled, op="all", key="axis", value=(0,), spelling=(0.0,)),
+            "Expected all",
         ),
-        "float_code": partial(_respelled, op="check", key="otherwise", value=2, spelling=2.0),
-        "bool_exchange": partial(_respelled, op="moveaxis", key="source", value=0, spelling=False),
+        "bool_axis": (
+            partial(_respelled, op="all", key="axis", value=(0,), spelling=(False,)),
+            "Expected all",
+        ),
+        "float_status": (
+            partial(_respelled, **st_kw, spelling=0.0),
+            "Expected constant|status compared to OK",
+        ),
+        "bool_status": (
+            partial(_respelled, **st_kw, spelling=False),
+            "Expected constant|status compared to OK",
+        ),
+        "bool_stack": (
+            partial(_respelled, op="concatenate", key="axis", value=0, spelling=False),
+            "Expected concatenate",
+        ),
+        "integer_flag": (
+            partial(_respelled, op="solve_triangular", key="unit", value=True, spelling=1),
+            "Expected solve_triangular|missing pivot check site",
+        ),
+        "float_code": (
+            partial(_respelled, op="check", key="otherwise", value=2, spelling=2.0),
+            "Expected check",
+        ),
+        "bool_exchange": (
+            partial(_respelled, op="moveaxis", key="source", value=0, spelling=False),
+            "exchange of the two leading axes|Unused/leftover",
+        ),
     }
-    for name, fn in spellings.items():
-        with pytest.raises(Unsupported):
+    for name, (fn, pat) in spellings.items():
+        with pytest.raises(Unsupported) as exc_info:
             rel.encode_program(fn(base))
+        assert re.search(pat, str(exc_info.value)), (name, exc_info.value)
 
     def _other_axis(op, axis, prog):
         ins = _only(prog, op, axis=axis)
@@ -876,34 +931,45 @@ def test_issue_137_controls_at_program_level():
         return _edit(prog, q, inputs=(prog.inputs[0], q.inputs[1]))
 
     broken = {
-        "incompatible_zeros": _incompat_zeros,
-        "input_as_status": lambda p: replace(
-            p, results=(replace(p.results[0], status=p.inputs[3]), *p.results[1:])
+        "incompatible_zeros": (_incompat_zeros, "OK status|status scope|column-preserving"),
+        "input_as_status": (
+            lambda p: replace(
+                p, results=(replace(p.results[0], status=p.inputs[3]), *p.results[1:])
+            ),
+            "status compared to OK|Expected eq|status scope|Unused/leftover",
         ),
-        "input_as_prior": lambda p: _other_prior(p, lambda _: ((), p.inputs[3])),
-        "input_as_region": _in_region,
-        "finite_test_over_columns": partial(_other_axis, "all", (0,)),
-        "pivot_scale_over_rows": partial(_other_axis, "max", 1),
-        "substituted_rows": _sub_rows,
-        "recomputed_register": _recomp,
+        "input_as_prior": (
+            lambda p: _other_prior(p, lambda _: ((), p.inputs[3])),
+            "status scope|status compared to OK|final finite|Unused/leftover",
+        ),
+        "input_as_region": (_in_region, "Unused/leftover"),
+        "finite_test_over_columns": (partial(_other_axis, "all", (0,)), "Expected all"),
+        "pivot_scale_over_rows": (partial(_other_axis, "max", 1), "Expected max"),
+        "substituted_rows": (_sub_rows, "Unused/leftover"),
+        "recomputed_register": (_recomp, "Unused/leftover|Expected paired row slices"),
     }
-    for name, fn in broken.items():
-        with pytest.raises(Unsupported):
+    for name, (fn, pat) in broken.items():
+        with pytest.raises(Unsupported) as exc_info:
             rel.encode_program(fn(base))
+        assert re.search(pat, str(exc_info.value)), (name, exc_info.value)
 
     leftovers = {
-        "reshape": lambda p: _appended(p, _only(p, "reshape")),
-        "moveaxis": lambda p: _appended(p, _only(p, "moveaxis")),
-        "matmul": lambda p: _appended(p, _only(p, "matmul")),
-        "region": lambda p: _appended(p, _regions(p)[0]),
-        "constant": lambda p: _appended(p, _only(p, "constant")),
-        "zeros": lambda p: _appended(p, _only(p, "zeros")),
-        "check": lambda p: _appended(p, _only(p, "check")),
-        "no_result": lambda p: _appended(p, _only(p, "reshape"), outputs=()),
+        "reshape": (lambda p: _appended(p, _only(p, "reshape")), "Unused/leftover"),
+        "moveaxis": (lambda p: _appended(p, _only(p, "moveaxis")), "Unused/leftover"),
+        "matmul": (lambda p: _appended(p, _only(p, "matmul")), "Unused/leftover"),
+        "region": (lambda p: _appended(p, _regions(p)[0]), "Expected paired row slices"),
+        "constant": (lambda p: _appended(p, _only(p, "constant")), "Unused/leftover"),
+        "zeros": (lambda p: _appended(p, _only(p, "zeros")), "Unused/leftover"),
+        "check": (lambda p: _appended(p, _only(p, "check")), "Unused/leftover"),
+        "no_result": (
+            lambda p: _appended(p, _only(p, "reshape"), outputs=()),
+            "Leftover zero-output instruction",
+        ),
     }
-    for name, fn in leftovers.items():
-        with pytest.raises(Unsupported):
+    for name, (fn, pat) in leftovers.items():
+        with pytest.raises(Unsupported) as exc_info:
             rel.encode_program(fn(base))
+        assert re.search(pat, str(exc_info.value)), (name, exc_info.value)
 
     def _plain_cast(prog, at):
         ex = _only(prog, "moveaxis", at)
@@ -939,3 +1005,194 @@ def test_issue_137_controls_at_program_level():
     ):
         src = rel.emit_certificate(rel.encode_program(fn(base)), bundles)
         assert src != baseline_src, name
+
+
+def test_r3_residual_kept_records_and_zero_fold_controls():
+    """Critic & Opus R3 B2-B3: residual binding, kept records, block/Woodbury, zero-fold."""
+    rng = np.random.default_rng(143)
+    with stx.use_backend("numpy"):
+        # 1. Critic R3: diag([2, 4]) solve — swap RHS b for x, and set tolerance to -1
+        d_plan = stx.plan(stx.apply(stx.inv(stx.diag(np.array([2.0, 4.0]))), np.ones((2, 2))))
+        dp = d_plan._program
+        bem_d = _only(dp, "backward_error_metrics")
+        swap_bx = _edit(
+            dp, bem_d, inputs=(bem_d.inputs[0], bem_d.inputs[1], bem_d.inputs[1], bem_d.inputs[3])
+        )
+        le_d = _only(dp, "le")
+        tol_c = _producer(dp, le_d.inputs[1])
+        neg_tol = _edit(
+            dp, tol_c, static=tuple((kk, -1.0 if kk == "value" else vv) for kk, vv in tol_c.static)
+        )
+        for bad_d, pat_d in (
+            (swap_bx, "Residual must bind solve/RHS"),
+            (neg_tol, "Expected constant|Residual"),
+        ):
+            for lay in (None, d_plan._layout):
+                with pytest.raises(Unsupported, match=pat_d):
+                    rel.encode_program(bad_d, layout=lay)
+
+        # 2. Critic R3: #137 duplicate kept records & empty kept records
+        mx_prog = build_mixed_plan_program()
+        dup_kept = replace(
+            mx_prog, results=(*mx_prog.results[:2], mx_prog.results[2], mx_prog.results[2])
+        )
+        no_kept = replace(mx_prog, results=mx_prog.results[:2])
+        with pytest.raises(Unsupported, match="Unexpected or duplicate kept factor record"):
+            rel.encode_program(dup_kept)
+        with pytest.raises(Unsupported, match="Missing kept factor result records"):
+            rel.encode_program(no_kept)
+
+        # 3. Opus R3: planner dense threshold
+        a2 = rng.standard_normal((2, 2)) + 5.0 * np.eye(2)
+        den_plan = stx.plan(stx.apply(stx.inv(stx.dense(a2)), np.ones((2, 2))))
+        den_p = den_plan._program
+        den_tol = _producer(den_p, _only(den_p, "le").inputs[1])
+        den_bad = _edit(
+            den_p,
+            den_tol,
+            static=tuple((kk, 1.0 if kk == "value" else vv) for kk, vv in den_tol.static),
+        )
+        for lay in (None, den_plan._layout):
+            with pytest.raises(Unsupported, match="Expected constant|Residual"):
+                rel.encode_program(den_bad, layout=lay)
+
+        # 4. Opus R3: block controls (recomputed, predicate_dtype)
+        b2 = rng.standard_normal((2, 2)) * 0.2
+        c2 = rng.standard_normal((2, 2)) * 0.2
+        d2 = rng.standard_normal((2, 2)) + 5.0 * np.eye(2)
+        blk_op = stx.block([[stx.dense(a2), stx.dense(b2)], [stx.dense(c2), stx.dense(d2)]])
+        blk_plan = stx.plan(
+            stx.apply(stx.inv(blk_op), np.ones((4, 2))), limits=stx.Limits(max_dense_entries=8)
+        )
+        bp = blk_plan._program
+        assert rel.encode_program(bp).ports
+        bp_where = _producer(bp, bp.results[0].value)
+        bp_guarded = _producer(bp, bp_where.inputs[1])
+        concat = _producer(bp, _producer(bp, bp_guarded.inputs[0]).inputs[0])
+        action = next(
+            i
+            for i in bp.body
+            if i.op == "matmul"
+            and _producer(bp, i.inputs[1]).op == "getitem"
+            and _producer(bp, i.inputs[1]).inputs == concat.outputs
+        )
+        piece = _producer(bp, action.inputs[1])
+        start = int(dict(piece.static)["index"][0][1])
+        blk_val = concat.inputs[0] if start == 0 else concat.inputs[1]
+        orig_blk = _producer(bp, blk_val)
+        clone_blk = replace(blk_val)
+        off_b = bp.body.index(action)
+        bp_ext = replace(
+            bp, body=(*bp.body[:off_b], replace(orig_blk, outputs=(clone_blk,)), *bp.body[off_b:])
+        )
+        blk_recomp = _edit(bp_ext, action, inputs=(action.inputs[0], clone_blk))
+        ge_c = next(
+            i
+            for i in bp.body
+            if i.op == "constant"
+            and "dtype" in dict(i.static)
+            and {u.op for u in bp.body if i.outputs[0] in u.inputs} == {"ge"}
+        )
+        blk_pred_dt = replace(
+            bp,
+            body=tuple(
+                replace(i, static=tuple((kk, None if kk == "dtype" else vv) for kk, vv in i.static))
+                if i is ge_c
+                else i
+                for i in bp.body
+            ),
+        )
+        for bad_b, pat_b in (
+            (blk_recomp, "Residual must read returned solve|returned solve register"),
+            (blk_pred_dt, "Constant missing dtype|Expected constant"),
+        ):
+            for lay in (None, blk_plan._layout):
+                with pytest.raises(Unsupported, match=pat_b):
+                    rel.encode_program(bad_b, layout=lay)
+
+        # 5. Opus R3: Woodbury (diag + low_rank) controls
+        dv8 = np.linspace(2.0, 9.0, 8)
+        u82, v28, rhs83 = np.ones((8, 2)) * 0.2, np.ones((2, 8)) * 0.2, np.ones((8, 3))
+        wb_plan = stx.plan(
+            stx.apply(stx.inv(stx.diag(dv8) + stx.dense(u82) @ stx.dense(v28)), rhs83),
+            limits=stx.Limits(max_dense_entries=16),
+        )
+        wp = wb_plan._program
+        assert rel.encode_program(wp).ports
+        w_rec, *w_other = wp.results
+        w_bem = _only(wp, "backward_error_metrics")
+        w_tol = _producer(wp, _only(wp, "le").inputs[1])
+        w_raw = _producer(wp, _producer(wp, _producer(wp, w_rec.value).inputs[1]).inputs[0]).inputs[
+            0
+        ]
+        w_act = [i for i in wp.body if i.op == "matmul" and i.inputs[1] is w_raw][-1]
+        (w_x,) = w_act.inputs[1:]
+        w_ans = _producer(wp, w_x)
+        w_clone = replace(w_x)
+        w_off = wp.body.index(w_act)
+        wp_ext = replace(
+            wp, body=(*wp.body[:w_off], replace(w_ans, outputs=(w_clone,)), *wp.body[w_off:])
+        )
+        w_diags = dict(w_rec.diagnostics)
+        w_diags["rhs_norm"] = w_diags["residual_norm"]
+        w_where = _producer(wp, w_rec.value)
+        w_fin = [i for i in wp.body if i.op == "isfinite"][-1]
+        w_gt = _only(wp, "gt")
+        w_all = [i for i in wp.body if i.op == "all"][-1]
+        wb_muts = [
+            (
+                "threshold",
+                _edit(
+                    wp,
+                    w_tol,
+                    static=tuple((kk, 1 if kk == "value" else vv) for kk, vv in w_tol.static),
+                ),
+                "Expected constant|Residual",
+            ),
+            (
+                "residual_input",
+                _edit(wp, w_bem, inputs=(w_bem.inputs[2], *w_bem.inputs[1:])),
+                "Bad residual reapplication|Residual",
+            ),
+            (
+                "recomputed",
+                _edit(wp_ext, w_act, inputs=(w_act.inputs[0], w_clone)),
+                "Residual must read returned solve|returned solve register",
+            ),
+            (
+                "diagnostic",
+                replace(wp, results=(replace(w_rec, diagnostics=tuple(w_diags.items())), *w_other)),
+                "Bad backward_error_metrics",
+            ),
+            (
+                "sentinel",
+                _edit(wp, w_where, inputs=(*w_where.inputs[:2], _only(wp, "constant").outputs[0])),
+                "NaN failure mask|constant of dtype|sentinel|where",
+            ),
+            (
+                "finite",
+                _edit(wp, w_fin, inputs=(wp.inputs[-1],)),
+                "original operand of the numerical predicate|Expected isfinite|final finite",
+            ),
+            (
+                "pivot",
+                _edit(wp, w_gt, inputs=w_gt.inputs[::-1]),
+                "Expected mul|Expected gt|Expected abs|Expected max",
+            ),
+            ("columns", _edit(wp, w_all, static=(("axis", (1,)),)), "Expected all|final finite"),
+        ]
+        for name, bad_w, pat_w in wb_muts:
+            for lay in (None, wb_plan._layout):
+                with pytest.raises(Unsupported, match=pat_w):
+                    rel.encode_program(bad_w, layout=lay)
+
+    # 6. Opus B3: add(x_1x2, zeros(3, 2)) shape mismatch must NOT fold to 1x2
+    (x_small,) = _mk_inputs((1, 2))
+    with Builder((x_small,), default_dtype=_DT) as tr_z:
+        z_big = k.zeros(shape=(3, 2), dtype=_DT)
+        bad_sum = tr_z.emit("add", x_small, z_big)[0]
+        out_z = _finalize(tr_z, bad_sum)
+    prog_z = tr_z.finish((out_z,))
+    assert tuple(int(d) for d in _only(prog_z, "add").outputs[0].shape) == (3, 2)
+    with pytest.raises(Unsupported, match="Zero-fold shape mismatch"):
+        rel.encode_program(prog_z)

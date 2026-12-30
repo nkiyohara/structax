@@ -56,10 +56,12 @@ def coreDefinition (env : Environment) (name : Name) : Bool := Id.run do
   return (`Structax.IR).isPrefixOf env.header.moduleNames[idx]! &&
     (env.find? name).any (·.isDefinition)
 
--- Require every argument of the certified head `a` to be a distinct universally
--- quantified binder from `outerFVars`, preventing partial/constructor-specialized
--- theorems (e.g. `propPartial (.lit 0) ... ↔ env = p.run ρ`) from bridging all branches.
-def allDistinctFVars (outerFVars : Array Expr) (app : Expr) : Bool := Id.run do
+-- Require every argument of the certified head `app` to be a distinct universally
+-- quantified binder AND every outer binder in `outerFVars` to occur in `app`.
+-- This uniformly rejects both constructor-specialized partial theorems
+-- (e.g. `propPartial (.lit 0)`) and ANY vacuous hypothesis (`False`, `Empty`,
+-- `Fin 0`, `{n // n < 0}`, `Nat → Empty`, `PLift (1 = 2)`) without a blacklist.
+def coversAllBinders (outerFVars : Array Expr) (app : Expr) : Bool := Id.run do
   let mut seen : Array FVarId := #[]
   for arg in app.getAppArgs do
     let a := arg.eta
@@ -67,7 +69,7 @@ def allDistinctFVars (outerFVars : Array Expr) (app : Expr) : Bool := Id.run do
     let id := a.fvarId!
     if seen.contains id then return false
     seen := seen.push id
-  return true
+  return seen.size == outerFVars.size
 
 -- Check whether `other` is an equality `v = b ...` (or `b ... = v`) where `v` is
 -- a universally quantified non-Prop binder appearing in `pred` and not inside `b ...`,
@@ -86,40 +88,14 @@ def relationalTarget (env : Environment) (outerFVars : Array Expr) (a : Name)
     return b
   checkPair u v <|> checkPair v u
 
--- Reject propositional hypotheses and uninhabited Type hypotheses (`Empty`,
--- `PEmpty`, custom 0-constructor inductives, or products carrying one).
-partial def isVacuousDom (env : Environment) (dom : Expr) : MetaM Bool := do
-  let dom ← Meta.withTransparency .all <| Meta.whnf dom
-  if ← Meta.isProp dom then return true
-  let some name := dom.getAppFn.constName? | return false
-  if let some (.inductInfo info) := env.find? name then
-    if info.ctors.isEmpty then return true
-  if name == ``Prod || name == ``PProd then
-    for arg in dom.getAppArgs do
-      if ← isVacuousDom env arg then return true
-  return false
-
-def usesEmptyElim (env : Environment) (val : Expr) : Bool :=
-  val.getUsedConstantsAsSet.any fun c =>
-    match c with
-    | .str parent suf =>
-      if suf == "rec" || suf == "casesOn" || suf == "elim" then
-        match env.find? parent with
-        | some (.inductInfo info) => info.ctors.isEmpty
-        | _ => false
-      else false
-    | _ => false
-
 -- Only unconditional equations (or unconditional relational `Iff` graphs) whose
--- certified head is applied to distinct universally-quantified binders establish
--- a directed bridge `equation\t<certified>\t<backing>`.
-partial def equations (type : Expr) (val? : Option Expr := none) : MetaM Unit := do
+-- certified head covers every universally quantified binder establish a directed
+-- bridge `equation\t<certified>\t<backing>`.
+partial def equations (type : Expr) : MetaM Unit := do
   let env ← getEnv
-  if let some v := val? then
-    if usesEmptyElim env v then return
   Meta.withTransparency .all <| Meta.forallTelescopeReducing type fun xs e => do
     for x in xs do
-      if ← isVacuousDom env (← Meta.inferType x) then return
+      if ← Meta.isProp (← Meta.inferType x) then return
     if e.isAppOfArity ``And 2 then
       for part in e.getAppArgs do equations part
     if e.isAppOfArity ``Eq 3 then
@@ -128,15 +104,15 @@ partial def equations (type : Expr) (val? : Option Expr := none) : MetaM Unit :=
       if lhs != rhs then
         if let (some a, some b) := (lhs.getAppFn.constName?, rhs.getAppFn.constName?) then
           if a != b && coreDefinition env a && coreDefinition env b then
-            if allDistinctFVars xs lhs then IO.println s!"equation\t{a}\t{b}"
-            if allDistinctFVars xs rhs then IO.println s!"equation\t{b}\t{a}"
+            if coversAllBinders xs lhs then IO.println s!"equation\t{a}\t{b}"
+            if coversAllBinders xs rhs then IO.println s!"equation\t{b}\t{a}"
     if e.isAppOfArity ``Iff 2 then
       let lhs := e.getAppArgs[0]!
       let rhs := e.getAppArgs[1]!
       if lhs != rhs then
         for (pred, other) in #[(lhs, rhs), (rhs, lhs)] do
           if let some a := pred.getAppFn.constName? then
-            if coreDefinition env a && allDistinctFVars xs pred then
+            if coreDefinition env a && coversAllBinders xs pred then
               if let some b := relationalTarget env xs a pred other then
                 IO.println s!"equation\t{a}\t{b}"
               else if let some b := other.getAppFn.constName? then
@@ -175,7 +151,7 @@ run_cmd Elab.Command.liftTermElabM do
       if let .thmInfo ti := decl then
         if (`Structax.IR).isPrefixOf mod then
           -- Compiler-generated equations describe only one pattern at a time.
-          unless ← Meta.isEqnThm decl.name do equations ti.type (some ti.value)
+          unless ← Meta.isEqnThm decl.name do equations ti.type
           -- The Comparator pins the existing soundness contracts and their
           -- definitions byte-for-byte. New theorems cannot become roots here.
           if frozen.contains mod && decl.name.isStr && decl.name.getString! == "sound" then
