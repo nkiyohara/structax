@@ -4,9 +4,10 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from fractions import Fraction
 from math import isqrt
-from typing import Any, NamedTuple, cast
+from typing import NamedTuple
 
 import numpy as np
+from numpy.typing import DTypeLike
 
 Pair = tuple[int, int]
 _BITS = 64
@@ -51,9 +52,9 @@ class Dyadic:
         return cls(man, 1 - scale.bit_length())
 
     @classmethod
-    def from_bits(cls, bits: int, dtype: object) -> "Dyadic":
+    def from_bits(cls, bits: int, dtype: DTypeLike) -> "Dyadic":
         """Decode a float32 or float64 bit pattern. Infinities and NaN raise a `ValueError`."""
-        f = binary_format(np.dtype(cast(Any, dtype)))
+        f = binary_format(np.dtype(dtype))
         if type(bits) is not int:
             raise TypeError("A bit pattern must be a Python integer")
         if not f.finite(bits):
@@ -109,7 +110,7 @@ class Dyadic:
         return hash(self.fraction)
 
 
-class _Format(NamedTuple):
+class BinaryFormat(NamedTuple):
     """`Structax.ErrorBounds.Dyadic.Format`, with the name of its Lean constant."""
 
     name: str
@@ -132,12 +133,12 @@ class _Format(NamedTuple):
 
 
 FORMATS = {
-    "binary32": _Format("binary32", 23, 8),
-    "binary64": _Format("binary64", 52, 11),
+    "binary32": BinaryFormat("binary32", 23, 8),
+    "binary64": BinaryFormat("binary64", 52, 11),
 }
 
 
-def binary_format(dtype: np.dtype) -> _Format:
+def binary_format(dtype: np.dtype) -> BinaryFormat:
     if dtype == np.dtype("float32"):
         return FORMATS["binary32"]
     if dtype == np.dtype("float64"):
