@@ -54,7 +54,9 @@ from tempfile import TemporaryDirectory
 from typing import Literal
 
 from ...api import Plan
+from ...certification import budgets, enclosures, rationals
 from ...certification.budgets import Budget, NormBounds, SolveErrors, StabilityBounds
+from ...certification.dyadic import Dyadic
 from ...certification.enclosures import Enclosure, Verdict
 from ...certification.guarantees import Guarantee, TcbTier
 from ...errors import Unsupported
@@ -74,7 +76,7 @@ from ._checked import bound_obligations as _bound_obligations
 from ._citations import _DEFINITIONAL as _DEFINITIONAL
 from ._citations import Obligation
 from ._dispatch import Checked, check
-from ._dyadic import Dyadic, DyadicCertificate, KernelReplay
+from ._dyadic import DyadicCertificate, KernelReplay
 from ._index import theorems
 from ._manifest import (
     BoundObligation,
@@ -91,6 +93,9 @@ from ._planning import VerifiedPlan, plan
 from ._provenance import _numerical
 from ._rewrites import _rewrite_validations
 from ._templates import AUDIT_IMPORTS
+
+# Compatibility for readers of the original arithmetic modules.
+_budgets, _enclosures, _rationals = budgets, enclosures, rationals
 
 
 @dataclass(frozen=True)

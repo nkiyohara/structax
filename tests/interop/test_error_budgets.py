@@ -8,7 +8,7 @@ from fractions import Fraction
 import numpy as np
 import pytest
 
-from structax.certification import budgets, enclosures
+from structax import certification
 from structax.interop.lean import (
     Budget,
     Enclosure,
@@ -16,6 +16,8 @@ from structax.interop.lean import (
     StabilityBounds,
     TcbTier,
     Verdict,
+    _budgets,
+    _enclosures,
 )
 
 F = Fraction
@@ -314,11 +316,11 @@ def test_coercivity_of_a_kronecker_product_needs_symmetric_factors():
     object.__setattr__(symmetric, "symmetric", True)
     with pytest.raises(ValueError, match="does not follow from its parts"):
         coercive.kronecker(coercive)
-    square = budgets._kronecker(coercive, coercive)
+    square = _budgets._kronecker(coercive, coercive)
     dense = np.kron(matrix, matrix)
     assert np.linalg.eigvalsh((dense + dense.T) / 2)[0] < 0
     assert square.stability == StabilityBounds(min_singular=F(1))
-    assert budgets._kronecker(symmetric, symmetric).stability == StabilityBounds(
+    assert _budgets._kronecker(symmetric, symmetric).stability == StabilityBounds(
         min_singular=F(1), coercivity=F(1)
     )
 
@@ -638,7 +640,7 @@ def test_writing_into_the_returned_bounds_does_not_reach_the_evidence():
 
 
 def test_the_modules_hold_no_shared_fraction():
-    for module in (budgets, enclosures):
+    for module in (_budgets, _enclosures):
         shared = [name for name, value in vars(module).items() if isinstance(value, F)]
         assert not shared, module.__name__
 
@@ -714,3 +716,14 @@ def test_rational_roots_stay_sharp_at_extreme_magnitudes(scale):
     square = 5 * F(scale) ** 2
     assert norm.lower**2 < square < norm.upper**2
     assert norm.upper - norm.lower <= norm.lower / 2**62
+
+
+def test_budget_reexports_are_the_same_implementation():
+    assert _budgets is certification.budgets
+    assert _enclosures is certification.enclosures
+    assert Budget is certification.Budget
+    assert Enclosure is certification.Enclosure
+    assert NormBounds is certification.NormBounds
+    assert StabilityBounds is certification.StabilityBounds
+    assert TcbTier is certification.TcbTier
+    assert Verdict is certification.Verdict

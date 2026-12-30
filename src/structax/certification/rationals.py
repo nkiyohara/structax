@@ -57,3 +57,8 @@ def pairwise_sum(values: list[Fraction]) -> Fraction:
 
 def squared_norm(values: tuple[Fraction, ...]) -> Fraction:
     return sum((x * x for x in values), Fraction())
+
+
+# Historical spellings on the adapter's re-export of this module.
+_finite = finite
+_fractions = fractions
