@@ -31,7 +31,8 @@ specs = default_rules.kernels.specs
 tables = [default_rules.bind(b).table for b in backends]
 helpers = {{"dtype_of", "scan", "solve_checked", "matrix_exp", "bicgstab",
            "chebyshev", "flexible_cg"}}
-assert len(specs) == 187
+assert len(specs) == 189
+assert "cholesky_append" in specs and "cholesky_delete" in specs
 assert specs["freeze"].body is None
 assert specs["fold_in"].declaration.key_positions == (0,)
 assert "prefix_sum" in specs

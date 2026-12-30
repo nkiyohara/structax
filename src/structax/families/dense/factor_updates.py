@@ -11,7 +11,13 @@ from ...backends import array_dtype, canonical_dtype
 from ...errors import Unsupported
 from ...fields import map_leaves
 from ...ir.trace import form_dense
-from ...kernels.factor_updates import cholesky_update, qr_update
+from ...kernels.factor_updates import (
+    cholesky_append,
+    cholesky_delete,
+    cholesky_update,
+    normalize_delete_indices,
+    qr_update,
+)
 from ...limits import Limits
 from ...operators import (
     Banded,
@@ -23,10 +29,12 @@ from ...operators import (
     Product,
     Sum,
     Triangular,
+    block,
     dense,
     diag,
     orthonormal,
     same,
+    selection,
     triangular,
 )
 
@@ -205,6 +213,150 @@ def update_cholesky(
     basis = dense(u)
     original = original + basis @ diag(weights) @ basis.H
     return _finish(factor, original, root @ root.H, code)
+
+
+def _lower_dense(lower):
+    if isinstance(lower, Triangular):
+        return lower.entries()
+    n = lower.shape[0]
+    indices = k.arange(lower.bands[0], n=n)
+    columns = indices[None, :]
+    rows = indices[:, None]
+    result = k.zeros((n, n), dtype=lower.dtype, like=lower.bands[0])
+    for offset, band in zip(lower.offsets, lower.bands, strict=True):
+        values = k.pad(band, before=-offset)
+        result = result + k.where(k.eq(columns - rows, offset), values[:, None], 0)
+    return result
+
+
+def _corner(d, width, like):
+    if not hasattr(d, "shape"):
+        if np.isscalar(d):
+            if width != 1:
+                raise ValueError("A scalar corner block requires a single appended column")
+            dtype = array_dtype(like)
+            if isinstance(d, (complex, np.complexfloating)) and dtype.kind != "c":
+                dtype = np.promote_types(dtype, np.complex64)
+            return k.ones((1, 1), dtype=dtype, like=like) * d
+        d = np.asarray(d)
+    if len(d.shape) == 0:
+        if width != 1:
+            raise ValueError("A scalar corner block requires a single appended column")
+        d = k.reshape(d, shape=(1, 1))
+    if len(d.shape) != 2 or d.shape != (width, width):
+        raise ValueError("The corner block must have shape (k, k) matching the appended columns")
+    if array_dtype(d).kind not in "fc":
+        d = k.astype(d, dtype=np.float64)
+    return d
+
+
+def append_cholesky(
+    factor: Factored | Operator,
+    b: Any,
+    d: Any,
+    *,
+    rtol: float | None = None,
+    limits: Limits | None = None,
+) -> Factored:
+    """Factor the bordered matrix ``[[A, B], [B.H, D]]`` from a saved lower root.
+
+    ``factor`` is a Factored root or a bare non-unit lower Triangular/Banded
+    factor of ``A``. ``b`` has shape ``(n,)`` or ``(n, k)``, and ``d`` is a
+    scalar (when ``k == 1``) or has shape ``(k, k)``. Solves ``L W = B``, forms
+    the Schur complement ``S = D - W.H @ W`` subject to ``Limits``, factors
+    ``S = L_S L_S.H`` and assembles ``[[L, 0], [W.H, L_S]]`` in O(n²k + k³)
+    without refactoring ``A``. Fails closed with ``VIOLATED`` when ``L`` has an
+    invalid diagonal, ``D`` is non-Hermitian beyond tolerance, or ``S`` is not
+    positive definite, and with ``UNRESOLVED`` on nonfinite inputs, overflow, or
+    a near-singular Schur complement.
+    """
+    lower = cholesky_root(factor)
+    if lower is None:
+        raise TypeError("Expected a lower Cholesky factor or a Factored root")
+    n = lower.shape[0]
+    b = _columns(b, n)
+    width = b.shape[1]
+    d = _corner(d, width, b)
+    banded = isinstance(lower, Banded)
+    inputs = (*lower.bands, b, d) if banded else (lower.matrix, b, d)
+    formed = (n + width, n + width) if banded else ((width, width) if width else None)
+    _budget(
+        limits,
+        flops=n * n * width + n * width * width + (width**3) / 3,
+        memory=(n + width) ** 2 + n * n + 2 * n * width + 2 * width**2,
+        formed=formed,
+        inputs=inputs,
+    )
+    updated, code = cholesky_append(
+        _working(_lower_dense(lower), limits),
+        _working(b, limits),
+        _working(d, limits),
+        rtol=rtol,
+    )
+    root = triangular(updated)
+    original = factor.operator if isinstance(factor, Factored) else lower @ lower.H
+    if width == 0:
+        bordered = original
+    elif n == 0:
+        bordered = dense(d)
+    else:
+        b_op = dense(b)
+        bordered = block(((original, b_op), (b_op.H, dense(d))))
+    return _finish(factor, bordered, root @ root.H, code)
+
+
+def delete_cholesky(
+    factor: Factored | Operator,
+    indices: Any,
+    *,
+    rtol: float | None = None,
+    limits: Limits | None = None,
+) -> Factored:
+    """Factor the principal submatrix obtained by removing ``indices`` from a saved lower root.
+
+    ``factor`` is a Factored root or a bare non-unit lower Triangular/Banded
+    factor of ``A``. ``indices`` is a single index or a sequence of distinct
+    indices in ``[0, n)`` leaving at least one row and column. Partitions ``L``
+    around the deleted rows and columns and updates the trailing block via a
+    positive-definite rank-k Cholesky update, without hyperbolic downdates.
+    """
+    lower = cholesky_root(factor)
+    if lower is None:
+        raise TypeError("Expected a lower Cholesky factor or a Factored root")
+    n = lower.shape[0]
+    deleted = normalize_delete_indices(indices, n)
+    m = n - len(deleted)
+    p = deleted[0] if deleted else n
+    tail = m - p
+    banded = isinstance(lower, Banded)
+    _budget(
+        limits,
+        flops=16 * tail * tail * len(deleted),
+        memory=n * n + m * m + 2 * tail * tail + tail * (n + len(deleted) + 2),
+        formed=(n, n) if banded else None,
+        inputs=lower.bands if banded else (lower.matrix,),
+    )
+    lower_matrix = _lower_dense(lower)
+    updated, code = cholesky_delete(
+        _working(lower_matrix, limits),
+        indices=deleted,
+        rtol=rtol,
+    )
+    root = triangular(updated)
+    original = factor.operator if isinstance(factor, Factored) else lower @ lower.H
+    if not deleted:
+        submatrix = original
+    else:
+        deleted_set = set(deleted)
+        kept = tuple(i for i in range(n) if i not in deleted_set)
+        if kept == tuple(range(kept[0], kept[-1] + 1)):
+            selector = selection(range(kept[0], kept[-1] + 1), n, like=lower_matrix)
+        else:
+            selector = selection(
+                np.asarray(kept, dtype=np.int32), n, distinct=True, like=lower_matrix
+            )
+        submatrix = selector @ original @ selector.H
+    return _finish(factor, submatrix, root @ root.H, code)
 
 
 def _upper_dense(r):

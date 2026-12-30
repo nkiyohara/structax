@@ -13,6 +13,9 @@ from .analysis import SparseOrdering as SparseOrdering
 from .analysis import analyze_sparse as analyze_sparse
 from .analysis import analyze_sparse_qr as analyze_sparse_qr
 from .analysis import static_sparse as static_sparse
+from .closure import SparseFactorClosure as SparseFactorClosure
+from .closure import SparsePatternAssumptions as SparsePatternAssumptions
+from .closure import sparse_factor_closure as sparse_factor_closure
 from .factor import (
     Inertia,
     SparseQR,

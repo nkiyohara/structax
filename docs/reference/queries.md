@@ -41,6 +41,7 @@ Guide → [Operators and queries](../guide/operators-and-queries.md) ·
 | [`linalg.principal_angles`](#structax.linalg.principal_angles)`(U, V)` | Angles $\theta_i = \arccos \sigma_i(U^{\mathsf H} V)$ in $[0, \pi/2]$ |
 | [`linalg.krylov_projection`](#structax.linalg.krylov_projection)`(A, b, method=)` | $(Q, H, r)$ with $A Q = Q H + r e_k^{\mathsf H}$ |
 | [`update_cholesky`](#structax.factor_updates.update_cholesky) | $A \pm U U^{\mathsf H}$ from a saved Cholesky factor |
+| [`append_cholesky`](#structax.factor_updates.append_cholesky), [`delete_cholesky`](#structax.factor_updates.delete_cholesky) | Bordered row/column append and principal-submatrix delete from a saved Cholesky factor |
 | [`update_qr`](#structax.factor_updates.update_qr), [`update_factor`](#structax.factor_updates.update_factor) | $A + U V^{\mathsf H}$ from a saved QR; any saved factor and low-rank update |
 
 Matrix-function actions such as `stx.linalg.phi_sum` are on the
@@ -249,6 +250,12 @@ at the end given by `which`, and needs a `key`.
       heading_level: 3
       show_root_full_path: false
 
+::: structax.factor_updates.append_cholesky
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.factor_updates.delete_cholesky
     options:
       heading_level: 3
       show_root_full_path: false

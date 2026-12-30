@@ -66,6 +66,21 @@ after binding invalidates eager and compiled execution. Move mutable state to
 explicit inputs, pass immutable literals through `config=`, or declare
 `portable=False` for live-only kernels.
 
+## Bordered Cholesky updates and shared-pattern sparse factor closures
+
+Use `stx.factor_updates.append_cholesky(factor, b, d)` to extend a retained lower
+Cholesky factor by one or more rows and columns in O(n²k + k³) without refactoring
+the leading block, and `stx.factor_updates.delete_cholesky(factor, indices)` to
+remove one or more rows and columns via a positive-definite rank-k update on the
+trailing block.
+
+For sequences of sparse systems sharing a fixed sparsity pattern, build an
+immutable closure with `stx.sparsity.sparse_factor_closure(template)` and call
+`closure.factor(matrix_or_values)` for each set of values. Symbolic ordering and
+elimination-tree analysis run once per closure, while numerical values are never
+reused across calls. Pattern or ordering mismatches raise `ValueError`; use
+`closure.with_ordering(ordering)` to construct a closure for a different ordering.
+
 ## Online Gaussian density checks
 
 `OnlineGaussian.log_prob` now probes the reconstructed dense covariance against
