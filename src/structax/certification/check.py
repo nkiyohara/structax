@@ -10,7 +10,7 @@ from ..backends import host_array
 from ..operators import Inverse, Sum, operators_in
 from ..queries import Apply, Query, action_dtype
 from ..result import Result, Status
-from .actions import Action, Work, decode, read
+from .actions import Action, Work, decode, read, weight
 from .dyadic import Dyadic, encloses, quotient, root, squares
 from .enclosures import Enclosure
 from .guarantees import TcbTier
@@ -153,11 +153,16 @@ def certify(
         ):
             raise ValueError("Invalid status layout or dtype")
         work.spend(b.size + y.size)
-        solve = any(type(part) is Inverse for part in operators_in(op))
+        solve = False
+        for part in operators_in(op):
+            work.spend(1)
+            if type(part) is Inverse:
+                solve = True
+                break
         scale = Dyadic(1, 0)
         if solve and type(op) is Sum and len(op.terms) == len(op.weights) == 1:
             # w A⁻¹ b solves A y = w b. Never round 1/w to reconstruct A.
-            scale = Dyadic.of(op.weights[0])
+            scale = weight(op.weights[0])
             op = op.terms[0]
         action = read(op, work, inverse=solve)
         if solve and action.singular.man <= 0:

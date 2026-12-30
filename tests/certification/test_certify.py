@@ -183,7 +183,7 @@ def test_tampering_and_column_isolation():
             pickle.dumps(report)
 
 
-@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf, 0.0])
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf, 0.0, -1.0])
 def test_invalid_coefficient_even_with_a_promise(bad):
     q = stx.solve(stx.diag(np.array([bad, 1.0]), stx.positive_definite), np.zeros(2))
     report = stx.certify(q, _result(np.zeros(2)))

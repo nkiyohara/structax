@@ -5,7 +5,7 @@ The action and its inequalities always close over the same decoded numbers.
 """
 
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import reduce
 from operator import mul
 
@@ -21,12 +21,14 @@ from ..operators import (
     Inverse,
     Kronecker,
     Operator,
+    PositiveScalar,
     Product,
     Sparse,
     Sum,
     Triangular,
     Zero,
 )
+from ..properties import positive_definite
 from .dyadic import Dyadic, binary_format, times, total, words
 
 Vector = tuple[Dyadic, ...]
@@ -39,6 +41,16 @@ class Work:
     """Charge storage and vector operations before allocating or iterating."""
 
     remaining: int
+    matrices: dict[int, tuple[Vector, ...]] = field(default_factory=dict)
+
+    def matrix(self, storage: object) -> tuple["Vector", ...]:
+        # An adjoint pair in a Gram must read exactly the same numbers.
+        key = id(storage)
+        if key not in self.matrices:
+            array = host_array(storage)
+            self.spend(array.size)
+            self.matrices[key] = tuple(map(decode, array))
+        return self.matrices[key]
 
     def spend(self, count: int) -> None:
         self.remaining -= count
@@ -67,19 +79,14 @@ def decode(array: np.ndarray) -> Vector:
 
 def _entries(op: Operator, work: Work) -> Iterable[tuple[int, int, Dyadic]]:
     if type(op) is Dense or type(op) is Triangular:
-        a = host_array(op.matrix)
-        work.spend(a.size)
-        for i, row in enumerate(a):
-            for j, value in enumerate(decode(row)):
+        for i, row in enumerate(work.matrix(op.matrix)):
+            for j, value in enumerate(row):
                 if type(op) is Triangular:
                     if (op.lower and i < j) or (not op.lower and i > j):
                         continue
                     if op.unit and i == j:
                         value = _ONE
                 yield i, j, value
-    elif type(op) is Diagonal:
-        for i, value in enumerate(decode(host_array(op.values))):
-            yield i, i, value
     elif type(op) is Banded:
         for offset, band in zip(op.offsets, op.bands, strict=True):
             array = host_array(band)
@@ -101,6 +108,15 @@ def _leaf(op: Operator, work: Work) -> Action:
     m, n = map(int, op.shape)
     if type(op) is Identity:
         return Action(m, n, lambda x: x, _ONE, _ONE, _ONE, True)
+    if type(op) is Diagonal:
+        diagonal = decode(host_array(op.values))
+
+        def scale(x: Vector) -> Vector:
+            work.spend(n)
+            return tuple(d * v for d, v in zip(diagonal, x, strict=True))
+
+        sizes = tuple(map(abs, diagonal))
+        return Action(m, n, scale, max(sizes), min(sizes), min(diagonal), True)
     rows: list[dict[int, Dyadic]] = [{} for _ in range(m)]
     transpose = getattr(op, "orientation", "plain") in ("transpose", "adjoint")
     for i, j, value in _entries(op, work):
@@ -140,9 +156,18 @@ def _leaf(op: Operator, work: Work) -> Action:
     return Action(m, n, apply, norm, singular, coercivity, symmetric)
 
 
+def weight(value: object) -> Dyadic:
+    if type(value) is PositiveScalar:
+        scalar = weight(value.value)
+        if scalar.man <= 0:
+            raise ValueError("Expected a positive weight")
+        return scalar
+    return Dyadic.of(value if type(value) is int else host_array(value)[()])
+
+
 def _sum(op: Sum, work: Work) -> Action:
     terms = tuple(read(t, work) for t in op.terms)
-    weights = tuple(Dyadic.of(w if type(w) is int else host_array(w)[()]) for w in op.weights)
+    weights = tuple(weight(w) for w in op.weights)
     parts = tuple(zip(terms, weights, strict=True))
     m, n = map(int, op.shape)
     if any((a.rows, a.cols) != (m, n) for a in terms):
@@ -245,13 +270,17 @@ def read(op: Operator, work: Work, *, inverse: bool = False) -> Action:
     m, n = map(int, op.shape)
     if min(m, n) <= 0 or (inverse and m != n):
         raise ValueError("Invalid operator dimensions")
-    work.spend(m + n)
     if inverse and type(op) is Inverse:
         return read(op.operand, work)
+    work.spend(m + n)
     if type(op) is Product or type(op) is Kronecker or type(op) is BlockDiagonal:
-        return _compose(op, work, inverse)
-    if inverse and type(op) is not Identity:
+        result = _compose(op, work, inverse)
+    elif inverse and type(op) is not Identity:
         raise ValueError("Unsupported inverse composition")
-    if type(op) is Sum:
-        return _sum(op, work)
-    return _leaf(op, work)
+    elif type(op) is Sum:
+        result = _sum(op, work)
+    else:
+        result = _leaf(op, work)
+    if positive_definite in op.properties and not (result.symmetric and result.coercivity.man > 0):
+        raise ValueError("Positive definiteness could not be established")
+    return result
