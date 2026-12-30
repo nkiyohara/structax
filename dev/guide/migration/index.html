@@ -2082,6 +2082,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#bordered-cholesky-updates-and-shared-pattern-sparse-factor-closures" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Bordered Cholesky updates and shared-pattern sparse factor closures
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#online-gaussian-density-checks" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -3048,6 +3059,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#bordered-cholesky-updates-and-shared-pattern-sparse-factor-closures" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Bordered Cholesky updates and shared-pattern sparse factor closures
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#online-gaussian-density-checks" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -3209,6 +3231,18 @@ those captured values change, and mutating a captured closure, default or array
 after binding invalidates eager and compiled execution. Move mutable state to
 explicit inputs, pass immutable literals through <code>config=</code>, or declare
 <code>portable=False</code> for live-only kernels.</p>
+<h2 id="bordered-cholesky-updates-and-shared-pattern-sparse-factor-closures">Bordered Cholesky updates and shared-pattern sparse factor closures<a class="headerlink" href="#bordered-cholesky-updates-and-shared-pattern-sparse-factor-closures" title="Permanent link">&para;</a></h2>
+<p>Use <code>stx.factor_updates.append_cholesky(factor, b, d)</code> to extend a retained lower
+Cholesky factor by one or more rows and columns in O(n²k + k³) without refactoring
+the leading block, and <code>stx.factor_updates.delete_cholesky(factor, indices)</code> to
+remove one or more rows and columns via a positive-definite rank-k update on the
+trailing block.</p>
+<p>For sequences of sparse systems sharing a fixed sparsity pattern, build an
+immutable closure with <code>stx.sparsity.sparse_factor_closure(template)</code> and call
+<code>closure.factor(matrix_or_values)</code> for each set of values. Symbolic ordering and
+elimination-tree analysis run once per closure, while numerical values are never
+reused across calls. Pattern or ordering mismatches raise <code>ValueError</code>; use
+<code>closure.with_ordering(ordering)</code> to construct a closure for a different ordering.</p>
 <h2 id="online-gaussian-density-checks">Online Gaussian density checks<a class="headerlink" href="#online-gaussian-density-checks" title="Permanent link">&para;</a></h2>
 <p><code>OnlineGaussian.log_prob</code> now probes the reconstructed dense covariance against
 the stored root along four directions in O(n²) work and returns <code>UNRESOLVED</code>

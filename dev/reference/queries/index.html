@@ -3069,6 +3069,28 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#structax.factor_updates.append_cholesky" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;append_cholesky
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#structax.factor_updates.delete_cholesky" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;delete_cholesky
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#structax.factor_updates.update_qr" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -4006,6 +4028,28 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#structax.factor_updates.append_cholesky" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;append_cholesky
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#structax.factor_updates.delete_cholesky" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;delete_cholesky
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#structax.factor_updates.update_qr" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -4285,6 +4329,10 @@ named, and a query with no exact plan within the limits raises <code>PlanningErr
 <tr>
 <td><a href="#structax.factor_updates.update_cholesky"><code>update_cholesky</code></a></td>
 <td><span class="arithmatex">\(A \pm U U^{\mathsf H}\)</span> from a saved Cholesky factor</td>
+</tr>
+<tr>
+<td><a href="#structax.factor_updates.append_cholesky"><code>append_cholesky</code></a>, <a href="#structax.factor_updates.delete_cholesky"><code>delete_cholesky</code></a></td>
+<td>Bordered row/column append and principal-submatrix delete from a saved Cholesky factor</td>
 </tr>
 <tr>
 <td><a href="#structax.factor_updates.update_qr"><code>update_qr</code></a>, <a href="#structax.factor_updates.update_factor"><code>update_factor</code></a></td>
@@ -8004,7 +8052,7 @@ separated eigenvalues, including an infinite one.</p>
 
     <div class="doc doc-contents first">
 
-        <p>Low-rank updates and downdates of dense Cholesky and QR factorizations.</p>
+        <p>Low-rank and bordered updates of dense Cholesky and QR factorizations.</p>
 
 
 
@@ -8076,11 +8124,94 @@ but unresolved positive pivots and nonfinite inputs produce UNRESOLVED.
 
     </div>
 
-</div><div class="language-text highlight"><pre><span></span><code>options:
-  heading_level: 3
-  show_root_full_path: false
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="structax.factor_updates.append_cholesky" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-function"></code>            <span class="doc doc-object-name doc-function-name">append_cholesky</span>
+
+
+<a href="#structax.factor_updates.append_cholesky" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">append_cholesky</span><span class="p">(</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">factor</span><span class="p">:</span> <span class="n"><span title="structax.operators.Factored">Factored</span></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">b</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">,</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">d</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">,</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="o">*</span><span class="p">,</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">rtol</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
+
+
+  
+      dataclass
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.operators.Factored">Factored</span></span>
 </code></pre></div>
 
+    <div class="doc doc-contents first">
+
+        <p>Factor the bordered matrix <code>[[A, B], [B.H, D]]</code> from a saved lower root.</p>
+<p><code>factor</code> is a Factored root or a bare non-unit lower Triangular/Banded
+factor of <code>A</code>. <code>b</code> has shape <code>(n,)</code> or <code>(n, k)</code>, and <code>d</code> is a
+scalar (when <code>k == 1</code>) or has shape <code>(k, k)</code>. Solves <code>L W = B</code>, forms
+the Schur complement <code>S = D - W.H @ W</code> subject to <code>Limits</code>, factors
+<code>S = L_S L_S.H</code> and assembles <code>[[L, 0], [W.H, L_S]]</code> in O(n²k + k³)
+without refactoring <code>A</code>. Fails closed with <code>VIOLATED</code> when <code>L</code> has an
+invalid diagonal, <code>D</code> is non-Hermitian beyond tolerance, or <code>S</code> is not
+positive definite, and with <code>UNRESOLVED</code> on nonfinite inputs, overflow, or
+a near-singular Schur complement.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="structax.factor_updates.delete_cholesky" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-function"></code>            <span class="doc doc-object-name doc-function-name">delete_cholesky</span>
+
+
+<a href="#structax.factor_updates.delete_cholesky" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">delete_cholesky</span><span class="p">(</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">factor</span><span class="p">:</span> <span class="n"><span title="structax.operators.Factored">Factored</span></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">indices</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">,</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">rtol</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
+
+
+  
+      dataclass
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.operators.Factored">Factored</span></span>
+</code></pre></div>
+
+    <div class="doc doc-contents first">
+
+        <p>Factor the principal submatrix obtained by removing <code>indices</code> from a saved lower root.</p>
+<p><code>factor</code> is a Factored root or a bare non-unit lower Triangular/Banded
+factor of <code>A</code>. <code>indices</code> is a single index or a sequence of distinct
+indices in <code>[0, n)</code> leaving at least one row and column. Partitions <code>L</code>
+around the deleted rows and columns and updates the trailing block via a
+positive-definite rank-k Cholesky update, without hyperbolic downdates.</p>
+
+
+    </div>
+
+</div>
 
 <div class="doc doc-object doc-function">
 
