@@ -2020,8 +2020,11 @@ def test_append_cholesky_r7_associativity_and_k3_mirror(autodiff_backend):
         b3_np = np.zeros((1, 3), dtype=dtype)
         b4_np = np.zeros((1, 4), dtype=dtype)
 
-        # 1. R8 k=2 JVP & tiny-VJP controls (O1, tiny-scale, Opus D=[[16,64],[64,272]]).
+        # 1. R8 k=2 JVP & VJP controls (O1 at M/8 & tiny, tiny-scale, Opus D=[[16,64],[64,272]]).
         d_o1 = np.array([[1.0, 8.0], [8.0, 320.0]], dtype=dtype)
+        cot_o1 = np.zeros((3, 3), dtype=dtype)
+        cot_o1[2, 2] = dtype(0.125) * m_val
+        exp_o1_00 = dtype(0.25) * m_val
         dd_o1_jvp = np.diag([dtype((3.0 / 16.0) * fmax), dtype(0.0)])
         exp_o1_jvp = np.array(
             [
@@ -2132,6 +2135,10 @@ def test_append_cholesky_r7_associativity_and_k3_mirror(autodiff_backend):
                     )
                 )()
 
+            cot_o1_got = _vjp2(d_o1, cot_o1)
+            assert np.all(np.isfinite(to_host_array(cot_o1_got)))
+            np.testing.assert_allclose(to_host_array(cot_o1_got)[0, 0], exp_o1_00, rtol=1e-6)
+
             _, tan_o1 = _jvp2(d_o1, dd_o1_jvp)
             assert np.all(np.isfinite(to_host_array(tan_o1)))
             np.testing.assert_allclose(to_host_array(tan_o1)[1:, 1:], exp_o1_jvp, rtol=1e-6)
@@ -2203,6 +2210,11 @@ def test_append_cholesky_r7_associativity_and_k3_mirror(autodiff_backend):
                 d_o1_req = torch.tensor(d_o1, requires_grad=True)
                 out_o1, code_o1 = cholesky_append(l_t, b2_t, d_o1_req)
                 assert int(code_o1) == 0
+                (cot_o1_got,) = torch.autograd.grad(
+                    out_o1, d_o1_req, grad_outputs=torch.tensor(cot_o1), retain_graph=True
+                )
+                assert torch.isfinite(cot_o1_got).all()
+                np.testing.assert_allclose(cot_o1_got[0, 0].item(), exp_o1_00, rtol=1e-6)
                 (cot_o1_t,) = torch.autograd.grad(
                     out_o1, d_o1_req, grad_outputs=torch.tensor(cot_o1_tiny)
                 )
