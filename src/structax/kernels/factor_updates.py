@@ -521,8 +521,10 @@ def _cholesky_append(lower, b, d, *, rtol=None, backend):
         #     kept as two separate paths so neither JVP forms 2 * H_low nor VJP doubles G_low.
         #   - S_low + S_low^H piece (k >= 2): Z_1 = U^{-1} (S_low K^H) gives Re(diag(Z_1))
         #     + tril(Z_1, -1) without upper-triangle dS_mp * K_pp products or 1/2-then-2
-        #     cancellation; for k >= 3, Z_2 = (K S_low) U^{-H} gives the exact Hermitian
-        #     mirror tril(Z_2^H, -1) without forming ls_diag[i] / ls_diag[j] ratios.
+        #     cancellation; for k >= 3, Z_2 = K @ triu(S_low @ strict_upper(U^{-H})) gives
+        #     the exact Hermitian mirror applied only to U[2:, 2:] (no 0 * Inf poisoning).
+        # Note: at k >= 2, perturbations/cotangents near fmax or tiny remain subject to
+        # the two-factor IEEE range limit even for ordinary D.
         ds_diag = k.astype(k.real(k.diagonal(ds)), dtype=d.dtype)
         ls_diag = k.real(k.diagonal(ls_blk))
         k_half = k.solve_triangular(ls_blk + ls_blk, eye_k, lower=True)
@@ -530,8 +532,8 @@ def _cholesky_append(lower, b, d, *, rtol=None, backend):
         u_inv = k.solve_triangular(u_mat, eye_k, lower=True)
 
         kh_half = _adjoint(k, k_half)
-        h_diag_1 = k.matmul(u_inv * ds_diag[None, :], kh_half)
-        h_diag_2 = k.matmul(u_inv * ds_diag[None, :], kh_half)
+        h_diag_1 = k.matmul(u_inv, ds_diag[:, None] * kh_half)
+        h_diag_2 = k.matmul(u_inv, ds_diag[:, None] * kh_half)
         dls = k.tril(k.matmul(u_mat, k.tril(h_diag_1))) + k.tril(
             k.matmul(u_mat, k.tril(h_diag_2, k=-1))
         )
@@ -542,24 +544,21 @@ def _cholesky_append(lower, b, d, *, rtol=None, backend):
             k_mat = k.solve_triangular(ls_blk, eye_k, lower=True)
             z1 = k.matmul(u_inv, k.matmul(s_low, _adjoint(k, k_mat)))
             phi_off = k.tril(z1, k=-1) + k.diag(k.astype(k.real(k.diagonal(z1)), dtype=d.dtype))
+            dls = dls + k.tril(k.matmul(u_mat, phi_off))
             if width >= 3:
-                # Associate S_low @ strict_upper(U^{-H}) before K (and K^H first in VJP);
-                # note deep-extreme k >= 3 perturbations remain subject to two-factor IEEE range.
                 u_inv_sub = k.tril(u_inv, k=-1)
-                z2_block = k.matmul(
-                    k_mat[1:-1, 1:-1],
-                    k.matmul(s_low[1:-1, :-2], _adjoint(k, u_inv_sub[2:, :-2])),
-                )
-                mirror_block = _adjoint(k, k.triu(z2_block))
+                su_block = k.triu(k.matmul(s_low[1:-1, :-2], _adjoint(k, u_inv_sub[2:, :-2])))
+                z2_block = k.triu(k.matmul(k_mat[1:-1, 1:-1], su_block))
+                mirror_block = _adjoint(k, z2_block)
+                mirror_out = k.tril(k.matmul(u_mat[2:, 2:], mirror_block))
                 top_zero = k.zeros((2, width), dtype=d.dtype, like=d)
                 left_zero = k.zeros((width - 2, 1), dtype=d.dtype, like=d)
                 right_zero = k.zeros((width - 2, 1), dtype=d.dtype, like=d)
                 mirror = k.concatenate(
-                    (top_zero, k.concatenate((left_zero, mirror_block, right_zero), axis=1)),
+                    (top_zero, k.concatenate((left_zero, mirror_out, right_zero), axis=1)),
                     axis=0,
                 )
-                phi_off = phi_off + mirror
-            dls = dls + k.tril(k.matmul(u_mat, phi_off))
+                dls = dls + mirror
         if n:
             top = k.concatenate((dl, k.zeros((n, width), dtype=lower.dtype, like=lower)), axis=1)
             bottom = k.concatenate((dwh, dls), axis=1)

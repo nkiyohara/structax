@@ -2010,7 +2010,7 @@ def test_append_cholesky_r6_factor2_and_upper_triangle_jvp_vjp(autodiff_backend)
 
 
 def test_append_cholesky_r7_associativity_and_k3_mirror(autodiff_backend):
-    """Verify R7 S_diag VJP associativity and k=3 Z_2 associativity (Critic R7 + Opus P1/P2)."""
+    """Verify R7/R8 k>=2 S_diag JVP/VJP, k=3 Z_2 mirror & non-poisoning, and k=4 triu guard."""
     for dtype in (np.float32, np.float64):
         fmax = float(np.finfo(dtype).max)
         tiny = float(np.finfo(dtype).tiny)
@@ -2018,12 +2018,28 @@ def test_append_cholesky_r7_associativity_and_k3_mirror(autodiff_backend):
         l_np = np.ones((1, 1), dtype=dtype)
         b2_np = np.zeros((1, 2), dtype=dtype)
         b3_np = np.zeros((1, 3), dtype=dtype)
+        b4_np = np.zeros((1, 4), dtype=dtype)
 
-        # 1. O1 VJP: D = [[1, 8], [8, 320]], G[1, 1] = M -> gradD00 = 2 * M.
+        # 1. R8 k=2 JVP & tiny-VJP controls (O1, tiny-scale, Opus D=[[16,64],[64,272]]).
         d_o1 = np.array([[1.0, 8.0], [8.0, 320.0]], dtype=dtype)
-        cot_o1 = np.zeros((3, 3), dtype=dtype)
-        cot_o1[2, 2] = m_val
-        exp_o1_00 = dtype(2.0) * m_val
+        dd_o1_jvp = np.diag([dtype((3.0 / 16.0) * fmax), dtype(0.0)])
+        exp_o1_jvp = np.array(
+            [
+                [dtype((3.0 / 32.0) * fmax), dtype(0.0)],
+                [dtype(-0.75 * fmax), dtype(0.375 * fmax)],
+            ],
+            dtype=dtype,
+        )
+        cot_o1_tiny = np.zeros((3, 3), dtype=dtype)
+        cot_o1_tiny[1, 1] = dtype(2.0 * tiny)
+
+        d_t2 = np.array([[8.0, 2.0], [2.0, 1.0]], dtype=dtype) / dtype(512.0)
+        dd_t2 = np.diag([dtype(2.0 * tiny), dtype(0.0)])
+        exp_t2_row1 = np.array([dtype(-2.0 * tiny), dtype(2.0 * tiny)], dtype=dtype)
+
+        d_op2 = np.array([[16.0, 64.0], [64.0, 272.0]], dtype=dtype)
+        dd_op2 = np.diag([m_val, dtype(0.0)])
+        exp_op2 = np.array([[0.125, 0.0], [-0.5, 2.0]], dtype=dtype) * m_val
 
         # 2. Padded O2 & diag(1, 1/256, 1) with symmetric dD01 = M -> finite (no Inf*0 NaN).
         d_pad_o2 = np.array(
@@ -2039,7 +2055,7 @@ def test_append_cholesky_r7_associativity_and_k3_mirror(autodiff_backend):
         dd_pad[0, 1] = dd_pad[1, 0] = m_val
 
         # 3. D = [[1, 0, 8], [0, 256, 0], [8, 0, 320]]:
-        #    G[2, 1] = M VJP (-M/4) & dD01 = 4*tiny JVP (-2*tiny).
+        #    G[2, 1] = M VJP (-M/4), dD01 = 4*tiny JVP (-2*tiny), and dD01 = M non-poisoning.
         d_k3 = np.array([[1.0, 0.0, 8.0], [0.0, 256.0, 0.0], [8.0, 0.0, 320.0]], dtype=dtype)
         cot_k3 = np.zeros((4, 4), dtype=dtype)
         cot_k3[3, 2] = m_val
@@ -2062,10 +2078,27 @@ def test_append_cholesky_r7_associativity_and_k3_mirror(autodiff_backend):
         dd_p2[0, 1] = dd_p2[1, 0] = dtype(2.0 * tiny)
         exp_p2 = dtype(-2.0 * tiny)
 
+        # 5. Opus R8 k=4: D = I_4 with D[0,2]=D[2,0]=4, D[2,2]=32; dD02=dD20=M -> col 1 exact 0.
+        d_k4 = np.eye(4, dtype=dtype)
+        d_k4[0, 2] = d_k4[2, 0] = dtype(4.0)
+        d_k4[2, 2] = dtype(32.0)
+        dd_k4 = np.zeros((4, 4), dtype=dtype)
+        dd_k4[0, 2] = dd_k4[2, 0] = m_val
+
         if autodiff_backend.name == "jax":
             l_j = jnp.asarray(l_np)
             b2_j = jnp.asarray(b2_np)
             b3_j = jnp.asarray(b3_np)
+            b4_j = jnp.asarray(b4_np)
+
+            def _jvp2(d_arg, dd_arg):
+                return jax.jit(
+                    lambda: jax.jvp(
+                        lambda y: cholesky_append(l_j, b2_j, y)[0],
+                        (jnp.asarray(d_arg),),
+                        (jnp.asarray(dd_arg),),
+                    )
+                )()
 
             def _vjp2(d_arg, cot_arg):
                 return jax.jit(
@@ -2090,18 +2123,49 @@ def test_append_cholesky_r7_associativity_and_k3_mirror(autodiff_backend):
                     )
                 )()
 
-            cot_o1_got = _vjp2(d_o1, cot_o1)
-            assert np.all(np.isfinite(to_host_array(cot_o1_got)))
-            np.testing.assert_allclose(to_host_array(cot_o1_got)[0, 0], exp_o1_00, rtol=1e-6)
+            def _jvp4(d_arg, dd_arg):
+                return jax.jit(
+                    lambda: jax.jvp(
+                        lambda y: cholesky_append(l_j, b4_j, y)[0],
+                        (jnp.asarray(d_arg),),
+                        (jnp.asarray(dd_arg),),
+                    )
+                )()
+
+            _, tan_o1 = _jvp2(d_o1, dd_o1_jvp)
+            assert np.all(np.isfinite(to_host_array(tan_o1)))
+            np.testing.assert_allclose(to_host_array(tan_o1)[1:, 1:], exp_o1_jvp, rtol=1e-6)
+
+            cot_o1_t = _vjp2(d_o1, cot_o1_tiny)
+            assert np.all(np.isfinite(to_host_array(cot_o1_t)))
+            np.testing.assert_allclose(to_host_array(cot_o1_t)[0, 0], tiny, rtol=1e-6, atol=0.0)
+
+            _, tan_t2 = _jvp2(d_t2, dd_t2)
+            assert np.all(np.isfinite(to_host_array(tan_t2)))
+            np.testing.assert_allclose(
+                to_host_array(tan_t2)[2, 1:], exp_t2_row1, rtol=1e-6, atol=0.0
+            )
+
+            _, tan_op2 = _jvp2(d_op2, dd_op2)
+            assert np.all(np.isfinite(to_host_array(tan_op2)))
+            np.testing.assert_allclose(to_host_array(tan_op2)[1:, 1:], exp_op2, rtol=1e-6)
 
             for d_pad in (d_pad_o2, d_pad_diag):
                 val_p, tan_p = _jvp3(d_pad, dd_pad)
                 assert np.all(np.isfinite(to_host_array(val_p)))
                 assert np.all(np.isfinite(to_host_array(tan_p)))
 
+            # Critic R8 k=3 non-poisoning: dL_S[1, 1] (index [2, 2]) must stay exact 0.
+            _, tan_k3_poison = _jvp3(d_k3, dd_pad)
+            np.testing.assert_allclose(to_host_array(tan_k3_poison)[2, 2], 0.0, atol=0.0)
+
             cot_k3_got = _vjp3(d_k3, cot_k3)
-            assert np.all(np.isfinite(to_host_array(cot_k3_got)))
             np.testing.assert_allclose(to_host_array(cot_k3_got)[0, 1], exp_k3_vjp, rtol=1e-6)
+            cot_k3_safe = _vjp3(d_k3, dtype(0.125) * cot_k3)
+            assert np.all(np.isfinite(to_host_array(cot_k3_safe)))
+            np.testing.assert_allclose(
+                to_host_array(cot_k3_safe)[0, 1], dtype(0.125) * exp_k3_vjp, rtol=1e-6
+            )
 
             _, tan_k3_tiny = _jvp3(d_k3, dd_k3_tiny)
             assert np.all(np.isfinite(to_host_array(tan_k3_tiny)))
@@ -2116,21 +2180,52 @@ def test_append_cholesky_r7_associativity_and_k3_mirror(autodiff_backend):
             _, tan_p2 = _jvp3(d_p2, dd_p2)
             assert np.all(np.isfinite(to_host_array(tan_p2)))
             np.testing.assert_allclose(to_host_array(tan_p2)[3, 2], exp_p2, rtol=1e-6, atol=0.0)
+
+            _, tan_k4 = _jvp4(d_k4, dd_k4)
+            tan_k4_ls = to_host_array(tan_k4)[1:, 1:]
+            np.testing.assert_allclose(tan_k4_ls[1:, 1], np.zeros(3, dtype=dtype), atol=0.0)
         else:
             torch = pytest.importorskip("torch")
             with stx.use_backend("torch"):
                 l_t = torch.tensor(l_np)
                 b2_t = torch.tensor(b2_np)
                 b3_t = torch.tensor(b3_np)
+                b4_t = torch.tensor(b4_np)
+
+                _, tan_o1 = torch.func.jvp(
+                    lambda y: cholesky_append(l_t, b2_t, y)[0],
+                    (torch.tensor(d_o1),),
+                    (torch.tensor(dd_o1_jvp),),
+                )
+                assert torch.isfinite(tan_o1).all()
+                np.testing.assert_allclose(to_host_array(tan_o1)[1:, 1:], exp_o1_jvp, rtol=1e-6)
 
                 d_o1_req = torch.tensor(d_o1, requires_grad=True)
                 out_o1, code_o1 = cholesky_append(l_t, b2_t, d_o1_req)
                 assert int(code_o1) == 0
-                (cot_o1_got,) = torch.autograd.grad(
-                    out_o1, d_o1_req, grad_outputs=torch.tensor(cot_o1)
+                (cot_o1_t,) = torch.autograd.grad(
+                    out_o1, d_o1_req, grad_outputs=torch.tensor(cot_o1_tiny)
                 )
-                assert torch.isfinite(cot_o1_got).all()
-                np.testing.assert_allclose(cot_o1_got[0, 0].item(), exp_o1_00, rtol=1e-6)
+                assert torch.isfinite(cot_o1_t).all()
+                np.testing.assert_allclose(cot_o1_t[0, 0].item(), tiny, rtol=1e-6, atol=0.0)
+
+                _, tan_t2 = torch.func.jvp(
+                    lambda y: cholesky_append(l_t, b2_t, y)[0],
+                    (torch.tensor(d_t2),),
+                    (torch.tensor(dd_t2),),
+                )
+                assert torch.isfinite(tan_t2).all()
+                np.testing.assert_allclose(
+                    to_host_array(tan_t2)[2, 1:], exp_t2_row1, rtol=1e-6, atol=0.0
+                )
+
+                _, tan_op2 = torch.func.jvp(
+                    lambda y: cholesky_append(l_t, b2_t, y)[0],
+                    (torch.tensor(d_op2),),
+                    (torch.tensor(dd_op2),),
+                )
+                assert torch.isfinite(tan_op2).all()
+                np.testing.assert_allclose(to_host_array(tan_op2)[1:, 1:], exp_op2, rtol=1e-6)
 
                 for d_pad in (d_pad_o2, d_pad_diag):
                     val_p, tan_p = torch.func.jvp(
@@ -2140,14 +2235,30 @@ def test_append_cholesky_r7_associativity_and_k3_mirror(autodiff_backend):
                     )
                     assert torch.isfinite(val_p).all() and torch.isfinite(tan_p).all()
 
+                _, tan_k3_poison = torch.func.jvp(
+                    lambda y: cholesky_append(l_t, b3_t, y)[0],
+                    (torch.tensor(d_k3),),
+                    (torch.tensor(dd_pad),),
+                )
+                np.testing.assert_allclose(tan_k3_poison[2, 2].item(), 0.0, atol=0.0)
+
                 d_k3_req = torch.tensor(d_k3, requires_grad=True)
                 out_k3, code_k3 = cholesky_append(l_t, b3_t, d_k3_req)
                 assert int(code_k3) == 0
                 (cot_k3_got,) = torch.autograd.grad(
                     out_k3, d_k3_req, grad_outputs=torch.tensor(cot_k3)
                 )
-                assert torch.isfinite(cot_k3_got).all()
                 np.testing.assert_allclose(cot_k3_got[0, 1].item(), exp_k3_vjp, rtol=1e-6)
+                d_k3_req2 = torch.tensor(d_k3, requires_grad=True)
+                out_k3_2, code_k3_2 = cholesky_append(l_t, b3_t, d_k3_req2)
+                assert int(code_k3_2) == 0
+                (cot_k3_safe,) = torch.autograd.grad(
+                    out_k3_2, d_k3_req2, grad_outputs=torch.tensor(dtype(0.125) * cot_k3)
+                )
+                assert torch.isfinite(cot_k3_safe).all()
+                np.testing.assert_allclose(
+                    cot_k3_safe[0, 1].item(), dtype(0.125) * exp_k3_vjp, rtol=1e-6
+                )
 
                 _, tan_k3_tiny = torch.func.jvp(
                     lambda y: cholesky_append(l_t, b3_t, y)[0],
@@ -2174,3 +2285,11 @@ def test_append_cholesky_r7_associativity_and_k3_mirror(autodiff_backend):
                 )
                 assert torch.isfinite(tan_p2).all()
                 np.testing.assert_allclose(tan_p2[3, 2].item(), exp_p2, rtol=1e-6, atol=0.0)
+
+                _, tan_k4 = torch.func.jvp(
+                    lambda y: cholesky_append(l_t, b4_t, y)[0],
+                    (torch.tensor(d_k4),),
+                    (torch.tensor(dd_k4),),
+                )
+                tan_k4_ls = to_host_array(tan_k4)[1:, 1:]
+                np.testing.assert_allclose(tan_k4_ls[1:, 1], np.zeros(3, dtype=dtype), atol=0.0)
