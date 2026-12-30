@@ -530,8 +530,8 @@ def _cholesky_append(lower, b, d, *, rtol=None, backend):
         u_inv = k.solve_triangular(u_mat, eye_k, lower=True)
 
         kh_half = _adjoint(k, k_half)
-        h_diag_1 = k.matmul(u_inv, ds_diag[:, None] * kh_half)
-        h_diag_2 = k.matmul(u_inv, ds_diag[:, None] * kh_half)
+        h_diag_1 = k.matmul(u_inv * ds_diag[None, :], kh_half)
+        h_diag_2 = k.matmul(u_inv * ds_diag[None, :], kh_half)
         dls = k.tril(k.matmul(u_mat, k.tril(h_diag_1))) + k.tril(
             k.matmul(u_mat, k.tril(h_diag_2, k=-1))
         )
@@ -543,9 +543,12 @@ def _cholesky_append(lower, b, d, *, rtol=None, backend):
             z1 = k.matmul(u_inv, k.matmul(s_low, _adjoint(k, k_mat)))
             phi_off = k.tril(z1, k=-1) + k.diag(k.astype(k.real(k.diagonal(z1)), dtype=d.dtype))
             if width >= 3:
+                # Associate S_low @ strict_upper(U^{-H}) before K (and K^H first in VJP);
+                # note deep-extreme k >= 3 perturbations remain subject to two-factor IEEE range.
+                u_inv_sub = k.tril(u_inv, k=-1)
                 z2_block = k.matmul(
-                    k.matmul(k_mat[1:-1, 1:-1], s_low[1:-1, :-2]),
-                    _adjoint(k, u_inv[2:, :-2]),
+                    k_mat[1:-1, 1:-1],
+                    k.matmul(s_low[1:-1, :-2], _adjoint(k, u_inv_sub[2:, :-2])),
                 )
                 mirror_block = _adjoint(k, k.triu(z2_block))
                 top_zero = k.zeros((2, width), dtype=d.dtype, like=d)
