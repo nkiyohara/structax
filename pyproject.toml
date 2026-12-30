@@ -160,11 +160,17 @@ source_modules = ["structax.preconditioning"]
 forbidden_modules = ["structax.functions", "structax.structures"]
 
 [[tool.importlinter.contracts]]
+id = "certification"
 name = "Certification sits above the API and below the domains"
 type = "layers"
+# Parentheses allow partial packages in the import controls. Every present
+# module participates, and test_layers exercises the full graph and both edges.
 layers = [
-    "structax.sparsity : structax.randomized : structax.factor_updates : structax._domain : structax.distributions : structax.curvature : structax.implicit : structax.riccati : structax.state_space : structax.scaling : structax.interop",
-    "structax.certification",
+    """(structax.sparsity) : (structax.randomized) : (structax.factor_updates) :
+       (structax._domain) : (structax.distributions) : (structax.curvature) :
+       (structax.implicit) : (structax.riccati) : (structax.state_space) :
+       (structax.scaling) : structax.interop""",
+    "(structax.certification)",
     "structax.api",
 ]
 

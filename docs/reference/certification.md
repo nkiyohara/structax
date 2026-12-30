@@ -8,8 +8,8 @@ import numpy as np
 import structax as stx
 
 with stx.use_backend("numpy"):
-    a = stx.diag(np.array([2., 3.])) + stx.low_rank(np.ones((2, 1)))
-    q = stx.solve(a, np.array([1., 2.]))
+    a = stx.diag(np.array([2.0, 3.0])) + stx.low_rank(np.ones((2, 1)))
+    q = stx.solve(a, np.array([1.0, 2.0]))
     result = stx.results(q)
     report = stx.certify(q, result, rtol=1e-12)
 
