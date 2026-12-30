@@ -6,6 +6,7 @@ import sys
 from dataclasses import replace
 from fractions import Fraction
 
+import jax
 import numpy as np
 import pytest
 from support.arrays import to_host_array
@@ -188,6 +189,135 @@ def test_invalid_coefficient_even_with_a_promise(bad):
     q = stx.solve(stx.diag(np.array([bad, 1.0]), stx.positive_definite), np.zeros(2))
     report = stx.certify(q, _result(np.zeros(2)))
     assert report.level is UNRESOLVED and report.reason
+
+
+@pytest.mark.parametrize("n,shift", [(30, 0), (6, 100)])
+def test_pd_declaration_does_not_require_diagonal_dominance(n, shift):
+    x = np.linspace(0, 1, n)
+    k = np.exp(-((x[:, None] - x) ** 2)) + 1e-6 * np.eye(n)
+    b = np.arange(1.0, n + 1)
+    with stx.use_backend("numpy"):
+        op = stx.dense(k, stx.positive_definite)
+        if shift:
+            # A declaration alone gives no stability bound for the unshifted solve.
+            assert not stx.certify(stx.solve(op, b), _result(np.linalg.solve(k, b))).certified
+            q = stx.solve(op + shift * stx.identity(n), b)
+        else:
+            q = stx.apply(op, b)
+        r = stx.results(q)
+        matrix = _rational(k) + shift * np.eye(n, dtype=int)
+        _oracle(stx.certify(q, r), matrix, b, r.value, solve=bool(shift))
+
+
+@pytest.mark.parametrize(
+    "matrix",
+    [
+        [[1.0, 0.5], [0.0, 1.0]],
+        [[0.0, 0.0], [0.0, 1.0]],
+        [[1.0, 2.0], [2.0, 1.0]],
+    ],
+)
+def test_contradicted_pd_action(matrix):
+    a, b = np.array(matrix), np.ones(2)
+    with stx.use_backend("numpy"):
+        q = stx.dense(a, stx.positive_definite) @ b
+        assert stx.certify(q, _result(a @ b)).level is UNRESOLVED
+
+
+@pytest.mark.parametrize("sign,scale", [(-1, 1.0), (1, -1.0), (1, 0.0), (-1, 2.0), (1, 2.0)])
+def test_pd_declaration_on_inverse_and_scaled_inverse(sign, scale):
+    d = np.array([2.0, 3.0])
+    with stx.use_backend("numpy"):
+        a = stx.dense(-np.diag(d)) if sign < 0 else stx.diag(d)
+        op = stx.inv(a)
+        if scale != 1:
+            op = scale * op
+        r = _result(np.full(2, sign * scale))
+        assert stx.certify(op @ d, r).certified
+        q = stx.assume(op, stx.positive_definite) @ d
+        expected = BOUND if sign > 0 and scale > 0 else UNRESOLVED
+        assert stx.certify(q, r).level is expected
+
+
+def test_pd_contradictions_in_composites():
+    with stx.use_backend("numpy"):
+        d = stx.diag(np.array([-2.0, 3.0]))
+        b = np.ones(2)
+        for op in (stx.block_diag(d, d), d + stx.identity(2)):
+            x = np.tile(b, op.shape[0] // 2)
+            r = stx.results(op @ x)
+            assert stx.certify(op @ x, r).certified
+            assert not stx.certify(stx.assume(op, stx.positive_definite) @ x, r).certified
+
+
+@pytest.mark.parametrize("field", ["residual", "forward"])
+def test_diagnostic_evidence_cannot_satisfy_bound(field):
+    q = stx.diag(np.ones(2)) @ np.ones(2)
+    report = stx.certify(q, _result(np.ones(2)))
+    assert report.certified
+    col = report.columns[0]
+    diagnostic = replace(getattr(col, field), tcb_tier=TcbTier.DIAGNOSTIC)
+    col = replace(col, **{field: diagnostic})
+    report = replace(report, columns=(col,))
+    assert col.level is report.level is stx.CertificationLevel.DIAGNOSTIC
+    assert not report.certified
+
+
+@pytest.mark.parametrize("rhs_dtype", [np.float32, np.float64])
+def test_stored_numpy_precision_outside_backend_context(jax_x64_disabled, rhs_dtype):
+    with stx.use_backend("numpy"):
+        q = stx.solve(stx.diag(np.array([2.0, 3.0])), np.ones(2, dtype=rhs_dtype))
+        r = stx.results(q)
+        expected = stx.certify(q, r)
+        assert expected.certified and r.value.dtype == np.float64
+    assert stx.certify(q, r) == expected
+    assert not stx.certify(q, replace(r, value=r.value.astype(np.float32))).certified
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("transform", ["grad", "vmap"])
+def test_torch_transforms_refuse_traced_storage(transform):
+    torch = pytest.importorskip("torch")
+    with stx.use_backend("torch"):
+        b = torch.ones(2, dtype=torch.float64)
+        r = _result(np.ones(2))
+
+        def evaluate(d):
+            report = stx.certify(stx.diag(d) @ b, r)
+            assert report.level is UNRESOLVED and report.reason
+            return d.sum()
+
+        if transform == "grad":
+            torch.func.grad(evaluate)(b)
+        else:
+            torch.func.vmap(evaluate)(b[None, :])
+
+
+def test_jax_host_conversion_keeps_original_words_and_rejects_native_downcast():
+    b = np.ones(2)
+    d = b + 2.0**-30
+    with jax.enable_x64(False), stx.use_backend("jax"):
+        q = stx.diag(d) @ b
+        r = stx.results(q)
+        assert r.value.dtype == np.float32
+        report = stx.certify(q, r)
+        assert report.certified and report.columns[0].residual.lower > 0
+    assert stx.certify(q, r) == report
+    native = stx.diag(jax.device_put(d)) @ b
+    assert not stx.certify(native, r).certified
+
+
+def test_jax_tracing_refuses_nonconcrete_values():
+    q = stx.diag(np.ones(2)) @ np.ones(2)
+    r = _result(np.ones(2))
+
+    @jax.jit
+    def evaluate(value):
+        report = stx.certify(q, replace(r, value=value))
+        assert report.level is UNRESOLVED and report.reason
+        return value
+
+    evaluate(r.value)
 
 
 def test_reject_malformed_unsupported_and_failed():

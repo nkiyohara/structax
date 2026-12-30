@@ -11,7 +11,7 @@ from operator import mul
 
 import numpy as np
 
-from ..backends import host_array
+from ..backends import host_array, native_backend_of
 from ..operators import (
     Banded,
     BlockDiagonal,
@@ -36,18 +36,35 @@ _ZERO = Dyadic(0, 0)
 _ONE = Dyadic(1, 0)
 
 
+def concrete(value: object) -> np.ndarray:
+    """Read concrete storage. Transformed tensors may have no accessible data."""
+    if not native_backend_of(value).is_concrete(value):
+        raise ValueError("Certification requires concrete array storage")
+    try:
+        return host_array(value)
+    except RuntimeError as error:
+        raise ValueError("Certification requires concrete array storage") from error
+
+
 @dataclass
 class Work:
     """Charge storage and vector operations before allocating or iterating."""
 
     remaining: int
     matrices: dict[int, tuple[Vector, ...]] = field(default_factory=dict)
+    dtypes: set[np.dtype | str | None] = field(default_factory=set)
+
+    def entries(self, storage: object) -> np.ndarray:
+        """Record the physical precision of coefficients as they are read."""
+        array = concrete(storage)
+        self.dtypes.add(array.dtype)
+        return array
 
     def matrix(self, storage: object) -> tuple["Vector", ...]:
         # An adjoint pair in a Gram must read exactly the same numbers.
         key = id(storage)
         if key not in self.matrices:
-            array = host_array(storage)
+            array = self.entries(storage)
             self.spend(array.size)
             self.matrices[key] = tuple(map(decode, array))
         return self.matrices[key]
@@ -89,14 +106,14 @@ def _entries(op: Operator, work: Work) -> Iterable[tuple[int, int, Dyadic]]:
                 yield i, j, value
     elif type(op) is Banded:
         for offset, band in zip(op.offsets, op.bands, strict=True):
-            array = host_array(band)
+            array = work.entries(band)
             work.spend(array.size)
             for j, value in enumerate(decode(array)):
                 yield j + max(-offset, 0), j + max(offset, 0), value
     elif type(op) is Sparse:
-        values = host_array(op.values)
+        values = work.entries(op.values)
         work.spend(values.size)
-        rows, cols = host_array(op.rows), host_array(op.cols)
+        rows, cols = concrete(op.rows), concrete(op.cols)
         if rows.dtype.kind not in "iu" or cols.dtype.kind not in "iu":
             raise ValueError("Expected integer coordinates")
         yield from zip(rows.tolist(), cols.tolist(), decode(values), strict=True)
@@ -104,12 +121,16 @@ def _entries(op: Operator, work: Work) -> Iterable[tuple[int, int, Dyadic]]:
         raise ValueError(f"Unsupported operator {type(op).__name__}")
 
 
-def _leaf(op: Operator, work: Work) -> Action:
+def _leaf(op: Operator, work: Work, declared_pd: bool) -> Action:
     m, n = map(int, op.shape)
+    if type(op) is Identity or type(op) is Zero:
+        work.dtypes.add(op.scalar_type)
     if type(op) is Identity:
         return Action(m, n, lambda x: x, _ONE, _ONE, _ONE, True)
     if type(op) is Diagonal:
-        diagonal = decode(host_array(op.values))
+        diagonal = decode(work.entries(op.values))
+        if declared_pd and min(diagonal).man <= 0:
+            raise ValueError("Positive definiteness contradicts the diagonal")
 
         def scale(x: Vector) -> Vector:
             work.spend(n)
@@ -137,6 +158,14 @@ def _leaf(op: Operator, work: Work) -> Action:
     symmetric = m == n and all(
         rows[j].get(i, _ZERO) == value for i, row in enumerate(rows) for j, value in row.items()
     )
+    if declared_pd:
+        # Necessary conditions only. Passing them adds no stability evidence.
+        if not symmetric or any(row.get(i, _ZERO).man <= 0 for i, row in enumerate(rows)):
+            raise ValueError("Positive definiteness contradicts the matrix entries")
+        for i, row in enumerate(rows):
+            for j, value in row.items():
+                if i < j and row[i] * rows[j][j] <= value * value:
+                    raise ValueError("Positive definiteness contradicts a principal minor")
     singular, coercivity = _ZERO, -norm
     if m == n:
         margins = []
@@ -156,18 +185,19 @@ def _leaf(op: Operator, work: Work) -> Action:
     return Action(m, n, apply, norm, singular, coercivity, symmetric)
 
 
-def weight(value: object) -> Dyadic:
+def weight(value: object, work: Work) -> Dyadic:
     if type(value) is PositiveScalar:
-        scalar = weight(value.value)
+        scalar = weight(value.value, work)
         if scalar.man <= 0:
             raise ValueError("Expected a positive weight")
         return scalar
-    return Dyadic.of(value if type(value) is int else host_array(value)[()])
+    # Python literals are weak and contribute no width to the action dtype.
+    return Dyadic.of(value if type(value) in (int, float) else work.entries(value)[()])
 
 
 def _sum(op: Sum, work: Work) -> Action:
     terms = tuple(read(t, work) for t in op.terms)
-    weights = tuple(weight(w) for w in op.weights)
+    weights = tuple(weight(w, work) for w in op.weights)
     parts = tuple(zip(terms, weights, strict=True))
     m, n = map(int, op.shape)
     if any((a.rows, a.cols) != (m, n) for a in terms):
@@ -214,9 +244,13 @@ def _kron(a: Action, b: Action, work: Work) -> Action:
     )
 
 
-def _compose(op: Product | Kronecker | BlockDiagonal, work: Work, inverse: bool) -> Action:
+def _compose(
+    op: Product | Kronecker | BlockDiagonal, work: Work, inverse: bool, declared_pd: bool
+) -> Action:
     children = op.blocks if isinstance(op, BlockDiagonal) else op.factors
-    parts = tuple(read(t, work, inverse=inverse) for t in children)
+    # The declaration applies to every diagonal block, but not to individual factors.
+    block_pd = declared_pd and type(op) is BlockDiagonal
+    parts = tuple(read(t, work, inverse=inverse, declared_pd=block_pd) for t in children)
     if type(op) is Kronecker:
         return reduce(lambda a, b: _kron(a, b, work), parts)
     m, n = map(int, op.shape)
@@ -265,22 +299,32 @@ def _compose(op: Product | Kronecker | BlockDiagonal, work: Work, inverse: bool)
     return Action(m, n, product, norm, singular, singular if gram else -norm, gram)
 
 
-def read(op: Operator, work: Work, *, inverse: bool = False) -> Action:
+def read(op: Operator, work: Work, *, inverse: bool = False, declared_pd: bool = False) -> Action:
     """Undo only structural inverse distribution, without rounding a reciprocal."""
     m, n = map(int, op.shape)
-    if min(m, n) <= 0 or (inverse and m != n):
+    declared_pd = declared_pd or positive_definite in op.properties
+    if min(m, n) <= 0 or ((inverse or declared_pd) and m != n):
         raise ValueError("Invalid operator dimensions")
     if inverse and type(op) is Inverse:
-        return read(op.operand, work)
+        # A and its inverse are positive definite together.
+        return read(op.operand, work, declared_pd=declared_pd)
     work.spend(m + n)
     if type(op) is Product or type(op) is Kronecker or type(op) is BlockDiagonal:
-        result = _compose(op, work, inverse)
+        result = _compose(op, work, inverse, declared_pd)
     elif inverse and type(op) is not Identity:
         raise ValueError("Unsupported inverse composition")
     elif type(op) is Sum:
         result = _sum(op, work)
     else:
-        result = _leaf(op, work)
-    if positive_definite in op.properties and not (result.symmetric and result.coercivity.man > 0):
-        raise ValueError("Positive definiteness could not be established")
+        return _leaf(op, work, declared_pd)
+    if declared_pd and type(op) is not BlockDiagonal and result.coercivity.man <= 0:
+        # Probe the composite diagonal without forming the matrix. A lower bound
+        # of zero or less on the symmetric part is not itself a contradiction.
+        basis = [_ZERO] * n
+        for i in range(n):
+            work.spend(n)
+            basis[i] = _ONE
+            if result.apply(tuple(basis))[i].man <= 0:
+                raise ValueError("Positive definiteness contradicts the diagonal")
+            basis[i] = _ZERO
     return result

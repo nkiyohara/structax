@@ -6,11 +6,13 @@ from typing import Any
 
 import numpy as np
 
-from ..backends import host_array
+from ..backends import is_device_array, native_backend_of, working_dtype
+from ..fields import array_leaves
 from ..operators import Inverse, Sum, operators_in
-from ..queries import Apply, Query, action_dtype
+from ..properties import positive_definite
+from ..queries import Apply, Query
 from ..result import Result, Status
-from .actions import Action, Work, decode, read, weight
+from .actions import Action, Work, concrete, decode, read, weight
 from .dyadic import Dyadic, encloses, quotient, root, squares
 from .enclosures import Enclosure
 from .guarantees import TcbTier
@@ -20,6 +22,7 @@ class CertificationLevel(StrEnum):
     """Only BOUND establishes an absolute error enclosure for the answer."""
 
     UNRESOLVED = "unresolved"
+    DIAGNOSTIC = "diagnostic"
     BOUND = "bound"
 
 
@@ -36,6 +39,8 @@ class ColumnCertification:
     def level(self) -> CertificationLevel:
         if self.reason is not None or self.forward is None or self.residual is None:
             return CertificationLevel.UNRESOLVED
+        if not self.residual.tcb_tier.verified or not self.forward.tcb_tier.verified:
+            return CertificationLevel.DIAGNOSTIC
         return CertificationLevel.BOUND
 
 
@@ -57,13 +62,14 @@ class Certification:
 
     @property
     def level(self) -> CertificationLevel:
-        if (
-            self.reason is None
-            and self.columns
-            and all(c.level is CertificationLevel.BOUND for c in self.columns)
-        ):
-            return CertificationLevel.BOUND
-        return CertificationLevel.UNRESOLVED
+        if self.reason is not None or not self.columns:
+            return CertificationLevel.UNRESOLVED
+        levels = {column.level for column in self.columns}
+        if CertificationLevel.UNRESOLVED in levels:
+            return CertificationLevel.UNRESOLVED
+        if CertificationLevel.DIAGNOSTIC in levels:
+            return CertificationLevel.DIAGNOSTIC
+        return CertificationLevel.BOUND
 
     def __reduce__(self):
         raise TypeError("Recheck the query and result to obtain numerical evidence")
@@ -74,6 +80,25 @@ def _within(square: Dyadic, reference: Dyadic, rtol: Dyadic, atol: Dyadic) -> bo
     relative = rtol * rtol * reference
     excess = square - atol * atol - relative
     return excess.man <= 0 or excess * excess <= Dyadic(4, 0) * atol * atol * relative
+
+
+def _host_conversion(query: Apply, result: Result[Any]) -> bool:
+    """Some runtimes bind host doubles to single-precision input slots.
+
+    A native double input rules out that conversion. Check the residual against
+    the original host words even when execution used lower precision.
+    """
+    runtime = native_backend_of(result.value)
+    if runtime is not native_backend_of(result.status):
+        return False
+    if any(
+        is_device_array(x) and x.dtype == np.float64
+        for x in array_leaves((query.operator, query.vector))
+    ):
+        return False
+    # Use the execution binding contract without transferring any input values.
+    bound = runtime.bind_host_input(np.empty(0, dtype=np.float64), np.dtype(np.float32))
+    return bound.dtype == np.float32
 
 
 def _column(
@@ -140,11 +165,11 @@ def certify(
     work = Work(max_work)
     try:
         op = query.operator
-        b, y, status = map(host_array, (query.vector, result.value, result.status))
+        b, y, status = map(concrete, (query.vector, result.value, result.status))
         if b.ndim not in (1, 2) or not b.size or b.shape[0] != op.shape[1]:
             raise ValueError("Invalid RHS shape")
-        if y.shape != (op.shape[0], *b.shape[1:]) or y.dtype != action_dtype(op, query.vector):
-            raise ValueError("Result shape or dtype disagrees with the query")
+        if y.shape != (op.shape[0], *b.shape[1:]):
+            raise ValueError("Result shape disagrees with the query")
         axes = () if b.ndim == 1 else ("column",)
         if (
             status.dtype.kind not in "iu"
@@ -160,11 +185,19 @@ def certify(
                 solve = True
                 break
         scale = Dyadic(1, 0)
+        declared_pd = positive_definite in op.properties
         if solve and type(op) is Sum and len(op.terms) == len(op.weights) == 1:
             # w A⁻¹ b solves A y = w b. Never round 1/w to reconstruct A.
-            scale = weight(op.weights[0])
+            scale = weight(op.weights[0], work)
+            if declared_pd and scale.man <= 0:
+                raise ValueError("A declared positive definite inverse needs a positive scale")
             op = op.terms[0]
-        action = read(op, work, inverse=solve)
+        action = read(op, work, inverse=solve, declared_pd=declared_pd)
+        expected = working_dtype(b.dtype, *work.dtypes)
+        if y.dtype != expected and not (
+            expected == np.float64 and y.dtype == np.float32 and _host_conversion(query, result)
+        ):
+            raise ValueError("Result dtype disagrees with the query")
         if solve and action.singular.man <= 0:
             raise ValueError("No positive stability bound for this solve")
     except (ValueError, TypeError, IndexError, ArithmeticError, RecursionError) as error:

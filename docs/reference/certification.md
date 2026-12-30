@@ -21,6 +21,9 @@ assert column.forward.upper < 1e-12
 ## Reading a report
 
 `report.certified` means every column has level `CertificationLevel.BOUND`.
+Both the residual and forward enclosures must have a verified trust tier.
+An unverified enclosure gives the column level `DIAGNOSTIC` and cannot
+satisfy a bound requirement.
 A global refusal has level `UNRESOLVED`, a `reason` and no columns. When
 only some columns fail, inspect each column's `level` and `reason`. A refused
 column has no `residual` or `forward` enclosure. Certification leaves the
@@ -45,7 +48,12 @@ with a `fractions.Fraction`.
 Use real float32 or float64 vectors or column matrices with an unbatched
 `stx.solve` or `stx.apply` query. NumPy, JAX and PyTorch arrays are read on
 the host, including device results from iterative solvers. Call outside
-JIT, tracing and differentiation. Keep inputs fixed during the check.
+JIT, tracing and differentiation. Inaccessible traced storage gives
+`UNRESOLVED`. The expected output precision comes from the stored query
+arrays, so a change in backend context leaves it unchanged.
+When JAX converts host float64 inputs to float32, the check still uses
+the original float64 values for the residual.
+Keep inputs fixed during the check.
 The report describes the supplied numbers. It cannot authenticate their
 origin or establish a program proof. Recheck after changing any array.
 
@@ -61,6 +69,13 @@ coercive sums and shared dense Gram factors. These tests are sufficient.
 Even an invertible matrix can be unresolved. No solver convergence flag or
 declared property supplies missing stability. Each column also requires
 `Status.OK`, finite inputs and output, and the correct output shape and dtype.
+
+For a positive definite declaration, the checker rejects contradictions
+such as asymmetric leaf entries or a nonpositive diagonal. These checks
+also apply through inversion. A declared positive definite scaled inverse
+requires a positive scale. Passing these checks does not establish positive
+definiteness. An action can still be bounded when the diagonal margins
+are inconclusive, and a shift can establish stability for a solve.
 
 `max_work` defaults to $2^{21}$. It limits the combined cost of traversing
 operator dimensions, reading storage and evaluating vector actions across
