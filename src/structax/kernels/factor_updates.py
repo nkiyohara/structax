@@ -515,25 +515,48 @@ def _cholesky_append(lower, b, d, *, rtol=None, backend):
             dwh = k.zeros((width, 0), dtype=d.dtype, like=d)
             ds = dd
 
-        # Factor L_S = U @ diag(diag(L_S)) with unit-lower U so the left diagonal
-        # cancels in L_S @ Phi(L_S^{-1} dS_herm L_S^{-H}) = U @ Phi_2(U^{-1} dS_herm (2 L_S)^{-H}).
-        # Forming K = (2 L_S)^{-1} and U^{-1} explicitly avoids L_S^{-2}, cancels
-        # off-diagonal pivot ratios in both JVP and VJP, keeps every factor live
-        # for exact 2nd-order derivatives/HVPs, and uses no k.ldexp on tangents.
-        ds_diag = k.real(k.diagonal(ds))
-        ds_off = 0.5 * ds + 0.5 * _adjoint(k, ds)
-        ds_herm = (
-            k.tril(ds_off, k=-1) + k.triu(ds_off, k=1) + k.diag(k.astype(ds_diag, dtype=d.dtype))
-        )
+        # Decompose dS_herm = S_diag + S_low + S_low^H with L_S = U @ diag(diag(L_S)),
+        # K = L_S^{-1}, K_half = (2 L_S)^{-1}, and U_inv = U^{-1}:
+        #   - S_diag piece: U @ tril(H) + U @ tril(H, -1) with H = U^{-1} (S_diag K_half^H),
+        #     kept as two separate paths so neither JVP forms 2 * H_low nor VJP doubles G_low.
+        #   - S_low + S_low^H piece (k >= 2): Z_1 = U^{-1} (S_low K^H) gives Re(diag(Z_1))
+        #     + tril(Z_1, -1) without upper-triangle dS_mp * K_pp products or 1/2-then-2
+        #     cancellation; for k >= 3, Z_2 = (K S_low) U^{-H} gives the exact Hermitian
+        #     mirror tril(Z_2^H, -1) without forming ls_diag[i] / ls_diag[j] ratios.
+        ds_diag = k.astype(k.real(k.diagonal(ds)), dtype=d.dtype)
         ls_diag = k.real(k.diagonal(ls_blk))
-        k_mat = k.solve_triangular(ls_blk + ls_blk, eye_k, lower=True)
+        k_half = k.solve_triangular(ls_blk + ls_blk, eye_k, lower=True)
         u_mat = k.tril(ls_blk / ls_diag[None, :], k=-1) + eye_k
         u_inv = k.solve_triangular(u_mat, eye_k, lower=True)
-        a_mat = k.matmul(ds_herm, _adjoint(k, k_mat))
-        b_mat = k.matmul(u_inv, a_mat)
-        lower_b = k.tril(b_mat, k=-1)
-        phi = lower_b + lower_b + k.diag(k.astype(k.real(k.diagonal(b_mat)), dtype=d.dtype))
-        dls = k.tril(k.matmul(u_mat, phi))
+
+        kh_half = _adjoint(k, k_half)
+        h_diag_1 = k.matmul(u_inv, ds_diag[:, None] * kh_half)
+        h_diag_2 = k.matmul(u_inv, ds_diag[:, None] * kh_half)
+        dls = k.tril(k.matmul(u_mat, k.tril(h_diag_1))) + k.tril(
+            k.matmul(u_mat, k.tril(h_diag_2, k=-1))
+        )
+
+        if width >= 2:
+            ds_off = 0.5 * ds + 0.5 * _adjoint(k, ds)
+            s_low = k.tril(ds_off, k=-1)
+            k_mat = k.solve_triangular(ls_blk, eye_k, lower=True)
+            z1 = k.matmul(u_inv, k.matmul(s_low, _adjoint(k, k_mat)))
+            phi_off = k.tril(z1, k=-1) + k.diag(k.astype(k.real(k.diagonal(z1)), dtype=d.dtype))
+            if width >= 3:
+                z2_block = k.matmul(
+                    k.matmul(k_mat[1:-1, 1:-1], s_low[1:-1, :-2]),
+                    _adjoint(k, u_inv[2:, :-2]),
+                )
+                mirror_block = _adjoint(k, k.triu(z2_block))
+                top_zero = k.zeros((2, width), dtype=d.dtype, like=d)
+                left_zero = k.zeros((width - 2, 1), dtype=d.dtype, like=d)
+                right_zero = k.zeros((width - 2, 1), dtype=d.dtype, like=d)
+                mirror = k.concatenate(
+                    (top_zero, k.concatenate((left_zero, mirror_block, right_zero), axis=1)),
+                    axis=0,
+                )
+                phi_off = phi_off + mirror
+            dls = dls + k.tril(k.matmul(u_mat, phi_off))
         if n:
             top = k.concatenate((dl, k.zeros((n, width), dtype=lower.dtype, like=lower)), axis=1)
             bottom = k.concatenate((dwh, dls), axis=1)

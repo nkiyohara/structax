@@ -1880,3 +1880,130 @@ def test_append_cholesky_offdiag_near_fmax_and_tiny_jvp_vjp(autodiff_backend):
                 )
                 assert torch.isfinite(val3).all() and torch.isfinite(tan3).all()
                 np.testing.assert_allclose(tan3[2, 2].item(), -two_tiny, rtol=1e-6, atol=0.0)
+
+
+def test_append_cholesky_r6_factor2_and_upper_triangle_jvp_vjp(autodiff_backend):
+    """Verify all 5 R6 controls (C1-C3 factor-of-2 & O1-O2 upper-triangle K^H) across f32/f64."""
+    for dtype in (np.float32, np.float64):
+        fmax = float(np.finfo(dtype).max)
+        tiny = float(np.finfo(dtype).tiny)
+        l_np = np.ones((1, 1), dtype=dtype)
+        b_np = np.zeros((1, 2), dtype=dtype)
+
+        # C1: D = [[1, 1], [1, 5]] / 16, dD = diag(0.375 * F, 0) -> F * [[0.75, 0], [-0.75, 0.375]].
+        d_c1 = np.array([[1.0, 1.0], [1.0, 5.0]], dtype=dtype) / dtype(16.0)
+        dd_c1 = np.diag([dtype(0.375 * fmax), dtype(0.0)])
+        exp_c1 = np.array(
+            [[dtype(0.75 * fmax), dtype(0.0)], [dtype(-0.75 * fmax), dtype(0.375 * fmax)]],
+            dtype=dtype,
+        )
+
+        # C2: D = I_2, root cotangent G[1, 0] = 0.75 * F -> symmetric 0.375 * F off-diagonal.
+        d_c2 = np.eye(2, dtype=dtype)
+        cot_c2 = np.zeros((3, 3), dtype=dtype)
+        cot_c2[2, 1] = dtype(0.75 * fmax)
+        exp_c2 = np.array(
+            [[dtype(0.0), dtype(0.375 * fmax)], [dtype(0.375 * fmax), dtype(0.0)]], dtype=dtype
+        )
+
+        # C3: D = 4 * I_2, symmetric dD off-diagonal = 2 * tiny -> tiny at [1, 0].
+        d_c3 = dtype(4.0) * np.eye(2, dtype=dtype)
+        dd_c3 = np.array([[0.0, 2.0 * tiny], [2.0 * tiny, 0.0]], dtype=dtype)
+        exp_c3 = dtype(tiny)
+
+        # O1: D = [[1, 8], [8, 320]], dD01 = 4*tiny (and 8*tiny, 16*tiny) -> -dD01 / 2 at [1, 1].
+        d_o1 = np.array([[1.0, 8.0], [8.0, 320.0]], dtype=dtype)
+        o1_cases = [(dtype(mult * tiny), dtype(-0.5 * mult * tiny)) for mult in (4.0, 8.0, 16.0)]
+
+        # O2: D = [[1, 1/32], [1/32, 5/1024]], dD01 = 0.375 * fmax -> -0.1875 * fmax at [1, 1].
+        d_o2 = np.array([[1.0, 1.0 / 32.0], [1.0 / 32.0, 5.0 / 1024.0]], dtype=dtype)
+        dd_o2 = np.array([[0.0, 0.375 * fmax], [0.375 * fmax, 0.0]], dtype=dtype)
+        exp_o2 = dtype(-0.1875 * fmax)
+
+        if autodiff_backend.name == "jax":
+            l_j = jnp.asarray(l_np)
+            b_j = jnp.asarray(b_np)
+
+            def _jvp(d_arg, dd_arg):
+                return jax.jit(
+                    lambda: jax.jvp(
+                        lambda x: cholesky_append(l_j, b_j, x)[0],
+                        (jnp.asarray(d_arg),),
+                        (jnp.asarray(dd_arg),),
+                    )
+                )()
+
+            val_c1, tan_c1 = _jvp(d_c1, dd_c1)
+            assert np.all(np.isfinite(to_host_array(val_c1)))
+            assert np.all(np.isfinite(to_host_array(tan_c1)))
+            np.testing.assert_allclose(to_host_array(tan_c1)[1:, 1:], exp_c1, rtol=1e-6)
+
+            def _vjp_c2(d_arg):
+                _, vjp_fun = jax.vjp(lambda x: cholesky_append(l_j, b_j, x)[0], d_arg)
+                return vjp_fun(jnp.asarray(cot_c2))[0]
+
+            cot_got = jax.jit(_vjp_c2)(jnp.asarray(d_c2))
+            assert np.all(np.isfinite(to_host_array(cot_got)))
+            np.testing.assert_allclose(to_host_array(cot_got), exp_c2, rtol=1e-6)
+
+            _, tan_c3 = _jvp(d_c3, dd_c3)
+            assert np.all(np.isfinite(to_host_array(tan_c3)))
+            np.testing.assert_allclose(to_host_array(tan_c3)[2, 1], exp_c3, rtol=1e-6, atol=0.0)
+
+            for dd01, exp_o1 in o1_cases:
+                dd_o1 = np.array([[0.0, dd01], [dd01, 0.0]], dtype=dtype)
+                _, tan_o1 = _jvp(d_o1, dd_o1)
+                assert np.all(np.isfinite(to_host_array(tan_o1)))
+                np.testing.assert_allclose(to_host_array(tan_o1)[2, 2], exp_o1, rtol=1e-6, atol=0.0)
+
+            _, tan_o2 = _jvp(d_o2, dd_o2)
+            assert np.all(np.isfinite(to_host_array(tan_o2)))
+            np.testing.assert_allclose(to_host_array(tan_o2)[2, 2], exp_o2, rtol=1e-6)
+        else:
+            torch = pytest.importorskip("torch")
+            with stx.use_backend("torch"):
+                l_t = torch.tensor(l_np)
+                b_t = torch.tensor(b_np)
+
+                val_c1, tan_c1 = torch.func.jvp(
+                    lambda x: cholesky_append(l_t, b_t, x)[0],
+                    (torch.tensor(d_c1),),
+                    (torch.tensor(dd_c1),),
+                )
+                assert torch.isfinite(val_c1).all() and torch.isfinite(tan_c1).all()
+                np.testing.assert_allclose(to_host_array(tan_c1)[1:, 1:], exp_c1, rtol=1e-6)
+
+                d_c2_req = torch.tensor(d_c2, requires_grad=True)
+                out_c2, code_c2 = cholesky_append(l_t, b_t, d_c2_req)
+                assert int(code_c2) == 0
+                (cot_got,) = torch.autograd.grad(
+                    out_c2, d_c2_req, grad_outputs=torch.tensor(cot_c2)
+                )
+                assert torch.isfinite(cot_got).all()
+                np.testing.assert_allclose(to_host_array(cot_got), exp_c2, rtol=1e-6)
+
+                _, tan_c3 = torch.func.jvp(
+                    lambda x: cholesky_append(l_t, b_t, x)[0],
+                    (torch.tensor(d_c3),),
+                    (torch.tensor(dd_c3),),
+                )
+                assert torch.isfinite(tan_c3).all()
+                np.testing.assert_allclose(tan_c3[2, 1].item(), exp_c3, rtol=1e-6, atol=0.0)
+
+                for dd01, exp_o1 in o1_cases:
+                    dd_o1 = np.array([[0.0, dd01], [dd01, 0.0]], dtype=dtype)
+                    _, tan_o1 = torch.func.jvp(
+                        lambda x: cholesky_append(l_t, b_t, x)[0],
+                        (torch.tensor(d_o1),),
+                        (torch.tensor(dd_o1),),
+                    )
+                    assert torch.isfinite(tan_o1).all()
+                    np.testing.assert_allclose(tan_o1[2, 2].item(), exp_o1, rtol=1e-6, atol=0.0)
+
+                _, tan_o2 = torch.func.jvp(
+                    lambda x: cholesky_append(l_t, b_t, x)[0],
+                    (torch.tensor(d_o2),),
+                    (torch.tensor(dd_o2),),
+                )
+                assert torch.isfinite(tan_o2).all()
+                np.testing.assert_allclose(tan_o2[2, 2].item(), exp_o2, rtol=1e-6)
