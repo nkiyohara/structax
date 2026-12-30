@@ -89,31 +89,33 @@ def relationalTarget (env : Environment) (outerFVars : Array Expr) (a : Name)
   checkPair u v <|> checkPair v u
 
 -- Only unconditional equations (or unconditional relational `Iff` graphs) whose
--- certified head covers every universally quantified binder establish a directed
--- bridge `equation\t<certified>\t<backing>`.
-partial def equations (type : Expr) : MetaM Unit := do
+-- certified head covers every enclosing universally quantified binder (including
+-- outer binders carried into `And` conjuncts) establish a directed bridge
+-- `equation\t<certified>\t<backing>`.
+partial def equations (type : Expr) (outer : Array Expr := #[]) : MetaM Unit := do
   let env ← getEnv
   Meta.withTransparency .all <| Meta.forallTelescopeReducing type fun xs e => do
     for x in xs do
       if ← Meta.isProp (← Meta.inferType x) then return
+    let all := outer ++ xs
     if e.isAppOfArity ``And 2 then
-      for part in e.getAppArgs do equations part
+      for part in e.getAppArgs do equations part all
     if e.isAppOfArity ``Eq 3 then
       let lhs := e.getAppArgs[1]!
       let rhs := e.getAppArgs[2]!
       if lhs != rhs then
         if let (some a, some b) := (lhs.getAppFn.constName?, rhs.getAppFn.constName?) then
           if a != b && coreDefinition env a && coreDefinition env b then
-            if coversAllBinders xs lhs then IO.println s!"equation\t{a}\t{b}"
-            if coversAllBinders xs rhs then IO.println s!"equation\t{b}\t{a}"
+            if coversAllBinders all lhs then IO.println s!"equation\t{a}\t{b}"
+            if coversAllBinders all rhs then IO.println s!"equation\t{b}\t{a}"
     if e.isAppOfArity ``Iff 2 then
       let lhs := e.getAppArgs[0]!
       let rhs := e.getAppArgs[1]!
       if lhs != rhs then
         for (pred, other) in #[(lhs, rhs), (rhs, lhs)] do
           if let some a := pred.getAppFn.constName? then
-            if coreDefinition env a && coversAllBinders xs pred then
-              if let some b := relationalTarget env xs a pred other then
+            if coreDefinition env a && coversAllBinders all pred then
+              if let some b := relationalTarget env all a pred other then
                 IO.println s!"equation\t{a}\t{b}"
               else if let some b := other.getAppFn.constName? then
                 if a != b && coreDefinition env b then

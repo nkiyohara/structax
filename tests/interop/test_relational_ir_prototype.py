@@ -687,21 +687,20 @@ def test_real_planner_programs_encode_and_reject_unsupported_shapes_cleanly():
         sw = stx.block([[stx.diag(dv3), stx.dense(b32)], [stx.dense(c23), stx.dense(d)]])
         kop = stx.kron(stx.dense(a), stx.dense(d))
         bd = stx.block_diag(stx.diag(np.array([2.0, -3.0])), stx.dense(d))
-        planner_progs = {
-            "mixed137": stx.plan(
-                (stx.apply(kop, rhs4), stx.apply(stx.inv(bd) @ kop, rhs4))
-            )._program,
-            "dense": stx.plan(stx.apply(stx.inv(stx.dense(a)), rhs2))._program,
-            "diagonal": stx.plan(
-                stx.apply(stx.inv(stx.diag(dv3)), rng.standard_normal((3, 2)))
-            )._program,
-            "block": stx.plan(stx.apply(stx.inv(blk), rhs4))._program,
-            "woodbury_on_block": stx.plan(stx.apply(stx.inv(wb), rhs4))._program,
-            "schur_by_woodbury": stx.plan(stx.apply(stx.inv(sw), rhs5))._program,
+        planner_plans = {
+            "mixed137": stx.plan((stx.apply(kop, rhs4), stx.apply(stx.inv(bd) @ kop, rhs4))),
+            "dense": stx.plan(stx.apply(stx.inv(stx.dense(a)), rhs2)),
+            "diagonal": stx.plan(stx.apply(stx.inv(stx.diag(dv3)), rng.standard_normal((3, 2)))),
+            "block": stx.plan(stx.apply(stx.inv(blk), rhs4)),
+            "woodbury_on_block": stx.plan(stx.apply(stx.inv(wb), rhs4)),
+            "schur_by_woodbury": stx.plan(stx.apply(stx.inv(sw), rhs5)),
         }
-        for name, prog in planner_progs.items():
-            tr = rel.encode_program(prog)
+        for name, pl in planner_plans.items():
+            tr = rel.encode_program(pl._program, layout=pl._layout)
             assert tr.ports, name
+            if pl._program.results[0].diagnostics:
+                with pytest.raises(Unsupported, match="Residual diagnostics require layout"):
+                    rel.encode_program(pl._program)
 
         # Unsupported shapes / ops / dtypes must raise Unsupported cleanly (never raw errors)
         bad_progs = [
@@ -1024,7 +1023,7 @@ def test_r3_residual_kept_records_and_zero_fold_controls():
             dp, tol_c, static=tuple((kk, -1.0 if kk == "value" else vv) for kk, vv in tol_c.static)
         )
         for bad_d, pat_d in (
-            (swap_bx, "Residual must bind solve/RHS"),
+            (swap_bx, "Residual must bind RHS|Residual diagnostics require layout"),
             (neg_tol, "Expected constant|Residual"),
         ):
             for lay in (None, d_plan._layout):
@@ -1065,7 +1064,7 @@ def test_r3_residual_kept_records_and_zero_fold_controls():
             stx.apply(stx.inv(blk_op), np.ones((4, 2))), limits=stx.Limits(max_dense_entries=8)
         )
         bp = blk_plan._program
-        assert rel.encode_program(bp).ports
+        assert rel.encode_program(bp, layout=blk_plan._layout).ports
         bp_where = _producer(bp, bp.results[0].value)
         bp_guarded = _producer(bp, bp_where.inputs[1])
         concat = _producer(bp, _producer(bp, bp_guarded.inputs[0]).inputs[0])
@@ -1103,8 +1102,11 @@ def test_r3_residual_kept_records_and_zero_fold_controls():
             ),
         )
         for bad_b, pat_b in (
-            (blk_recomp, "Residual must read returned solve|returned solve register"),
-            (blk_pred_dt, "Constant missing dtype|Expected constant"),
+            (
+                blk_recomp,
+                "consistent reuse of a predicate operand|original operand|Residual",
+            ),
+            (blk_pred_dt, "Expected constant|Residual"),
         ):
             for lay in (None, blk_plan._layout):
                 with pytest.raises(Unsupported, match=pat_b):
@@ -1118,7 +1120,7 @@ def test_r3_residual_kept_records_and_zero_fold_controls():
             limits=stx.Limits(max_dense_entries=16),
         )
         wp = wb_plan._program
-        assert rel.encode_program(wp).ports
+        assert rel.encode_program(wp, layout=wb_plan._layout).ports
         w_rec, *w_other = wp.results
         w_bem = _only(wp, "backward_error_metrics")
         w_tol = _producer(wp, _only(wp, "le").inputs[1])
@@ -1152,17 +1154,17 @@ def test_r3_residual_kept_records_and_zero_fold_controls():
             (
                 "residual_input",
                 _edit(wp, w_bem, inputs=(w_bem.inputs[2], *w_bem.inputs[1:])),
-                "Bad residual reapplication|Residual",
+                "consistent reuse|Expected add|Bad residual|Residual",
             ),
             (
                 "recomputed",
                 _edit(wp_ext, w_act, inputs=(w_act.inputs[0], w_clone)),
-                "Residual must read returned solve|returned solve register",
+                "original operand|consistent reuse|Residual",
             ),
             (
                 "diagnostic",
                 replace(wp, results=(replace(w_rec, diagnostics=tuple(w_diags.items())), *w_other)),
-                "Bad backward_error_metrics",
+                "Bad backward_error_metrics|Residual",
             ),
             (
                 "sentinel",
@@ -1177,9 +1179,13 @@ def test_r3_residual_kept_records_and_zero_fold_controls():
             (
                 "pivot",
                 _edit(wp, w_gt, inputs=w_gt.inputs[::-1]),
-                "Expected mul|Expected gt|Expected abs|Expected max",
+                "Expected mul|Expected gt|Expected abs|Expected max|Residual",
             ),
-            ("columns", _edit(wp, w_all, static=(("axis", (1,)),)), "Expected all|final finite"),
+            (
+                "columns",
+                _edit(wp, w_all, static=(("axis", (1,)),)),
+                "Expected all|final finite|Residual",
+            ),
         ]
         for name, bad_w, pat_w in wb_muts:
             for lay in (None, wb_plan._layout):
@@ -1196,3 +1202,119 @@ def test_r3_residual_kept_records_and_zero_fold_controls():
     assert tuple(int(d) for d in _only(prog_z, "add").outputs[0].shape) == (3, 2)
     with pytest.raises(Unsupported, match="Zero-fold shape mismatch"):
         rel.encode_program(prog_z)
+
+
+def test_r4_residual_action_shipped_controls_and_eye_size():
+    """Critic & Opus R4: shipped block/Woodbury control dicts, dense ax/b attacks, eye_size."""
+    import importlib.util
+
+    def _load(rel_path: str):
+        spec = importlib.util.spec_from_file_location(Path(rel_path).stem, ROOT / rel_path)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    tbf = _load("tests/architecture/test_block_factorization_ir.py")
+    twb = _load("tests/architecture/test_woodbury_ir.py")
+
+    with stx.use_backend("numpy"):
+        # 1. All 16 shipped block controls (PYTHON_MUTATIONS + STATIC_MUTATIONS incl. eye_size)
+        p22, p33 = tbf._plan(2, 2), tbf._plan(3, 3)
+        assert rel.encode_program(p22._program, layout=p22._layout).ports
+        assert rel.encode_program(p33._program, layout=p33._layout).ports
+        block_patterns = {
+            "swapped_factor": "missing pivot check site",
+            "wrong_rows": "gather must read pivots_to_permutation",
+            "recomputed": "consistent reuse of a predicate operand|original operand",
+            "stale": "Unexpected or duplicate kept factor record",
+            "record_status": "Kept status mismatch",
+            "record_value": "Unexpected or duplicate kept factor record",
+            "guard_status": "guard preserving its value",
+            "eye_size": "eye shape mismatch",
+            "zeros_shape": "zeros shape mismatch",
+            "slice_float": "integer static size",
+            "axis_float": "Expected concatenate",
+            "axis_bool": "Expected concatenate",
+            "max_axis_float": "Expected max",
+            "max_axis_bool": "Expected max",
+            "all_axis_float": "Expected all",
+            "predicate_dtype": "Expected constant",
+        }
+        for pl, muts in ((p33, tbf.PYTHON_MUTATIONS), (p22, tbf.STATIC_MUTATIONS)):
+            for name, fn in muts.items():
+                with pytest.raises(Unsupported, match=block_patterns[name]):
+                    rel.encode_program(fn(pl._program), layout=pl._layout)
+
+        # 2. Shipped Woodbury _mutations (incl. residual U -> B and exchanged)
+        wplan = twb._plan()
+        wb_base = rel.encode_program(wplan._program, layout=wplan._layout)
+        wb_muts = dict(twb._mutations(wplan._program))
+        with pytest.raises(Unsupported, match="original operand of the numerical predicate"):
+            rel.encode_program(wb_muts["residual"], layout=wplan._layout)
+        with pytest.raises(Unsupported, match="Unexpected or duplicate kept factor record"):
+            rel.encode_program(wb_muts["exchanged"], layout=wplan._layout)
+        for name in ("mask", "reported"):
+            tr_m = rel.encode_program(wb_muts[name], layout=wplan._layout)
+            assert tr_m.ports != wb_base.ports, name
+        tr_corr = rel.encode_program(wb_muts["correction"], layout=wplan._layout)
+        assert tr_corr.steps != wb_base.steps
+
+        # 3. Critic R4 dense attacks: ax := b + (x + neg x), b := A, ax := x @ A, ax := A + x
+        n = 36
+        growth = np.eye(n) - np.tril(np.ones((n, n)), -1)
+        growth[:, -1] = 1.0
+        rhs36 = np.ones((n, 2))
+        gplan = stx.plan(stx.apply(stx.inv(stx.dense(growth)), rhs36))
+        gp = gplan._program
+        assert rel.encode_program(gp, layout=gplan._layout).ports
+        with pytest.raises(Unsupported, match="Residual diagnostics require layout"):
+            rel.encode_program(gp)
+
+        # 3a. Replace ax = A @ x with ax = b + (x + neg x) on 36x36 growth matrix
+        g_bem = _only(gp, "backward_error_metrics")
+        g_ax = _producer(gp, g_bem.inputs[0])
+        g_x, g_b = g_bem.inputs[1], g_bem.inputs[2]
+        neg_x = Value(g_x.shape, _DT)
+        zero_x = Value(g_x.shape, _DT)
+        fake_ax = Value(g_x.shape, _DT)
+        fake_ins = (
+            replace(g_ax, op="neg", inputs=(g_x,), outputs=(neg_x,), static=()),
+            replace(g_ax, op="add", inputs=(g_x, neg_x), outputs=(zero_x,), static=()),
+            replace(g_ax, op="add", inputs=(g_b, zero_x), outputs=(fake_ax,), static=()),
+        )
+        g_off = gp.body.index(g_ax)
+        gp_fake = replace(
+            gp,
+            body=(
+                *gp.body[:g_off],
+                *fake_ins,
+                *(
+                    replace(i, inputs=(fake_ax, *i.inputs[1:])) if i is g_bem else i
+                    for i in gp.body[g_off + 1 :]
+                ),
+            ),
+        )
+        with pytest.raises(Unsupported, match="Expected matmul"):
+            rel.encode_program(gp_fake, layout=gplan._layout)
+
+        # 3b. Dense metrics b := A (same 2x2 shape as b), ax := x @ A, ax := A + x
+        a2 = np.array([[5.0, 0.2], [0.1, 4.0]])
+        b2 = np.array([[1.0, 2.0], [3.0, 4.0]])
+        d2plan = stx.plan(stx.apply(stx.inv(stx.dense(a2)), b2))
+        d2p = d2plan._program
+        d2_bem = _only(d2p, "backward_error_metrics")
+        d2_ax = _producer(d2p, d2_bem.inputs[0])
+        bad_b_eq_a = _edit(
+            d2p,
+            d2_bem,
+            inputs=(d2_bem.inputs[0], d2_bem.inputs[1], d2p.inputs[0], d2_bem.inputs[3]),
+        )
+        bad_xa = _edit(d2p, d2_ax, inputs=(d2_ax.inputs[1], d2_ax.inputs[0]))
+        bad_add = _edit(d2p, d2_ax, op="add")
+        with pytest.raises(Unsupported, match="Residual must bind RHS"):
+            rel.encode_program(bad_b_eq_a, layout=d2plan._layout)
+        with pytest.raises(Unsupported, match="original operand of the numerical predicate"):
+            rel.encode_program(bad_xa, layout=d2plan._layout)
+        with pytest.raises(Unsupported, match="Expected matmul"):
+            rel.encode_program(bad_add, layout=d2plan._layout)

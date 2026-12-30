@@ -16,14 +16,15 @@ from ... import checks
 from ...errors import Unsupported
 from ...ir import Builder, Output, Value
 from ...ir import Program as IRProgram
-from ...ir.layout import InputLayout, InputSlot
+from ...ir.layout import InputLayout, InputSlot, bind_inputs
 from ...kernels.cost import Poly
+from ...operators import Operator, coefficient
 from ._block import _factor_tests
 from ._kernel import Factors, Graph, _size, _sizes, _static, require, row_slice, row_stack
 from ._kronecker import _ROW, _casts, _moved
 from ._kronecker import _leaves as _scalar_leaves
 from ._registers import Registers, ir_header, real_weight, shape_type
-from ._solve_gates import _metrics, _starts_ok, divisor_test, result_gates
+from ._solve_gates import _starts_ok, divisor_test, result_gates
 from ._tensor import _shape as _ir_shape
 
 _T = TypeVar("_T")
@@ -36,10 +37,6 @@ _KW = frozenset(
     "namespace native_decide open sorry structure then theorem true where with".split()
 )
 _REAL = (np.dtype("float32"), np.dtype("float64"))
-_AX_OPS = frozenset(
-    "matmul mul add neg conj transpose getitem concatenate reshape moveaxis guard constant "
-    "zeros eye".split()
-)
 
 
 def _req(cond: bool, msg: str) -> None:
@@ -360,27 +357,12 @@ def encode_program(
                 stk.extend(graph.defs[c].inputs if c in graph.defs else ())
         return seen
 
-    def chk_node(v: Value, is_ax: bool) -> None:
-        ins = graph.defs[v]
-        st, op = dict(ins.static), ins.op
-        if op == "constant":
-            _req(isinstance(st.get("dtype"), np.dtype), "Constant missing dtype")
-        elif op == "zeros":
-            _req(_sizes(st.get("shape")) == _ir_shape(v), "Zeros shape mismatch")
-        elif is_ax:
-            _req(op in _AX_OPS, f"Unsupported residual op {op!r}")
-            if op == "getitem" and st.get("index") != _ROW:
-                row_slice(graph, v, ins.inputs[0])
-            elif op == "concatenate":
-                _req(type(st.get("axis")) is int and st["axis"] == 0, "Residual bad concat axis")
-            elif op == "eye":
-                _req((n := _size(st.get("n")), n) == _psh(v), "Residual eye shape mismatch")
-        elif op in ("max", "min", "sum", "all", "any") and "axis" in st:
-            av = st["axis"]
-            ok = type(av) is int or (type(av) is tuple and all(type(x) is int for x in av))
-            _req(ok, f"Predicate {op} non-int axis")
+    def ap(op: Operator, v: Value) -> Value:
+        return op.action(v, ap)
 
-    def audit_diag(rec: Output, raw_s: Value, cmp_v: Value) -> set[Value]:
+    def audit_diag(idx_o: int, rec: Output, raw_s: Value, cmp_v: Value) -> set[Value]:
+        _req(layout is not None, "Residual diagnostics require layout to verify operator action")
+        assert layout is not None
         nms = ("backward_error", "residual_norm", "rhs_norm")
         _req(tuple(nm for nm, _ in rec.diagnostics) == nms, "Bad solve diagnostics")
         d_outs = tuple(v for _, v in rec.diagnostics)
@@ -388,43 +370,27 @@ def encode_program(
         _req(bem is not None and bem.op == "backward_error_metrics", "Bad backward_error_metrics")
         assert bem is not None
         _req(bem.outputs == d_outs and len(bem.inputs) in (3, 4), "Bad backward_error_metrics")
-        ax, x_arg, b_arg = bem.inputs[:3]
-        lo_arg = bem.inputs[3] if len(bem.inputs) == 4 else None
-        sol_anc, k_ops, s_dep = anc(raw_s), {"lu", "solve_triangular", "div"}, set[Value]()
-        b_clean = not any(graph.defs[u].op in k_ops for u in anc(b_arg) if u in graph.defs)
-        b_ok = b_arg is not raw_s and b_arg in sol_anc and b_clean and _psh(b_arg) == _psh(raw_s)
-        _req(b_ok and x_arg is (ax if lo_arg is None else raw_s), "Residual must bind solve/RHS")
-        _req(ax in graph.defs and ax not in (b_arg, raw_s), "Bad residual reapplication")
-        shipped = layout is not None and hasattr(getattr(layout.tree, "operator", None), "operand")
-        if shipped:
-            assert layout is not None
-            _req(_metrics(graph, program, layout, raw_s, b_arg, rec, cmp_v) is ax, "Residual bad")
-        else:
-            in_m = (ax, raw_s, b_arg, *((lo_arg,) if lo_arg is not None else ()))
-            with Builder(in_m, default_dtype=dt) as tr_m:
-                m_ref = checks.backward_error_metrics(ax, raw_s, b_arg, lo_arg)
-                v_ref = m_ref[0] <= checks.solve_tolerance(int(raw_s.shape[0]), dt)
-            graph.match(tr_m, (*zip(m_ref, d_outs, strict=True), (v_ref, cmp_v)))
-        for v in sol_anc - ins_s - {raw_s}:
-            va = anc(v)
-            if b_arg in va or any(graph.defs[u].op in k_ops for u in va if u in graph.defs):
-                s_dep.add(v)
-        ax_n, stk, saw_raw = set[Value](), [ax], False
-        while stk:
-            if (cur := stk.pop()) is raw_s:
-                saw_raw = True
-            elif cur not in ins_s and cur not in ax_n:
-                _req(cur not in s_dep and cur in graph.defs, "Residual must read returned solve")
-                chk_node(cur, True)
-                ax_n.add(cur)
-                stk.extend(graph.defs[cur].inputs)
-        _req(saw_raw, "Residual reapplication does not read returned solve register")
-        lo_n = anc(lo_arg) - ins_s if lo_arg is not None else set[Value]()
-        if lo_n and not shipped:
-            _req(lo_n.isdisjoint(s_dep | {raw_s}), "Norm lower bound depends on solve")
-            for v in lo_n:
-                chk_node(v, False)
-        return {v for v in ax_n | lo_n | set(d_outs) | {cmp_v} if v in graph.defs} - sol_anc
+        ax, b_arg = bem.inputs[0], bem.inputs[2]
+        tree = bind_inputs(layout, ins_p)
+        qs = tree if type(tree) is tuple else (tree,)
+        _req(idx_o < len(qs), "Output index exceeds layout")
+        q = qs[idx_o]
+        coef = coefficient(getattr(q, "operator", None))
+        q_vec = getattr(q, "vector", None)
+        _req(isinstance(coef, Operator) and isinstance(q_vec, Value), "Residual needs solve layout")
+        assert isinstance(coef, Operator) and isinstance(q_vec, Value)
+        _req(q_vec in ins_s and b_arg is q_vec and q_vec in anc(raw_s), "Residual must bind RHS")
+        with Builder((*ins_p, raw_s), default_dtype=dt) as tr_m:
+            ax_ref = ap(coef, raw_s)
+            m_ref = checks.backward_error_metrics(ax_ref, raw_s, q_vec, coef.norm_bounds().lower)
+            v_ref = m_ref[0] <= checks.solve_tolerance(int(raw_s.shape[0]), dt)
+        pre_used = set(graph.used)
+        matched = graph.match(
+            tr_m, ((ax_ref, ax), *zip(m_ref, d_outs, strict=True), (v_ref, cmp_v))
+        )
+        d_only = {v for v in matched.values() if v in graph.defs} - anc(raw_s) - {raw_s}
+        graph.used.intersection_update(pre_used)
+        return d_only
 
     prim_recs, kept_recs = list[tuple[Output, Value]](), list[tuple[Output, Value]]()
     for r in program.results:
@@ -438,7 +404,7 @@ def encode_program(
     _req(bool(prim_recs), "Program output missing safety mask")
     gates_l = [result_gates(graph, r, _psh(rv), dt) for r, rv in prim_recs]
     diag_vals, res_sites, port_subjs = set[Value](), list[Value](), list[Value]()
-    for (rec, rv), gt in zip(prim_recs, gates_l, strict=True):
+    for idx_o, ((rec, rv), gt) in enumerate(zip(prim_recs, gates_l, strict=True)):
         subj = gt.subject
         _req(_psh(subj) == _psh(rv), "Output subject shape mismatch")
         if rec.diagnostics:
@@ -446,7 +412,7 @@ def encode_program(
             raw_s, rs = graph.unguard(subj), subj.guards[-1]
             _req(_psh(raw_s) == _psh(rv), "Unguarded subject shape mismatch")
             (cmp_v,) = graph.read(rs, "check", 1, otherwise=2)
-            d_only = audit_diag(rec, raw_s, cmp_v) | {rs}
+            d_only = audit_diag(idx_o, rec, raw_s, cmp_v) | {rs}
             res_sites.append(rs)
             diag_vals.update(d_only)
             graph.used.update(d_only)
@@ -599,6 +565,7 @@ def encode_program(
         elif op == "eye":
             graph.read(out, "eye", 0, dtype=dt, n=(nr := dict(ins.static).get("n")))
             ns, vreg[out] = _size(nr), (nm := fresh("eye"))
+            _req((ns, ns) == _psh(out), "eye shape mismatch")
             views.append(ViewEntry(nm, "eye", idx, (), (nm,), ((ns, ns),)))
         elif op == "zeros" and out.dtype == dt:
             graph.read(out, "zeros", 0, dtype=dt, shape=(sr := dict(ins.static).get("shape")))

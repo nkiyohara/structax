@@ -237,34 +237,42 @@ def propFunAlias : TreePred := fun t => eval t = 0
 abbrev ProgPred (Γ Δ : List Shape) (K : Type) [RCLike K] :=
   Program Γ Δ → Env (Val K) Γ → Env (Val K) Δ → Prop
 def propProgAlias : ProgPred Γ Δ K := fun _ _ _ => True
--- Critic R2/R3 plain `def` alias + general vacuous-binder controls (`Empty`, `Fin 0`, subtypes).
+-- Critic R2/R3/R4 plain `def` alias + general vacuous-binder controls
+-- (explicit `[RCLike K]` so the ONLY uncovered binder is the vacuous hypothesis,
+-- including outer-binder `And` conjunctions).
 def FnPred := Tree → Prop
 def propDefPred : FnPred := fun t => eval t = 0
-def propEmpty (_t : Tree) (_p : Program Γ Δ) (_ρ : Env (Val K) Γ) (_env : Env (Val K) Δ) : Prop :=
-  True
+def propEmpty {Γ Δ : List Shape} {K : Type} [RCLike K]
+    (_t : Tree) (_p : Program Γ Δ) (_ρ : Env (Val K) Γ) (_env : Env (Val K) Δ) : Prop := True
 theorem propEmpty_iff (h : Empty) (t : Tree) (p : Program Γ Δ) (ρ : Env (Val K) Γ)
     (env : Env (Val K) Δ) : propEmpty t p ρ env ↔ @Eq (Env (Val K) Δ) env (p.run ρ) := by
   cases h
-def propFin0 (_t : Tree) (_p : Program Γ Δ) (_ρ : Env (Val K) Γ) (_env : Env (Val K) Δ) : Prop :=
-  True
+def propFin0 {Γ Δ : List Shape} {K : Type} [RCLike K]
+    (_t : Tree) (_p : Program Γ Δ) (_ρ : Env (Val K) Γ) (_env : Env (Val K) Δ) : Prop := True
 theorem propFin0_iff (j : Fin 0) (t : Tree) (p : Program Γ Δ) (ρ : Env (Val K) Γ)
     (env : Env (Val K) Δ) : propFin0 t p ρ env ↔ @Eq (Env (Val K) Δ) env (p.run ρ) :=
   Fin.elim0 j
-def propSubEmpty (_t : Tree) (_p : Program Γ Δ) (_ρ : Env (Val K) Γ) (_env : Env (Val K) Δ) :
-    Prop := True
+def propSubEmpty {Γ Δ : List Shape} {K : Type} [RCLike K]
+    (_t : Tree) (_p : Program Γ Δ) (_ρ : Env (Val K) Γ) (_env : Env (Val K) Δ) : Prop := True
 theorem propSubEmpty_iff (n : {n : Nat // n < 0}) (t : Tree) (p : Program Γ Δ) (ρ : Env (Val K) Γ)
     (env : Env (Val K) Δ) : propSubEmpty t p ρ env ↔ @Eq (Env (Val K) Δ) env (p.run ρ) :=
   False.elim (Nat.not_lt_zero n.1 n.2)
-def propFunEmpty (_t : Tree) (_p : Program Γ Δ) (_ρ : Env (Val K) Γ) (_env : Env (Val K) Δ) :
-    Prop := True
+def propFunEmpty {Γ Δ : List Shape} {K : Type} [RCLike K]
+    (_t : Tree) (_p : Program Γ Δ) (_ρ : Env (Val K) Γ) (_env : Env (Val K) Δ) : Prop := True
 theorem propFunEmpty_iff (f : Nat → Empty) (t : Tree) (p : Program Γ Δ) (ρ : Env (Val K) Γ)
     (env : Env (Val K) Δ) : propFunEmpty t p ρ env ↔ @Eq (Env (Val K) Δ) env (p.run ρ) :=
   Empty.elim (f 0)
-def propPLift (_t : Tree) (_p : Program Γ Δ) (_ρ : Env (Val K) Γ) (_env : Env (Val K) Δ) : Prop :=
-  True
+def propPLift {Γ Δ : List Shape} {K : Type} [RCLike K]
+    (_t : Tree) (_p : Program Γ Δ) (_ρ : Env (Val K) Γ) (_env : Env (Val K) Δ) : Prop := True
 theorem propPLift_iff (h : PLift (1 = 2)) (t : Tree) (p : Program Γ Δ) (ρ : Env (Val K) Γ)
     (env : Env (Val K) Δ) : propPLift t p ρ env ↔ @Eq (Env (Val K) Δ) env (p.run ρ) :=
   False.elim (by cases h.down)
+def propAndFin0 {Γ Δ : List Shape} {K : Type} [RCLike K]
+    (_t : Tree) (_p : Program Γ Δ) (_ρ : Env (Val K) Γ) (_env : Env (Val K) Δ) : Prop := True
+theorem propAndFin0_iff (j : Fin 0) :
+    (∀ (t : Tree) (p : Program Γ Δ) (ρ : Env (Val K) Γ) (env : Env (Val K) Δ),
+      propAndFin0 t p ρ env ↔ @Eq (Env (Val K) Δ) env (p.run ρ)) ∧ True :=
+  Fin.elim0 j
 noncomputable def badConeData (t : Tree) (p : Program Γ Δ) (ρ : Env (Val K) Γ)
     {s : Shape} (r : Ref Δ s) : Val K s :=
   if eval t = 0 then p.run ρ r else 0
@@ -377,6 +385,7 @@ end {term}Test
         "propSubEmpty",
         "propFunEmpty",
         "propPLift",
+        "propAndFin0",
     ):
         expected.add((detached, "TreeTest.Tree", detached, f"TreeTest.{name}"))
         expected.add(("Structax.IR", "Structax.IR.Program", detached, f"TreeTest.{name}"))
