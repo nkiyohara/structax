@@ -4,11 +4,13 @@ import argparse
 import ast
 import inspect
 import json
+import math
 import statistics
 import subprocess
 import sys
 import time
 from functools import partial
+from pathlib import Path
 
 import jax
 import jax.numpy as jnp
@@ -108,26 +110,70 @@ def spectral(a, b, rhs, *, xp=jnp):
     return solution.reshape(-1), xp.log(spectrum).sum()
 
 
+def gp_grad(d, u, rhs, *, verify_residuals=True, value_and_grad=jax.value_and_grad):
+    def loss(d, u):
+        matrix = stx.diag(d, PD) + stx.low_rank(u)
+        solution, logdet = stx.compute(
+            (stx.solve(matrix, rhs), stx.logdet(matrix)),
+            limits=stx.Limits(max_dense_entries=u.shape[1] ** 2),
+            verify_residuals=verify_residuals,
+        )
+        return 0.5 * ((rhs * solution).sum() + logdet)
+
+    return value_and_grad(loss, argnums=(0, 1))(d, u)
+
+
+def gp_woodbury_grad(
+    d,
+    u,
+    rhs,
+    *,
+    xp=jnp,
+    cho_solve=jax.scipy.linalg.cho_solve,
+    value_and_grad=jax.value_and_grad,
+):
+    def loss(d, u):
+        inv_d = 1.0 / d
+        base = inv_d * rhs
+        update = inv_d[:, None] * u
+        core = xp.diag(xp.ones_like(u[0])) + u.T @ update
+        root = xp.linalg.cholesky(core)
+        weights = cho_solve((root, True), u.T @ base)
+        solution = base - update @ weights
+        logdet = xp.log(d).sum() + 2 * xp.log(root.diagonal()).sum()
+        return 0.5 * ((rhs * solution).sum() + logdet)
+
+    return value_and_grad(loss, argnums=(0, 1))(d, u)
+
+
 def kalman(f, q, h, r, y, *, verify_residuals=True):
     model = LinearGaussianStateSpace(f, q, h, r, verify_residuals=verify_residuals)
-    return model.filter(y, parallel=True).means
+    filtered = model.filter(y, parallel=True)
+    return filtered.means, filtered.covariances, filtered.log_likelihood
 
 
 def sequential(f, q, h, r, y, *, xp=jnp, scan=jax.lax.scan):
     def step(state, observation):
         mean, covariance = state
         cross = covariance @ h.T
-        gain = cross / (h @ cross + r)
-        mean = mean + gain @ (observation - h @ mean)
+        innovation = h @ cross + r
+        residual = observation - h @ mean
+        gain = cross / innovation
+        mean = mean + gain @ residual
         covariance = covariance - gain @ cross.T
-        return (f @ mean, f @ covariance @ f.T + q), mean
+        term = -0.5 * (
+            xp.log(innovation[0, 0]) + residual[0] ** 2 / innovation[0, 0] + math.log(2 * math.pi)
+        )
+        return (f @ mean, f @ covariance @ f.T + q), (mean, covariance, term)
 
     state = (xp.zeros_like(f[0]), xp.diag(xp.ones_like(f[0])))
-    return scan(step, state, y)[1]
+    means, covariances, terms = scan(step, state, y)[1]
+    return means, covariances, xp.sum(terms)
 
 
 def associative(f, q, h, r, y, *, xp=jnp, scan=jax.lax.associative_scan):
-    # Särkkä and García-Fernández filtering elements, scalar observations.
+    # Särkkä and García-Fernández filtering elements, scalar observations,
+    # returning filtered means, filtered covariances, and marginal log-likelihood.
     eye = xp.diag(xp.ones_like(f[0]))
     ones = xp.ones_like(y[:, :, None])
     first = xp.concatenate((ones[:1], ones[1:] * 0))
@@ -161,7 +207,14 @@ def associative(f, q, h, r, y, *, xp=jnp, scan=jax.lax.associative_scan):
             backward @ k @ a + j,
         )
 
-    return scan(compose, elements)[1][:, :, 0]
+    _, means, covariances, _, _ = scan(compose, elements)
+    means = means[:, :, 0]
+    pred_means = xp.concatenate((xp.zeros_like(means[:1]), means[:-1] @ f.T))
+    pred_covs = xp.concatenate((eye[None], f @ covariances[:-1] @ f.T + q))
+    innov_var = (h @ pred_covs @ h.T + r)[:, 0, 0]
+    residual = (y - pred_means @ h.T)[:, 0]
+    log_lik = -0.5 * xp.sum(xp.log(innov_var) + residual**2 / innov_var + math.log(2 * math.pi))
+    return means, covariances, log_lik
 
 
 def online(covariance, rows, data, *, verify_residuals=True, scan=jax.lax.scan):
@@ -205,11 +258,28 @@ def rebuild(covariance, rows, data):
 
 def loop_scan(step, state, xs, *, xp):
     observations = zip(*xs, strict=True) if isinstance(xs, tuple) else xs
-    means = []
+    outputs = []
     for observation in observations:
-        state, mean = step(state, observation)
-        means.append(mean)
-    return state, xp.stack(means)
+        state, out = step(state, observation)
+        outputs.append(out)
+    if isinstance(outputs[0], tuple):
+        return state, tuple(xp.stack(col) for col in zip(*outputs, strict=True))
+    return state, xp.stack(outputs)
+
+
+def torch_value_and_grad(fn, *, argnums=(0, 1)):
+    import torch
+
+    def wrapped(*args):
+        tracked = [
+            arg.detach().requires_grad_(True) if idx in argnums else arg
+            for idx, arg in enumerate(args)
+        ]
+        value = fn(*tracked)
+        grads = torch.autograd.grad(value, tuple(tracked[idx] for idx in argnums))
+        return value.detach(), tuple(g.detach() for g in grads)
+
+    return wrapped
 
 
 def doubling_scan(compose, elements, *, xp):
@@ -238,7 +308,13 @@ CASES = {
     "sum": (kronecker_sum, spectral),
     "filter": (kalman, sequential, associative),
     "stream": (online, incremental, rebuild),
+    "grad": (gp_grad, gp_woodbury_grad),
 }
+
+
+def _git_commit():
+    root = Path(__file__).resolve().parents[1]
+    return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
 
 
 def loc(function):
@@ -260,6 +336,10 @@ def inputs(case, small=False):
     if case == "product":
         u = normal((n * n, 3 if small else 16)) / n
         return spd(), spd(), np.array(0.5), u, normal(n * n)
+    if case == "grad":
+        size = 16 if small else 100_000
+        rank = 3 if small else 20
+        return rng.uniform(1.0, 2.0, size), normal((size, rank)) / size**0.5, normal(size)
     if case == "sum":
         return spd(), spd(), normal(n * n)
     if case == "filter":
@@ -270,9 +350,40 @@ def inputs(case, small=False):
     return spd(), normal((steps, n)) / n**0.5, normal((steps, 1))
 
 
+def _grad_reference(d, u, rhs, *, xp=np):
+    """Exact analytical NLL and gradients for K = diag(d) + U U^T."""
+    inv_d = 1.0 / d
+    base = inv_d * rhs
+    update = inv_d[:, None] * u
+    core = xp.diag(xp.ones_like(u[0])) + u.T @ update
+    root = xp.linalg.cholesky(core)
+    if xp is jnp:
+        weights = jax.scipy.linalg.cho_solve((root, True), u.T @ base)
+        low_factor = jax.scipy.linalg.solve_triangular(root, update.T, lower=True).T
+    elif xp is np:
+        from scipy.linalg import cho_solve, solve_triangular
+
+        weights = cho_solve((root, True), u.T @ base)
+        low_factor = solve_triangular(root, update.T, lower=True).T
+    else:
+        weights = xp.cholesky_solve((u.T @ base)[:, None], root)[:, 0]
+        low_factor = xp.linalg.solve_triangular(root, update.T, upper=False).T
+    alpha = base - update @ weights
+    logdet = xp.log(d).sum() + 2 * xp.log(root.diagonal()).sum()
+    value = 0.5 * ((rhs * alpha).sum() + logdet)
+
+    # K^{-1} = D^{-1} - W W^T, W = D^{-1} U L^{-T}.
+    diag_inv = inv_d - (low_factor**2).sum(1)
+    grad_d = 0.5 * (diag_inv - alpha**2)
+    grad_u = update - low_factor @ (low_factor.T @ u) - alpha[:, None] * (alpha @ u)[None, :]
+    return value, (grad_d, grad_u)
+
+
 def reference(case, args, xp=np):
     if case == "filter":
         return bind(sequential, xp)(*args)
+    if case == "grad":
+        return _grad_reference(*args, xp=xp)
     if case == "stream":
         if xp is jnp:
             # Solve all prefix systems at once, avoiding a separate compilation per length.
@@ -295,7 +406,22 @@ def reference(case, args, xp=np):
 
 
 def accuracy(case, args, actual, xp):
-    if case in ("filter", "stream"):
+    if case == "filter":
+        expected = reference(case, args, xp)
+        return [
+            float(xp.linalg.norm(a - e) / xp.linalg.norm(e))
+            for a, e in zip(actual, expected, strict=True)
+        ]
+    if case == "grad":
+        expected_val, expected_grads = _grad_reference(*args, xp=xp)
+        actual_val, actual_grads = actual
+        val_err = float(abs(actual_val - expected_val) / abs(expected_val))
+        grad_err = max(
+            float(xp.linalg.norm(a - e) / xp.linalg.norm(e))
+            for a, e in zip(actual_grads, expected_grads, strict=True)
+        )
+        return [val_err, grad_err]
+    if case == "stream":
         expected = reference(case, args, xp)
         return [float(xp.linalg.norm(actual - expected) / xp.linalg.norm(expected))]
     a, b, *rest, rhs = args
@@ -326,6 +452,9 @@ def accuracy(case, args, actual, xp):
 def bind(method, xp, verify_residuals=True):
     if method in (noisy, kronecker_sum):
         return method.with_options(verify_residuals=verify_residuals)
+    if method is gp_grad:
+        options = {} if xp is jnp else {"value_and_grad": torch_value_and_grad}
+        return partial(method, verify_residuals=verify_residuals, **options)
     if method is kalman:
         return partial(method, verify_residuals=verify_residuals)
     if method is online:
@@ -333,12 +462,15 @@ def bind(method, xp, verify_residuals=True):
         return partial(method, verify_residuals=verify_residuals, **options)
     if xp is jnp:
         return method
-    if method is woodbury:
+    if method in (woodbury, gp_woodbury_grad):
 
         def cho_solve(factor, rhs):
             return xp.cholesky_solve(rhs[:, None], factor[0])[:, 0]
 
-        return partial(method, xp=xp, cho_solve=cho_solve)
+        options = {"xp": xp, "cho_solve": cho_solve}
+        if method is gp_woodbury_grad:
+            options["value_and_grad"] = torch_value_and_grad
+        return partial(method, **options)
     if method is rebuild:
         return partial(prefix_rebuild, xp=xp)
     if method is associative:
@@ -380,6 +512,8 @@ def measure(mode, case, index, verify_residuals):
         verify_residuals=verify_residuals if index == 0 else None,
         gpu=gpu,
         version=version,
+        structax_version=stx.__version__,
+        commit=_git_commit(),
         loc=loc(method),
     )
     if method is pcg:
