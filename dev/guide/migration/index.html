@@ -3236,6 +3236,12 @@ The new root types are <code>stx.Certification</code> and <code>stx.Certificatio
 Existing plan checks and the arithmetic types exported by
 <code>stx.interop.lean</code> remain available. For independent arithmetic, import
 <code>Budget</code>, <code>Dyadic</code> and <code>Enclosure</code> directly from <code>structax.certification</code>.</p>
+<p>The default check still uses exact dyadic arithmetic. Pass <code>mode="rump"</code>
+for vectorized bounds or <code>mode="eft"</code> to compensate cancellation.
+Storage in <code>float16</code> or <code>bfloat16</code> gives a <code>DIAGNOSTIC</code> report in every
+mode. Only <code>rump</code> and <code>eft</code> also downgrade for an unverified backend
+profile. Read <code>report.explain()</code> for the reason. Use
+<code>require="bound"</code> to raise <code>ValueError</code> unless all columns have bounds.</p>
 <h2 id="streaming-state-space-inference">Streaming state-space inference<a class="headerlink" href="#streaming-state-space-inference" title="Permanent link">&para;</a></h2>
 <p>Existing calls to <code>model.filter(y)</code> are unchanged. To consume observations
 incrementally, start with <code>state = model.online()</code> and assign
