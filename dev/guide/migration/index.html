@@ -2049,6 +2049,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#removing-gaussian-observations" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Removing Gaussian observations
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#pytorch-full-graph-capture" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        PyTorch full-graph capture
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#rule-eligibility" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -3066,6 +3088,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#removing-gaussian-observations" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Removing Gaussian observations
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#pytorch-full-graph-capture" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        PyTorch full-graph capture
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#rule-eligibility" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -3232,7 +3276,8 @@
 <h2 id="numerical-certification">Numerical certification<a class="headerlink" href="#numerical-certification" title="Permanent link">&para;</a></h2>
 <p>Keep the query and the <code>Result</code> from <code>stx.results(query)</code> and pass both to
 <a href="../../reference/certification/"><code>stx.certify</code></a> for a numerical error bound.
-The new root types are <code>stx.Certification</code> and <code>stx.CertificationLevel</code>.
+This function and the new types <code>stx.Certification</code> and
+<code>stx.CertificationLevel</code> bring the root export count from 86 to 89.
 Existing plan checks and the arithmetic types exported by
 <code>stx.interop.lean</code> remain available. For independent arithmetic, import
 <code>Budget</code>, <code>Dyadic</code> and <code>Enclosure</code> directly from <code>structax.certification</code>.</p>
@@ -3240,7 +3285,10 @@ Existing plan checks and the arithmetic types exported by
 for vectorized bounds or <code>mode="eft"</code> to compensate cancellation.
 Storage in <code>float16</code> or <code>bfloat16</code> gives a <code>DIAGNOSTIC</code> report in every
 mode. Only <code>rump</code> and <code>eft</code> also downgrade for an unverified backend
-profile. Read <code>report.explain()</code> for the reason. Use
+profile. On JAX, Structax checks both inline <code>XLA_FLAGS</code> and XLA's effective
+options. A flag file that enables CPU fast math gives a <code>DIAGNOSTIC</code> report
+even if you clear <code>XLA_FLAGS</code> after initialization. A file that leaves fast
+math disabled still permits bounds. Read <code>report.explain()</code> for the reason. Use
 <code>require="bound"</code> to raise <code>ValueError</code> unless all columns have bounds.</p>
 <h2 id="streaming-state-space-inference">Streaming state-space inference<a class="headerlink" href="#streaming-state-space-inference" title="Permanent link">&para;</a></h2>
 <p>Existing calls to <code>model.filter(y)</code> are unchanged. To consume observations
@@ -3249,6 +3297,24 @@ incrementally, start with <code>state = model.online()</code> and assign
 only transition-side arrays vary over time. Import <code>OnlineFilter</code> from
 <code>structax.state_space</code> for type annotations. See
 <a href="../state-space-and-control/#filtering-one-observation-at-a-time">Filtering one observation at a time</a>.</p>
+<h2 id="removing-gaussian-observations">Removing Gaussian observations<a class="headerlink" href="#removing-gaussian-observations" title="Permanent link">&para;</a></h2>
+<p>Use <code>state = prior.online(max_observations=K)</code> to retain up to <code>K</code> observation
+rows in <a href="../../reference/distributions/#reusable-observation-slots">reusable slots</a>.
+Choose a positive integer <code>K</code> and allow at least <span class="arithmatex">\(K^2\)</span> dense entries in
+<code>Limits.max_dense_entries</code> for the Woodbury system. Each call to <code>condition</code>
+fills the lowest free slots. Inspect <code>state.active</code> and <code>state.count</code>, then
+use <code>state = state.remove(index)</code> to free one or more occupied slots.
+Other slots keep their zero-based indices. The default <code>prior.online()</code>
+keeps its existing layout and raises <code>ValueError</code> on removal.</p>
+<p>Exceeding capacity or removing a duplicate, empty or out-of-range slot sets
+<code>Status.VIOLATED</code> for the whole operation. A posterior variance lost to
+cancellation gives <code>Status.UNRESOLVED</code>. Use <code>stx.recover(candidate, state)</code>
+to keep the previous state if an update fails.</p>
+<h2 id="pytorch-full-graph-capture">PyTorch full-graph capture<a class="headerlink" href="#pytorch-full-graph-capture" title="Permanent link">&para;</a></h2>
+<p>You can now use <code>torch.compile(fullgraph=True)</code> for <code>OnlineGaussian</code> updates,
+<code>LinearGaussianStateSpace.filter</code> and <code>OnlineFilter.step</code>. A compiled step can
+return the updated <code>OnlineFilter</code> directly or use <code>stx.recover(state.step(row), state)</code>.
+Pass that state into the next call. An unchanged input model retains its identity.</p>
 <h2 id="rule-eligibility">Rule eligibility<a class="headerlink" href="#rule-eligibility" title="Permanent link">&para;</a></h2>
 <p>A <code>reduction</code> that extracts a diagonal by applying an operator to basis vectors
 should declare <code>columnwise_diagonal=True</code>. Automatic preconditioner factories

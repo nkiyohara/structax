@@ -3128,6 +3128,8 @@ written, as defined in
 illustrates how a solve and a log determinant share that core factorization.</p>
 <p><img alt="Solve and log determinant sharing one core factorization" src="figures/plan-light.svg#only-light" />
 <img alt="Solve and log determinant sharing one core factorization" src="figures/plan-dark.svg#only-dark" /></p>
+<p>Use <a href="reference/certification/"><code>stx.certify</code></a> to check a returned solve or
+action with exact dyadic or vectorized floating-point bounds.</p>
 <p>A different structure for <span class="arithmatex">\(K\)</span> gives a different plan for the same queries;
 <a href="getting-started/#swap-the-structure">Get started</a> shows a Kronecker product and a
 block-tridiagonal matrix. Plans can be inspected before execution with <code>plan.explain()</code>,
@@ -3200,8 +3202,7 @@ filter. Eager PyTorch on the tested configuration had larger gaps against specia
 implementations. See
 <a href="guide/frameworks-and-backends/#rtx-3090-benchmarks">RTX 3090 benchmarks</a>
 for the full JAX and PyTorch tables, peak memory, verification ratios, PyTorch
-2.14.1+cu126 disclosure, compilation status (<a href="https://github.com/nkiyohara/structax/issues/220">#220</a>)
-and reproduction commands.</p>
+2.14.1+cu126 disclosure, CPU full-graph capture results and reproduction commands.</p>
 <h2 id="scope">Scope<a class="headerlink" href="#scope" title="Permanent link">&para;</a></h2>
 <p>Structax is intended for matrices too large to form densely whose structure is known,
 for computing several quantities of one matrix (solves, log determinants, variances,

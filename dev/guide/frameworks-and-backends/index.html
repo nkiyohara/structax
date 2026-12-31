@@ -4775,11 +4775,11 @@ warm measurements were possible.</p>
 </tr>
 </tbody>
 </table>
-<p>The failures depend on the workload. On CPU with PyTorch 2.15 and 2.16,
-the two Kronecker workloads compiled into one graph each with zero graph
-breaks and matched eager results. The filter and online calls still failed
-full-graph capture, as recorded in <a href="https://github.com/nkiyohara/structax/issues/220">issue #220</a>.
-The CPU results establish capture behavior only.</p>
+<p>On CPU with PyTorch 2.15 and 2.16, the two Kronecker workloads compiled
+into one graph each and matched eager results. Current CPU tests also
+verify <code>torch.compile(fullgraph=True)</code> without graph breaks for
+<code>LinearGaussianStateSpace.filter</code>, <code>OnlineFilter.step</code> and <code>OnlineGaussian</code>
+updates. The CUDA measurements above describe the earlier benchmark checkout.</p>
 <h4 id="warm-timing-summary">Warm timing summary<a class="headerlink" href="#warm-timing-summary" title="Permanent link">&para;</a></h4>
 <p>Each timing gives Structax default / Structax with residual verification off /
 hand-written baseline in milliseconds (warm median of five processes, 15 calls
