@@ -23,9 +23,13 @@ def test_algorithm_lines(bench):
     assert bench.loc(bench.spectral) == 6
     assert bench.loc(bench.noisy) == 3
     assert bench.loc(bench.pcg) == 41
+    assert bench.loc(bench.kalman) == 3
+    assert bench.loc(bench.associative) == 39
+    assert bench.loc(bench.gp_grad) == 9
+    assert bench.loc(bench.gp_woodbury_grad) == 11
 
 
-@pytest.mark.parametrize("case", ["product", "sum", "filter", "stream"])
+@pytest.mark.parametrize("case", ["product", "sum", "filter", "stream", "grad"])
 @pytest.mark.parametrize("backend", ["jax", pytest.param("torch", marks=pytest.mark.torch)])
 def test_small_cases(bench, case, backend):
     xp = jnp if backend == "jax" else pytest.importorskip("torch")
@@ -71,11 +75,15 @@ def test_published_measurements(bench):
         pair = f"| {bench.loc(methods[0])} / {bench.loc(methods[baseline])} |"
         assert all(pair in page for page in pages)
 
+    commits = set()
     for line in raw.read_text().splitlines():
         row = json.loads(line)
         index = row["index"]
         method = bench.CASES[row["case"]][index]
         assert row["loc"] == bench.loc(method)
+        assert re.fullmatch(r"[0-9a-f]{40}", row["commit"])
+        assert isinstance(row["structax_version"], str) and row["structax_version"]
+        commits.add(row["commit"])
         if row["mode"] == "inductor":
             continue
         expected.remove((row["mode"], row["case"], index, row["verify_residuals"]))
@@ -83,11 +91,34 @@ def test_published_measurements(bench):
         assert row["errors"][0] < 1e-9
         if len(row["errors"]) == 2:
             assert row["errors"][1] < (0.01 if method is bench.pcg else 1e-9)
+        if len(row["errors"]) > 2:
+            assert all(err < 1e-9 for err in row["errors"])
         timing = f"| {row['warm_ms']:.3f} | {row['first_ms']:.1f} |"
         assert any(
             timing in text and text.endswith(f"| {row['loc']} |") for text in guide.splitlines()
         )
     assert not expected
+    assert len(commits) == 1
+    commit = next(iter(commits))
+    assert commit in guide
+    assert all(commit[:8] in page for page in pages)
+
+
+def test_grad_accuracy_does_not_mask_nan(bench):
+    with jax.enable_x64():
+        args = tuple(jnp.asarray(x) for x in bench.inputs("grad", small=True))
+        val, (grad_d, grad_u) = bench.bind(bench.gp_grad, jnp, True)(*args)
+        clean = bench.accuracy("grad", args, (val, (grad_d, grad_u)), jnp)
+        assert clean[0] < 1e-9 and clean[1] < 1e-9
+        corrupted_u = grad_u.at[0, 0].set(jnp.nan)
+        bad = bench.accuracy("grad", args, (val, (grad_d, corrupted_u)), jnp)
+        assert np.isnan(bad[1]) and not (bad[1] < 1e-9)
+    runs = [
+        dict(warm_ms=1.0, first_ms=10.0, peak_mib=5.0, errors=[0.0, 1e-16]),
+        dict(warm_ms=2.0, first_ms=11.0, peak_mib=6.0, errors=[0.0, float("nan")]),
+    ]
+    summary = bench.summarize(runs)
+    assert np.isnan(summary["errors"][1])
 
 
 def test_process_summary(bench):
@@ -128,6 +159,7 @@ def test_headline_timings_and_labels(bench):
         "sum": "Kronecker sum",
         "filter": "Four-state Kalman filter",
         "stream": "Online Gaussian",
+        "grad": "Diagonal + rank-20 GP NLL",
     }
     for line in raw.read_text().splitlines():
         row = json.loads(line)
@@ -154,7 +186,7 @@ def test_headline_timings_and_labels(bench):
         rows = [line for line in section.splitlines() if line.startswith(f"| {labels[case]}")]
         assert len(rows) == 1 and rows[0].endswith("| " + " | ".join(cells) + " |")
         matched += 1
-    assert matched == 4
+    assert matched == 5
 
 
 def _check_front_page_performance(section, times, firsts, errors, bench):
@@ -168,20 +200,24 @@ def _check_front_page_performance(section, times, firsts, errors, bench):
         "sum": "Kronecker sum",
         "filter": "Four-state Kalman filter",
         "stream": "Online Gaussian",
+        "grad": "Diagonal + rank-20 GP NLL",
     }
     spec_label = {
         "product": "Woodbury",
         "sum": "Two eigh",
         "filter": "Parallel scan",
         "stream": "Potter update",
+        "grad": "Woodbury + AD",
     }
-    general_index = {"product": 2, "sum": None, "filter": 1, "stream": 2}
+    general_index = {"product": 2, "sum": None, "filter": 1, "stream": 2, "grad": None}
     gen_label = {
         "product": "PCG + SLQ",
         "sum": None,
         "filter": "Sequential scan",
         "stream": "Full rebuild",
+        "grad": None,
     }
+    none_label = {"sum": "not timed", "grad": "not run (80 GB dense)"}
     matched = 0
     for case, methods in bench.CASES.items():
         spec_idx = 2 if case == "filter" else 1
@@ -193,12 +229,12 @@ def _check_front_page_performance(section, times, firsts, errors, bench):
         assert cells[2] == f"{times[case, 'jax', spec_idx, None]:.3f} ({spec_label[case]})"
         gen_idx = general_index[case]
         if gen_idx is None:
-            assert cells[3] == "not timed" and "\N{EM DASH}" not in cells[3]
+            assert cells[3] == none_label[case] and "\N{EM DASH}" not in cells[3]
         else:
             assert cells[3] == f"{times[case, 'jax', gen_idx, None]:.3f} ({gen_label[case]})"
         assert cells[4] == f"{bench.loc(methods[0])} / {bench.loc(methods[spec_idx])}"
         matched += 1
-    assert matched == 4
+    assert matched == 5
 
     prose = " ".join(section.split())
     kron_default = sorted(
@@ -207,9 +243,11 @@ def _check_front_page_performance(section, times, firsts, errors, bench):
     kron_off = sorted(
         100 * (times[c, "jax", 0, False] / times[c, "jax", 1, None] - 1) for c in ("product", "sum")
     )
+    kd_fmt = ".0f" if kron_default[1] >= 10 else ".1f"
+    kd_range = f"{kron_default[0]:{kd_fmt}}–{kron_default[1]:{kd_fmt}}%"
     assert re.search(
         rf"On the two Kronecker workloads, Structax took "
-        rf"(?<!\d){re.escape(f'{kron_default[0]:.0f}–{kron_default[1]:.0f}%')} longer "
+        rf"(?<!\d){re.escape(kd_range)} longer "
         rf"than hand-written exact implementations with default residual checks "
         rf"\(`verify_residuals=True`\), and "
         rf"(?<!\d){re.escape(f'{kron_off[0]:.1f}–{kron_off[1]:.1f}%')} longer "
@@ -230,7 +268,9 @@ def _check_front_page_performance(section, times, firsts, errors, bench):
         rf"(?<!\d){re.escape(f'{stream_speedup:.1f}× faster')} than full rebuild", prose
     )
 
-    short_firsts = sorted(firsts[c, "jax", 0, True] / 1000 for c in ("product", "sum", "stream"))
+    short_firsts = sorted(
+        firsts[c, "jax", 0, True] / 1000 for c in ("product", "sum", "stream", "grad")
+    )
     filter_first = firsts["filter", "jax", 0, True] / 1000
     assert "first-call latency" in prose
     assert re.search(
@@ -238,6 +278,64 @@ def _check_front_page_performance(section, times, firsts, errors, bench):
     )
     assert re.search(rf"(?<!\d){re.escape(f'{filter_first:.1f} s')}", prose)
     assert re.search(r"(?<!\d)1\.4 s\b", prose) and re.search(r"(?<!\d)22 s\b", prose)
+
+
+def _legacy_v05_front_page_fixture(bench):
+    times = {
+        ("product", "jax", 0, True): 15.193,
+        ("product", "jax", 0, False): 13.927,
+        ("product", "jax", 1, None): 13.161,
+        ("product", "jax", 2, None): 32.350,
+        ("sum", "jax", 0, True): 14.540,
+        ("sum", "jax", 0, False): 12.692,
+        ("sum", "jax", 1, None): 12.395,
+        ("filter", "jax", 0, True): 20.227,
+        ("filter", "jax", 0, False): 21.892,
+        ("filter", "jax", 1, None): 415.713,
+        ("filter", "jax", 2, None): 9.734,
+        ("stream", "jax", 0, True): 15.449,
+        ("stream", "jax", 0, False): 15.530,
+        ("stream", "jax", 1, None): 4.974,
+        ("stream", "jax", 2, None): 60.372,
+        ("grad", "jax", 0, True): 3.922,
+        ("grad", "jax", 0, False): 3.623,
+        ("grad", "jax", 1, None): 2.085,
+    }
+    firsts = {
+        ("product", "jax", 0, True): 4350.6,
+        ("sum", "jax", 0, True): 2806.2,
+        ("filter", "jax", 0, True): 133735.0,
+        ("stream", "jax", 0, True): 2482.4,
+        ("grad", "jax", 0, True): 3682.2,
+    }
+    errors = {("product", "jax", 2, None): [9.11e-16, 0.0003941316965377917]}
+    loc = {
+        c: f"{bench.loc(m[0])} / {bench.loc(m[2 if c == 'filter' else 1])}"
+        for c, m in bench.CASES.items()
+    }
+    section = (
+        "On one CPU core, 1.4 s vs 22 s.\n\n"
+        "| Workload | Structax default (ms) | Same method by hand (ms) "
+        "| General alternative (ms) | JAX LOC |\n"
+        "|---|---:|---:|---:|---:|\n"
+        f"| Kronecker product + noise + rank 16, order 16,384 | 15.193 "
+        f"| 13.161 (Woodbury) | 32.350 (PCG + SLQ) | {loc['product']} |\n"
+        f"| Kronecker sum, order 16,384 | 14.540 | 12.395 (Two eigh) | not timed | {loc['sum']} |\n"
+        f"| Four-state Kalman filter, 16,384 steps | 20.227 "
+        f"| 9.734 (Parallel scan) | 415.713 (Sequential scan) | {loc['filter']} |\n"
+        f"| Online Gaussian, 128 updates in 256 dimensions | 15.449 "
+        f"| 4.974 (Potter update) | 60.372 (Full rebuild) | {loc['stream']} |\n"
+        f"| Diagonal + rank-20 GP NLL + `jax.grad`, order 100,000 | 3.922 "
+        f"| 2.085 (Woodbury + AD) | not run (80 GB dense) | {loc['grad']} |\n\n"
+        "On the two Kronecker workloads, Structax took 15–17% longer than hand-written exact\n"
+        "implementations with default residual checks (`verify_residuals=True`), and 2.4–5.8%\n"
+        "longer with `verify_residuals=False`. Structax was 2.1× faster than PCG + SLQ\n"
+        "(0.0394% SLQ error), 20.6× faster than a sequential scan, and 3.9× faster than full "
+        "rebuild.\n\n"
+        "Median default first-call latency was 2.5–4.4 s on the shorter workloads and 133.7 s "
+        "on the filter.\n"
+    )
+    return section, times, firsts, errors
 
 
 def test_front_page_performance_tables(bench):
@@ -280,11 +378,57 @@ def test_front_page_performance_tables(bench):
     ],
 )
 def test_front_page_performance_mutation_control(bench, original, corrupted):
-    root = Path(bench.__file__).resolve().parents[1]
-    times, firsts, errors = _load_rtx3090_measurements(root)
-    section = (root / "README.md").read_text().split("## Performance\n")[1].split("\n## ")[0]
+    section, times, firsts, errors = _legacy_v05_front_page_fixture(bench)
+    _check_front_page_performance(section, times, firsts, errors, bench)
     assert original in section
     with pytest.raises(AssertionError):
         _check_front_page_performance(
             section.replace(original, corrupted, 1), times, firsts, errors, bench
+        )
+
+
+@pytest.mark.parametrize(
+    ("original", "corrupted"),
+    [
+        ("| 13.101 |", "| 13.102 |"),
+        ("| 3.922 |", "| 3.923 |"),
+        (
+            "| 3.420 (Parallel scan) | 507.880 (Sequential scan) |",
+            "| 507.880 (Sequential scan) | 3.420 (Parallel scan) |",
+        ),
+        (
+            "| 3.420 (Parallel scan) | 507.880 (Sequential scan) |",
+            "| 3.420 (Sequential scan) | 507.880 (Parallel scan) |",
+        ),
+        (
+            "| Workload | Structax default (ms) | Same method by hand (ms) "
+            "| General alternative (ms) | JAX LOC |",
+            "| Workload | Same method by hand (ms) | Structax default (ms) "
+            "| General alternative (ms) | JAX LOC |",
+        ),
+        ("| not timed |", "| 12.325 (Two eigh) |"),
+        ("| OOM (80 GB dense) |", "| not timed |"),
+        ("| not run (80 GB dense) |", "| OOM (80 GB dense) |"),
+        ("4.7 s", "14.7 s"),
+        ("2.0× faster", "12.0× faster"),
+        (
+            "0.5–0.9% longer than hand-written exact\n"
+            "implementations with default residual checks (`verify_residuals=True`), and "
+            "2.2–2.3%\nlonger with `verify_residuals=False`",
+            "2.2–2.3% longer than hand-written exact\n"
+            "implementations with default residual checks (`verify_residuals=True`), and "
+            "0.5–0.9%\nlonger with `verify_residuals=False`",
+        ),
+    ],
+)
+def test_front_page_performance_current_mutation_control(bench, original, corrupted):
+    root = Path(bench.__file__).resolve().parents[1]
+    times, firsts, errors = _load_rtx3090_measurements(root)
+    section = (root / "README.md").read_text().split("## Performance\n")[1].split("\n## ")[0]
+    _check_front_page_performance(section, times, firsts, errors, bench)
+    target = "| not run (80 GB dense) |" if original == "| OOM (80 GB dense) |" else original
+    assert target in section
+    with pytest.raises(AssertionError):
+        _check_front_page_performance(
+            section.replace(target, corrupted, 1), times, firsts, errors, bench
         )

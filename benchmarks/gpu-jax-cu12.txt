@@ -1,8 +1,13 @@
+# JAX 0.12.1 + CUDA 12 environment pinned for RTX 3090 benchmarks on nvidia5
+# (NVIDIA driver 535.183.01 / CUDA 12.2, CUDA toolkit 12.6.68).
+# Note: PyTorch >= 2.15 CUDA wheels require CUDA 13.2 (a newer driver than 535),
+# so PyTorch torch.compile(fullgraph=True) Inductor speedups are verified on CPU
+# PyTorch 2.15/2.16 while RTX 3090 GPU timings use JAX 0.12.1 CUDA 12.
 array-api-compat==1.16.0
-jax==0.8.2
-jax-cuda12-pjrt==0.8.2
-jax-cuda12-plugin==0.8.2
-jaxlib==0.8.2
+jax==0.12.1
+jax-cuda12-pjrt==0.12.1
+jax-cuda12-plugin==0.12.1
+jaxlib==0.12.1
 numpy==2.5.5
 nvidia-cublas-cu12==12.9.3.13
 nvidia-cuda-cccl-cu12==12.9.27
