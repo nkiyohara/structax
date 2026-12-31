@@ -95,24 +95,26 @@ uv run --python 3.11 python scripts/run_tests.py ci:1/12 -n 4 --dist worksteal \
 
 Each shard takes a contiguous slice of the collected items. Cuts follow cumulative
 duration and favor a function boundary within 5% of the target shard duration.
-`tests/test_durations.json` records seconds per node ID for Python 3.11 and 3.13.
+`tests/test_durations.json` records seconds per node ID for Python 3.11, 3.12 and 3.13.
 Other runtimes use the closest minor, preferring the lower one on ties. New items
 use their file's median or the global median for a new file. An empty table gives
 all items equal weight.
 
-Seed both tables from the first successful sharded CI run. For subsequent
-refreshes, use a successful `main` run and update manually. Use a fresh directory
-for each run and commit the resulting JSON. Routine pull requests need no refresh.
+To refresh all three tables, choose successful runs for the same `main` commit.
+Download the Python 3.11 and 3.13 shards from CI (`ci.yml`) and the Python 3.12
+shards from CI Full Matrix & Slow (`ci-full.yml`) into one fresh directory.
+Commit the resulting JSON. Routine pull requests need no refresh.
 
 ```sh
-gh run download RUN_ID --pattern 'junit-3.*' --pattern 'manifest-3.*' --dir reports
+gh run download CI_RUN_ID --pattern 'junit-3.*' --pattern 'manifest-3.*' --dir reports
+gh run download FULL_RUN_ID --pattern 'junit-3.12-*' --pattern 'manifest-3.12-*' --dir reports
 python3 scripts/update_test_durations.py reports
 ```
 
-Before merging the initial change, check at least 95% timing coverage per table
-and inspect queue times and peak resident memory on CI. Require all checks to
-pass and each version's slowest shard to take at most 25 minutes and at most
-1.3 times that version's mean shard time.
+The script checks for at least 95% timing coverage per table. Inspect queue
+times and peak resident memory on CI. Require all checks to pass and each
+version's slowest shard to take at most 25 minutes and at most 1.3 times
+that version's mean shard time.
 
 For local runs and the slow suites, five groups remain available. Use
 `uv run --inexact python scripts/run_tests.py rules -n 4 --dist worksteal`
