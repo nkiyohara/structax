@@ -48,7 +48,7 @@ This page is generated from `structax.api.default_rules` and the Lean library.
 | `Structax.Derivatives` | 26 |
 | `Structax.Diagonal` | 2 |
 | `Structax.Displacement` | 8 |
-| `Structax.ErrorBounds` | 89 |
+| `Structax.ErrorBounds` | 99 |
 | `Structax.Estimators` | 4 |
 | `Structax.ExpClosures` | 10 |
 | `Structax.FactorUpdates` | 4 |
