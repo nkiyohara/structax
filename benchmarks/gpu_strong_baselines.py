@@ -405,6 +405,13 @@ def reference(case, args, xp=np):
     return np.linalg.solve(matrix, rhs), np.linalg.slogdet(matrix)[1]
 
 
+def _nan_preserving_max(values):
+    items = list(values)
+    if any(math.isnan(v) for v in items):
+        return float("nan")
+    return max(items)
+
+
 def accuracy(case, args, actual, xp):
     if case == "filter":
         expected = reference(case, args, xp)
@@ -416,11 +423,11 @@ def accuracy(case, args, actual, xp):
         expected_val, expected_grads = _grad_reference(*args, xp=xp)
         actual_val, actual_grads = actual
         val_err = float(abs(actual_val - expected_val) / abs(expected_val))
-        grad_err = max(
+        grad_errs = [
             float(xp.linalg.norm(a - e) / xp.linalg.norm(e))
             for a, e in zip(actual_grads, expected_grads, strict=True)
-        )
-        return [val_err, grad_err]
+        ]
+        return [val_err, _nan_preserving_max(grad_errs)]
     if case == "stream":
         expected = reference(case, args, xp)
         return [float(xp.linalg.norm(actual - expected) / xp.linalg.norm(expected))]
@@ -588,8 +595,8 @@ def summarize(rows):
         **summary,
         warm_ms=statistics.median(row["warm_ms"] for row in rows),
         first_ms=statistics.median(row["first_ms"] for row in rows),
-        peak_mib=max(row["peak_mib"] for row in rows),
-        errors=[max(column) for column in errors],
+        peak_mib=_nan_preserving_max(row["peak_mib"] for row in rows),
+        errors=[_nan_preserving_max(column) for column in errors],
     )
 
 

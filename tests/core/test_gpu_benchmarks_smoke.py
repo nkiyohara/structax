@@ -104,6 +104,23 @@ def test_published_measurements(bench):
     assert all(commit[:8] in page for page in pages)
 
 
+def test_grad_accuracy_does_not_mask_nan(bench):
+    with jax.enable_x64():
+        args = tuple(jnp.asarray(x) for x in bench.inputs("grad", small=True))
+        val, (grad_d, grad_u) = bench.bind(bench.gp_grad, jnp, True)(*args)
+        clean = bench.accuracy("grad", args, (val, (grad_d, grad_u)), jnp)
+        assert clean[0] < 1e-9 and clean[1] < 1e-9
+        corrupted_u = grad_u.at[0, 0].set(jnp.nan)
+        bad = bench.accuracy("grad", args, (val, (grad_d, corrupted_u)), jnp)
+        assert np.isnan(bad[1]) and not (bad[1] < 1e-9)
+    runs = [
+        dict(warm_ms=1.0, first_ms=10.0, peak_mib=5.0, errors=[0.0, 1e-16]),
+        dict(warm_ms=2.0, first_ms=11.0, peak_mib=6.0, errors=[0.0, float("nan")]),
+    ]
+    summary = bench.summarize(runs)
+    assert np.isnan(summary["errors"][1])
+
+
 def test_process_summary(bench):
     runs = [
         dict(warm_ms=warm, first_ms=cold, peak_mib=peak, errors=[error, 0])
@@ -200,7 +217,7 @@ def _check_front_page_performance(section, times, firsts, errors, bench):
         "stream": "Full rebuild",
         "grad": None,
     }
-    none_label = {"sum": "not timed", "grad": "OOM (80 GB dense)"}
+    none_label = {"sum": "not timed", "grad": "not run (80 GB dense)"}
     matched = 0
     for case, methods in bench.CASES.items():
         spec_idx = 2 if case == "filter" else 1
@@ -309,7 +326,7 @@ def _legacy_v05_front_page_fixture(bench):
         f"| Online Gaussian, 128 updates in 256 dimensions | 15.449 "
         f"| 4.974 (Potter update) | 60.372 (Full rebuild) | {loc['stream']} |\n"
         f"| Diagonal + rank-20 GP NLL + `jax.grad`, order 100,000 | 3.922 "
-        f"| 2.085 (Woodbury + AD) | OOM (80 GB dense) | {loc['grad']} |\n\n"
+        f"| 2.085 (Woodbury + AD) | not run (80 GB dense) | {loc['grad']} |\n\n"
         "On the two Kronecker workloads, Structax took 15–17% longer than hand-written exact\n"
         "implementations with default residual checks (`verify_residuals=True`), and 2.4–5.8%\n"
         "longer with `verify_residuals=False`. Structax was 2.1× faster than PCG + SLQ\n"
@@ -391,6 +408,7 @@ def test_front_page_performance_mutation_control(bench, original, corrupted):
         ),
         ("| not timed |", "| 12.325 (Two eigh) |"),
         ("| OOM (80 GB dense) |", "| not timed |"),
+        ("| not run (80 GB dense) |", "| OOM (80 GB dense) |"),
         ("4.7 s", "14.7 s"),
         ("2.0× faster", "12.0× faster"),
         (
@@ -408,8 +426,9 @@ def test_front_page_performance_current_mutation_control(bench, original, corrup
     times, firsts, errors = _load_rtx3090_measurements(root)
     section = (root / "README.md").read_text().split("## Performance\n")[1].split("\n## ")[0]
     _check_front_page_performance(section, times, firsts, errors, bench)
-    assert original in section
+    target = "| not run (80 GB dense) |" if original == "| OOM (80 GB dense) |" else original
+    assert target in section
     with pytest.raises(AssertionError):
         _check_front_page_performance(
-            section.replace(original, corrupted, 1), times, firsts, errors, bench
+            section.replace(target, corrupted, 1), times, firsts, errors, bench
         )

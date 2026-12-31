@@ -898,17 +898,17 @@ warm measurements are possible:
 | sum | 1666.2 | `nonstrict_trace` input |
 | filter | 1707.2 | `nonstrict_trace` input |
 | stream | 1757.0 | `nonstrict_trace` input |
-| grad | 1597.8 | `Dense` dataclass fields |
+| grad | 1597.8 | `queries.Apply` dataclass fields |
 
 On supported PyTorch 2.15 and 2.16 (verified on CPU in CI and on Slurm float64
 benchmarks), `torch.compile(fullgraph=True, backend="inductor")` captures
 `product`, `sum`, `LinearGaussianStateSpace.filter`, `OnlineFilter.step`, and
 `OnlineGaussian` updates in a single graph with zero graph breaks, speeding up
-warm execution by 73.4× on dense `OnlineGaussian` (`n=16, m=4`: 11.672 ms
-baseline eager to 0.159 ms Inductor) and 85.4× on sequential
-`LinearGaussianStateSpace.filter` (`T=16`: 121.919 ms baseline eager to 1.428 ms
-Inductor). Measuring compiled PyTorch on CUDA requires a host with a CUDA 13.2
-driver and PyTorch >= 2.15.
+warm execution by 48×–51× over same-revision eager at small problem sizes
+(dense `OnlineGaussian` at `n=16, m=4`: 7.702 ms eager to 0.159 ms Inductor,
+48.4×; sequential `LinearGaussianStateSpace.filter` at `T=16`: 72.740 ms eager
+to 1.428 ms Inductor, 50.9×). Measuring compiled PyTorch on CUDA requires a
+host with a CUDA 13.2 driver and PyTorch >= 2.15.
 
 #### Warm timing summary
 
@@ -924,37 +924,36 @@ each). JAX LOC gives Structax / baseline.
 | Online Gaussian, 128 updates in 256 dimensions | Potter root update | 12.533 / 12.542 / 5.034 | 678.065 / 669.000 / 22.041 | 6 / 11 |
 | Diagonal + rank-20 GP NLL + `jax.grad`, order 100,000 | Woodbury + AD | 3.922 / 3.623 / 2.085 | 40.244 / 35.319 / 4.232 | 9 / 11 |
 
-On JAX CUDA, both Kronecker workloads reach parity with hand-written exact
+On JAX CUDA, both Kronecker workloads stay close to hand-written exact
 implementations: Structax took 0.5–0.9% longer with default residual checks
 (`verify_residuals=True`, 1.005×–1.009×) and 2.2–2.3% longer with
-`verify_residuals=False` (within process variation on the shared server), in
-3 lines instead of 12 for the product and 2 instead of 6 for the sum. Both
-Structax product configurations beat PCG plus SLQ (2.0× faster by default),
-while computing an exact log determinant instead of SLQ's 0.0394% relative
-error.
+`verify_residuals=False`, in 3 lines instead of 12 for the product and 2
+instead of 6 for the sum. Both Structax product configurations beat PCG plus
+SLQ (2.0× faster by default), while computing an exact log determinant instead
+of SLQ's 0.0394% relative error.
 
 On the full-output Kalman filter (means, covariances and marginal
-log-likelihood), single-scan blocked scheduling cut JAX first-call compile
-latency by ~28.7× from 133.7 s (0.5.0) to 4.7 s by default (2.3 s with
-verification off), which is faster to compile than the 5.6 s hand-written
-full-output parallel baseline. Warm JAX execution improved to 11.994 ms by
-default (8.749 ms unchecked), 42.3× faster than the full-output sequential
-filter (507.880 ms), while the unchecked 39-line hand-written parallel scan
-remained faster on warm calls (3.420 ms, 3.5× vs checked / 2.6× vs unchecked)
-because Structax retains per-step solve, status and symmetry checks inside the
-scan.
+log-likelihood), median first-call latency (tracing, planning, compilation,
+initialization and first run) on JAX was 4.7 s by default and 2.3 s with
+verification off, compared with 5.6 s for the hand-written full-output
+parallel baseline. Warm JAX execution took 11.994 ms by default (8.749 ms
+unchecked), 42.3× faster than the full-output sequential filter (507.880 ms),
+while the unchecked 39-line hand-written parallel scan remained faster on warm
+calls (3.420 ms, 3.5× vs checked / 2.6× vs unchecked) because Structax retains
+per-step solve, status and symmetry checks inside the blocked scan.
 
-For online updates, Structax improved from 15.449 ms (0.5.0) to 12.533 ms on
-JAX (3.7× faster than full rebuild at 46.935 ms), while the unchecked
-hand-written Potter recurrence remained ~2.5× faster (5.034 ms) due to
-launch-bound per-step checks and `lax.cond` overhead. On the order-100,000
-diagonal plus rank-20 GP NLL + `jax.grad` workload (where a dense float64
-matrix would take 80 GB and OOM on 24 GB), Structax computed value and exact
-query-level gradients (without differentiating through Cholesky) in 3.922 ms
-default / 3.623 ms unchecked (274 MiB peak, max gradient error 4.5e-16) vs
-2.085 ms for an unchecked hand-written Woodbury + AD baseline. Across all five
-workloads, legacy eager PyTorch 2.14.1+cu126 had much larger Python dispatch
-gaps against specialized baselines than compiled JAX.
+For online updates, Structax took 12.533 ms by default on JAX (3.7× faster
+than full rebuild at 46.935 ms), while the unchecked hand-written Potter
+recurrence remained ~2.5× faster (5.034 ms) due to launch-bound per-step
+checks and `lax.cond` overhead; on legacy eager PyTorch 2.14.1+cu126, online
+updates were slower than full rebuild (678.065 vs 49.768 ms). On the
+order-100,000 diagonal plus rank-20 GP NLL + `jax.grad` workload (where dense
+float64 storage would take 80 GB and was not run), Structax computed value and
+exact query-level gradients (without differentiating through Cholesky) in
+3.922 ms default / 3.623 ms unchecked (274 MiB peak, max gradient error
+4.5e-16) vs 2.085 ms for an unchecked hand-written Woodbury + AD baseline.
+Across all five workloads, legacy eager PyTorch 2.14.1+cu126 had much larger
+Python dispatch gaps against specialized baselines than compiled JAX.
 
 ### What residual verification checks
 

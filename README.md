@@ -120,37 +120,28 @@ JAX LOC gives Structax / hand-written baseline.
 | Kronecker sum, order 16,384 | 12.382 | 12.325 (Two eigh) | not timed | 2 / 6 |
 | Four-state Kalman filter (means, covs, log-lik), 16,384 steps | 11.994 | 3.420 (Parallel scan) | 507.880 (Sequential scan) | 3 / 39 |
 | Online Gaussian, 128 updates in 256 dimensions | 12.533 | 5.034 (Potter update) | 46.935 (Full rebuild) | 6 / 11 |
-| Diagonal + rank-20 GP NLL + `jax.grad`, order 100,000 | 3.922 | 2.085 (Woodbury + AD) | OOM (80 GB dense) | 9 / 11 |
+| Diagonal + rank-20 GP NLL + `jax.grad`, order 100,000 | 3.922 | 2.085 (Woodbury + AD) | not run (80 GB dense) | 9 / 11 |
 
 On the two Kronecker workloads, Structax took 0.5–0.9% longer than hand-written exact
 implementations with default residual checks (`verify_residuals=True`), and 2.2–2.3%
-longer with `verify_residuals=False` (within process variation on the shared server,
-while the hand-written baselines omit residual checks, status tracking and custom AD).
-Against general alternatives, Structax was 2.0× faster than PCG + SLQ on the Kronecker
-product with an exact log determinant (vs 0.0394% SLQ error), 42.3× faster than a
-sequential scan on the full-output Kalman filter, and 3.7× faster than full rebuild on
-online updates. On the order-100,000 diagonal plus rank-20 GP log-likelihood and
-gradient, where a dense float64 matrix would take 80 GB, Structax ran in 3.922 ms
-default (3.623 ms with `verify_residuals=False`, 274 MiB peak) vs 2.085 ms for an
-unchecked hand-written Woodbury + AD baseline.
+longer with `verify_residuals=False` (the hand-written baselines omit residual checks,
+status tracking and custom AD). Against general alternatives, Structax was 2.0× faster
+than PCG + SLQ on the Kronecker product with an exact log determinant (vs 0.0394% SLQ
+error), 42.3× faster than a sequential scan on the full-output Kalman filter, and 3.7×
+faster than full rebuild on online updates.
 
-Hand-written unchecked code remained faster on warm parallel filter calls (11.994 ms
-checked / 8.749 ms unchecked vs 3.420 ms for a 39-line full-output associative scan,
-because Structax retains per-step solve, status and symmetry checks inside the blocked
-scan) and on warm online Gaussian updates (12.533 ms checked / 12.542 ms unchecked vs
-5.034 ms, ~2.5× due to launch-bound per-step checks and `lax.cond` overhead).
+Hand-written unchecked code remained faster on warm parallel filter calls (11.994 /
+8.749 ms checked / unchecked vs 3.420 ms, retaining per-step solve, status and symmetry
+checks), warm online updates (12.533 / 12.542 vs 5.034 ms, ~2.5× from per-step checks
+and `lax.cond`), and warm GP NLL + `jax.grad` (3.922 / 3.623 vs 2.085 ms).
 
 Median default first-call latency (tracing, planning, compilation, initialization and
-first run) was 1.5–4.3 s on the four other workloads and 4.7 s on the 16,384-step
-filter (2.3 s with `verify_residuals=False`, down ~28.7× from 133.7 s in 0.5.0 and
-faster to compile than the 5.6 s hand-written parallel baseline). On CPU PyTorch
-2.15/2.16, `torch.compile(fullgraph=True, backend="inductor")` runs 73×–85× faster
-than baseline eager on `OnlineGaussian` and `LinearGaussianStateSpace.filter`; because
-PyTorch >= 2.15 CUDA wheels require CUDA 13.2 and this RTX 3090 host runs driver 535
-(CUDA 12.2), the guide reports legacy eager PyTorch 2.14.1+cu126 separately. See
-[RTX 3090 benchmarks](https://nkiyohara.github.io/structax/latest/guide/frameworks-and-backends/#rtx-3090-benchmarks)
-for the full JAX and PyTorch tables, checked vs unchecked ratios, peak memory, and
-reproduction commands.
+first run) was 1.5–4.3 s on the other four workloads and 4.7 s on the 16,384-step
+filter (2.3 s unchecked vs 5.6 s for the hand-written parallel baseline). Because
+PyTorch >= 2.15 CUDA wheels need CUDA 13.2 and this host runs driver 535 (CUDA 12.2),
+see [RTX 3090 benchmarks](https://nkiyohara.github.io/structax/latest/guide/frameworks-and-backends/#rtx-3090-benchmarks)
+for full JAX tables, checked ratios, CPU PyTorch 2.15/2.16 Inductor results, legacy
+eager PyTorch 2.14.1+cu126 numbers, and reproduction commands.
 
 ## When to use it
 
