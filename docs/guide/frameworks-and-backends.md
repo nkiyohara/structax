@@ -886,11 +886,11 @@ warm measurements were possible.
 | filter | 1394.4 | `RLock` context manager |
 | stream | 1664.9 | `Dense` dataclass fields |
 
-The failures depend on the workload. On CPU with PyTorch 2.15 and 2.16,
-the two Kronecker workloads compiled into one graph each with zero graph
-breaks and matched eager results. The filter and online calls still failed
-full-graph capture, as recorded in [issue #220](https://github.com/nkiyohara/structax/issues/220).
-The CPU results establish capture behavior only.
+On CPU with PyTorch 2.15 and 2.16, the two Kronecker workloads compiled
+into one graph each and matched eager results. Current CPU tests also
+verify `torch.compile(fullgraph=True)` without graph breaks for
+`LinearGaussianStateSpace.filter`, `OnlineFilter.step` and `OnlineGaussian`
+updates. The CUDA measurements above describe the earlier benchmark checkout.
 
 #### Warm timing summary
 
