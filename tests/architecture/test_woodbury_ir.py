@@ -5,6 +5,24 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from support.lean_ir_controls import (
+    WOODBURY_LIMIT as LIMIT,
+)
+from support.lean_ir_controls import (
+    edit_instruction as _edit,
+)
+from support.lean_ir_controls import (
+    woodbury_mutations as _mutations,
+)
+from support.lean_ir_controls import (
+    woodbury_plan as _plan,
+)
+from support.lean_ir_controls import (
+    woodbury_solve as _solve,
+)
+from support.lean_ir_controls import (
+    woodbury_wrong_sign as _wrong_sign,
+)
 
 import structax as stx
 from structax.errors import Unsupported
@@ -13,7 +31,6 @@ from structax.interop.lean import _checked, _diagonal, _dispatch, _woodbury
 from structax.planner.verification import ProofRejected
 
 ROOT = Path(__file__).resolve().parents[2] / "lean"
-LIMIT = stx.Limits(max_dense_entries=4)
 
 
 @pytest.fixture(autouse=True)
@@ -22,30 +39,8 @@ def numpy_backend():
         yield
 
 
-def _case():
-    d = np.ones(6)
-    u = np.eye(6, 2)
-    w = np.array([[-1.0, 1.0, 1.0, 0.0, 0.0, 0.0], [2.0, 0.0, 0.0, 0.0, 0.0, 0.0]])
-    b = np.arange(12.0).reshape(6, 2)
-    return d, u, w, b
-
-
-def _solve(d, u, w, b):
-    return stx.solve(stx.diag(d) + stx.dense(u) @ stx.dense(w), b)
-
-
-def _plan():
-    return stx.plan(_solve(*_case()), limits=LIMIT)
-
-
 def _alter(plan, program):
     return replace(plan, _assembled=replace(plan._assembled, program=program))
-
-
-def _edit(program, ins, **changes):
-    new = replace(ins, **changes)
-    assert new != ins and any(i is ins for i in program.body)
-    return replace(program, body=tuple(new if i is ins else i for i in program.body))
 
 
 @pytest.mark.parametrize("update", [False, True], ids=["diagonal", "woodbury"])
@@ -151,38 +146,6 @@ def test_shared_transpose_after_reload(lean_library, tmp_path):
     object.__setattr__(checked._execution, "_program", _wrong_sign(checked._execution._program))
     with pytest.raises(ValueError, match="changed"):
         checked.results(q)
-
-
-def _wrong_sign(program):
-    # The residual check has an integer −1, a power of two. The sign has the matrix dtype.
-    (minus,) = [
-        i
-        for i in program.body
-        if i.op == "constant"
-        and dict(i.static)["value"] == -1
-        and np.issubdtype(i.outputs[0].dtype, np.floating)
-    ]
-    return _edit(
-        program, minus, static=tuple((k, 1 if k == "value" else v) for k, v in minus.static)
-    )
-
-
-def _mutations(p):
-    yield "correction", _wrong_sign(p)
-    lu = next(i for i in p.body if i.op == "lu")
-    gather = next(i for i in p.body if i.op == "gather")
-    assert lu.inputs[0].shape[0].value == gather.inputs[0].shape[1].value
-    # The two kernel operands have the same size, but different meanings.
-    changed = _edit(p, lu, inputs=(gather.inputs[0],))
-    yield "exchanged", _edit(changed, gather, inputs=(lu.inputs[0], gather.inputs[1]))
-    # Use B instead of U on the left of the residual action. Same shape, wrong map.
-    multiply = [i for i in p.body if i.op == "matmul" and i.inputs[0] is p.inputs[1]][-1]
-    yield "residual", _edit(p, multiply, inputs=(p.inputs[-1], multiply.inputs[1]))
-    first, last = [i for i in p.body if i.op == "eq" and i.inputs[0].per_column]
-    yield "mask", _edit(p, last, inputs=first.inputs)
-    # The finite test still reaches the guard and the mask, but not the public status.
-    record, *retained = p.results
-    yield "reported", replace(p, results=(replace(record, status=first.inputs[0]), *retained))
 
 
 @pytest.mark.slow

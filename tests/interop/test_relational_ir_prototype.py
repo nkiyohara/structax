@@ -1206,21 +1206,17 @@ def test_r3_residual_kept_records_and_zero_fold_controls():
 
 def test_r4_residual_action_shipped_controls_and_eye_size():
     """Critic & Opus R4: shipped block/Woodbury control dicts, dense ax/b attacks, eye_size."""
-    import importlib.util
-
-    def _load(rel_path: str):
-        spec = importlib.util.spec_from_file_location(Path(rel_path).stem, ROOT / rel_path)
-        assert spec is not None and spec.loader is not None
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        return mod
-
-    tbf = _load("tests/architecture/test_block_factorization_ir.py")
-    twb = _load("tests/architecture/test_woodbury_ir.py")
+    from support.lean_ir_controls import (
+        BLOCK_PYTHON_MUTATIONS,
+        BLOCK_STATIC_MUTATIONS,
+        block_plan,
+        woodbury_mutations,
+        woodbury_plan,
+    )
 
     with stx.use_backend("numpy"):
         # 1. All 16 shipped block controls (PYTHON_MUTATIONS + STATIC_MUTATIONS incl. eye_size)
-        p22, p33 = tbf._plan(2, 2), tbf._plan(3, 3)
+        p22, p33 = block_plan(2, 2), block_plan(3, 3)
         assert rel.encode_program(p22._program, layout=p22._layout).ports
         assert rel.encode_program(p33._program, layout=p33._layout).ports
         block_patterns = {
@@ -1241,15 +1237,16 @@ def test_r4_residual_action_shipped_controls_and_eye_size():
             "all_axis_float": "Expected all",
             "predicate_dtype": "Expected constant",
         }
-        for pl, muts in ((p33, tbf.PYTHON_MUTATIONS), (p22, tbf.STATIC_MUTATIONS)):
+        assert set(BLOCK_PYTHON_MUTATIONS) | set(BLOCK_STATIC_MUTATIONS) == set(block_patterns)
+        for pl, muts in ((p33, BLOCK_PYTHON_MUTATIONS), (p22, BLOCK_STATIC_MUTATIONS)):
             for name, fn in muts.items():
                 with pytest.raises(Unsupported, match=block_patterns[name]):
                     rel.encode_program(fn(pl._program), layout=pl._layout)
 
         # 2. Shipped Woodbury _mutations (incl. residual U -> B and exchanged)
-        wplan = twb._plan()
+        wplan = woodbury_plan()
         wb_base = rel.encode_program(wplan._program, layout=wplan._layout)
-        wb_muts = dict(twb._mutations(wplan._program))
+        wb_muts = dict(woodbury_mutations(wplan._program))
         with pytest.raises(Unsupported, match="original operand of the numerical predicate"):
             rel.encode_program(wb_muts["residual"], layout=wplan._layout)
         with pytest.raises(Unsupported, match="Unexpected or duplicate kept factor record"):

@@ -5,6 +5,42 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from support.lean_ir_controls import (
+    BLOCK_LIMIT as LIMIT,
+)
+from support.lean_ir_controls import (
+    BLOCK_PYTHON_MUTATIONS as PYTHON_MUTATIONS,
+)
+from support.lean_ir_controls import (
+    BLOCK_STATIC_MUTATIONS as STATIC_MUTATIONS,
+)
+from support.lean_ir_controls import (
+    block_answer_blocks as _answer_blocks,
+)
+from support.lean_ir_controls import (
+    block_arrays as _arrays,
+)
+from support.lean_ir_controls import (
+    block_constant as _constant,
+)
+from support.lean_ir_controls import (
+    block_lus as _lus,
+)
+from support.lean_ir_controls import (
+    block_plan as _plan,
+)
+from support.lean_ir_controls import (
+    block_query as _query,
+)
+from support.lean_ir_controls import (
+    block_uses as _uses,
+)
+from support.lean_ir_controls import (
+    edit_instruction as _edit,
+)
+from support.lean_ir_controls import (
+    producer_of as _producer,
+)
 
 import structax as stx
 from structax.errors import Unsupported
@@ -13,7 +49,6 @@ from structax.interop.lean import _block, _checked, _woodbury
 from structax.planner.verification import ProofRejected
 
 ROOT = Path(__file__).resolve().parents[2] / "lean"
-LIMIT = stx.Limits(max_dense_entries=16)
 
 
 @pytest.fixture(autouse=True)
@@ -22,74 +57,8 @@ def numpy_backend():
         yield
 
 
-def _arrays(p, q, seed=0):
-    rng = np.random.default_rng(seed)
-    a = rng.standard_normal((p, p)) + 4 * np.eye(p)
-    b = rng.standard_normal((p, q))
-    c = rng.standard_normal((q, p))
-    d = rng.standard_normal((q, q)) + 4 * np.eye(q)
-    return a, b, c, d, rng.standard_normal((p + q, 3))
-
-
-def _query(a, b, c, d, rhs):
-    blocks = ((stx.dense(a), stx.dense(b)), (stx.dense(c), stx.dense(d)))
-    return stx.solve(stx.block(blocks), rhs)
-
-
-def _plan(p, q):
-    return stx.plan(_query(*_arrays(p, q)), limits=LIMIT)
-
-
 def _alter(plan, program):
     return replace(plan, _assembled=replace(plan._assembled, program=program))
-
-
-def _edit(program, ins, **changes):
-    new = replace(ins, **changes)
-    assert new != ins and any(i is ins for i in program.body)
-    return replace(program, body=tuple(new if i is ins else i for i in program.body))
-
-
-def _producer(program, v):
-    return next(i for i in program.body if v in i.outputs)
-
-
-def _lus(program):
-    pivot, schur = (i for i in program.body if i.op == "lu")
-    return pivot, schur
-
-
-def _uses(program, lu):
-    """Forward substitutions through one factorization, in program order."""
-    (guarded,) = (
-        i.outputs[0] for i in program.body if i.op == "guard" and i.inputs[0] is lu.outputs[0]
-    )
-    return [
-        i
-        for i in program.body
-        if i.op == "solve_triangular" and dict(i.static)["unit"] and i.inputs[0] is guarded
-    ]
-
-
-def _insert(program, before, ins):
-    offset = program.body.index(before)
-    return replace(program, body=(*program.body[:offset], ins, *program.body[offset:]))
-
-
-def _constant(program, value, near):
-    """A fresh real scalar defined just before `near`."""
-    (minus,) = [
-        i
-        for i in program.body
-        if i.op == "constant" and dict(i.static)["value"] == -1 and i.outputs[0].dtype == np.float64
-    ]
-    out = replace(minus.outputs[0])
-    ins = replace(
-        minus,
-        outputs=(out,),
-        static=tuple((k, value if k == "value" else v) for k, v in minus.static),
-    )
-    return _insert(program, near, ins), out
 
 
 @pytest.mark.parametrize(
@@ -149,15 +118,6 @@ def _schur_sign(p):
     p, one = _constant(p, 1, scale)
     scale = _producer(p, term)
     return _edit(p, scale, inputs=(one, scale.inputs[1]))
-
-
-def _answer_blocks(p):
-    """The two row blocks concatenated into the returned solution."""
-    record = p.results[0]
-    where = _producer(p, record.value)
-    guarded = _producer(p, where.inputs[1])
-    raw = _producer(p, guarded.inputs[0]).inputs[0]
-    return _producer(p, raw)
 
 
 def _substituted(p):
@@ -229,158 +189,6 @@ end Case_{name}
     _check("".join(cases))
     with pytest.raises(ProofRejected, match="check query plan"):
         lean.check(_alter(plan, _schur_sign(plan._program)), lean_root=ROOT, require="exact")
-
-
-def _swapped_factor(p):
-    """The interior substitution reads the pivot factors of the same shape."""
-    lu_pivot, lu_schur = _lus(p)
-    (interior,) = _uses(p, lu_schur)
-    guarded = _uses(p, lu_pivot)[0].inputs[0]
-    return _edit(p, interior, inputs=(guarded, interior.inputs[1]))
-
-
-def _wrong_rows(p):
-    """Gather the interior RHS with the row map of the other factorization."""
-    lu_pivot, lu_schur = _lus(p)
-    (interior,) = _uses(p, lu_schur)
-    gather = _producer(p, interior.inputs[1])
-    rows = next(
-        i for i in p.body if i.op == "pivots_to_permutation" and i.inputs[0] is lu_pivot.outputs[1]
-    )
-    return _edit(p, gather, inputs=(gather.inputs[0], rows.outputs[0]))
-
-
-def _recomputed(p):
-    """The residual acts on a recomputed copy of a returned row block."""
-    concat = _answer_blocks(p)
-    action = next(
-        i
-        for i in p.body
-        if i.op == "matmul"
-        and _producer(p, i.inputs[1]).op == "getitem"
-        and _producer(p, i.inputs[1]).inputs == concat.outputs
-    )
-    piece = _producer(p, action.inputs[1])
-    start, stop = (int(x) for x in dict(piece.static)["index"][0][1:3])
-    block = concat.inputs[0] if start == 0 else concat.inputs[1]
-    original = _producer(p, block)
-    clone = replace(block)
-    p = _insert(p, action, replace(original, outputs=(clone,)))
-    return _edit(p, action, inputs=(action.inputs[0], clone))
-
-
-def _stale(p):
-    """Factor the Schur complement before its coupling update."""
-    _, lu_schur = _lus(p)
-    (schur,) = lu_schur.inputs
-    stale = next(x for x in _producer(p, schur).inputs if _producer(p, x).op == "matmul")
-    return _edit(p, lu_schur, inputs=(stale,))
-
-
-def _record_status(p):
-    """Expose the Schur factor under the pivot checks only."""
-    record, *rest = p.results
-    last = rest[-1]
-    return replace(p, results=(record, *rest[:-1], replace(last, status=rest[2].status)))
-
-
-def _record_value(p):
-    """Swap the recorded Schur complement for the pivot block."""
-    lu_pivot, _ = _lus(p)
-    record, *rest = p.results
-    rest[2] = replace(rest[2], value=lu_pivot.inputs[0])
-    return replace(p, results=(record, *rest))
-
-
-def _guard_status(p):
-    """Guard the interior solution with a duplicate of the pivot status."""
-    lu_pivot, lu_schur = _lus(p)
-    (interior,) = _uses(p, lu_schur)
-    back = next(
-        i for i in p.body if i.op == "solve_triangular" and i.inputs[1] is interior.outputs[0]
-    )
-    guard = next(i for i in p.body if i.op == "guard" and i.inputs[0] is back.outputs[0])
-    statuses = list(guard.inputs[1:])
-    statuses[-1] = statuses[0]
-    return _edit(p, guard, inputs=(guard.inputs[0], *statuses))
-
-
-PYTHON_MUTATIONS = {
-    "swapped_factor": _swapped_factor,
-    "wrong_rows": _wrong_rows,
-    "recomputed": _recomputed,
-    "stale": _stale,
-    "record_status": _record_status,
-    "record_value": _record_value,
-    "guard_status": _guard_status,
-}
-
-
-def _static(ins, **changes):
-    return tuple((k, changes.get(k, v)) for k, v in ins.static)
-
-
-def _eye_size(p):
-    """Execute a 3 × 3 identity where the registers declare 2 × 2."""
-    (eye,) = (i for i in p.body if i.op == "eye")
-    return _edit(p, eye, static=_static(eye, n=3))
-
-
-def _zeros_shape(p):
-    """Execute a 3 × 3 zero block where the registers declare 2 × 3."""
-    zeros = next(i for i in p.body if i.op == "zeros")
-    return _edit(p, zeros, static=_static(zeros, shape=(3, 3)))
-
-
-def _slice_float(p):
-    """Start the first RHS row block at 0.5 instead of 0."""
-    rows = next(i for i in p.body if i.op == "getitem" and i.inputs == (p.inputs[-1],))
-    ((kind, _, stop, step),) = dict(rows.static)["index"]
-    return _edit(p, rows, static=_static(rows, index=((kind, 0.5, stop, step),)))
-
-
-def _loose(op, key, convert, pick=lambda program, ins: True):
-    """Replace one static argument with a value of another type that compares equal.
-
-    `_edit` cannot express this: 0.0 == 0, False == 0, (0.0,) == (0,) and
-    dtype("float64") == None, so the edited call compares equal to the
-    original. Replace the static pair directly.
-    """
-
-    def mutate(p):
-        ins = next(i for i in p.body if i.op == op and key in dict(i.static) and pick(p.body, i))
-        old = dict(ins.static)[key]
-        static = tuple((k, convert(v) if k == key else v) for k, v in ins.static)
-        new = replace(ins, static=static)
-        assert new == ins and repr(dict(new.static)[key]) != repr(old)
-        return replace(p, body=tuple(new if i is ins else i for i in p.body))
-
-    return mutate
-
-
-def _read_by(reader):
-    """A constant read only by `reader`, such as the threshold of a predicate."""
-
-    def pick(body, ins):
-        (out,) = ins.outputs
-        return {i.op for i in body if out in i.inputs} == {reader}
-
-    return pick
-
-
-# Static arguments decide what the kernels execute. Declared shapes alone cannot.
-STATIC_MUTATIONS = {
-    "eye_size": _eye_size,
-    "zeros_shape": _zeros_shape,
-    "slice_float": _slice_float,
-    "axis_float": _loose("concatenate", "axis", float),
-    "axis_bool": _loose("concatenate", "axis", bool),
-    # Numerical predicates match their pattern call by call.
-    "max_axis_float": _loose("max", "axis", float),
-    "max_axis_bool": _loose("max", "axis", bool),
-    "all_axis_float": _loose("all", "axis", lambda axes: tuple(map(float, axes))),
-    "predicate_dtype": _loose("constant", "dtype", lambda dtype: None, _read_by("ge")),
-}
 
 
 @pytest.mark.parametrize("fault", sorted(PYTHON_MUTATIONS) + sorted(STATIC_MUTATIONS))
