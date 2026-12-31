@@ -40,9 +40,9 @@ plan.
     U = jnp.asarray(rng.standard_normal((n, k)))
     y = jnp.asarray(rng.standard_normal(n))
 
-    x, logdet, variances = gaussian_terms(d, U, y)
+    x, logdet, precision_diag = gaussian_terms(d, U, y)
     gradient = jax.grad(lambda d: gaussian_terms(d, U, y)[1])(d)
-    print(x.shape, variances.shape, gradient.shape)
+    print(x.shape, precision_diag.shape, gradient.shape)
     ```
 
     ```text
@@ -115,9 +115,9 @@ plan.
     U = torch.randn(n, k, dtype=torch.float64)
     y = torch.randn(n, dtype=torch.float64)
 
-    x, logdet, variances = gaussian_terms(d, U, y)
+    x, logdet, precision_diag = gaussian_terms(d, U, y)
     logdet.backward()
-    print(tuple(x.shape), tuple(variances.shape), tuple(d.grad.shape))
+    print(tuple(x.shape), tuple(precision_diag.shape), tuple(d.grad.shape))
     ```
 
     ```text
@@ -176,8 +176,8 @@ plan.
     y = rng.standard_normal(n)
 
     with stx.use_backend("numpy"):
-        x, logdet, variances = gaussian_terms(d, U, y)
-    print(type(x).__name__, x.shape, variances.shape)
+        x, logdet, precision_diag = gaussian_terms(d, U, y)
+    print(type(x).__name__, x.shape, precision_diag.shape)
     ```
 
     ```text

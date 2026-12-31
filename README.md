@@ -23,8 +23,8 @@
 Structax is structured linear algebra for JAX, PyTorch and NumPy. Write a linear operator
 from its structure and state the quantities you need: solves, log determinants, inverse
 diagonals, samples and exact derivatives. Structax plans them together while `jax.jit` or
-`torch.compile` traces, so queries and derivatives share factorizations and each
-evaluation of the 80 GB dense problem below needs only one 20 × 20 Cholesky factor.
+`torch.compile` traces, so the 80 GB dense problem below needs only small core factors:
+one 20 × 20 Cholesky for the queries, plus a 40 × 40 LU for `jax.grad`.
 
 ```sh
 pip install structax
@@ -74,10 +74,10 @@ n = 100,000  yᵀK⁻¹y = 69464.82  log|K| = 38688.98
 grad shapes: (100000,) (100000, 20)
 ```
 
-The dense matrix is never formed. Each evaluation computes one 20 × 20 Cholesky factor,
-through the Woodbury identity and the matrix determinant lemma. A `gp_terms` call shares
-it across the three outputs, and a `jax.grad` call shares its own across the value and
-the gradient. [`stx.plan`](https://nkiyohara.github.io/structax/latest/guide/planning-and-limits/#reading-explain)
+The dense matrix is never formed. Through the Woodbury identity and the matrix
+determinant lemma, a `gp_terms` call computes one 20 × 20 Cholesky factor and shares it
+across the three outputs. A `jax.grad` call computes the same factor once for the value
+and the gradient, plus a 40 × 40 LU for the derivative of the log determinant. [`stx.plan`](https://nkiyohara.github.io/structax/latest/guide/planning-and-limits/#reading-explain)
 shows the chosen rules before anything runs. The diagram shows a solve and a log
 determinant sharing one factor.
 
