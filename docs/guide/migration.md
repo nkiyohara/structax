@@ -14,9 +14,10 @@ The default check still uses exact dyadic arithmetic. Pass `mode="rump"`
 for vectorized bounds or `mode="eft"` to compensate cancellation.
 Storage in `float16` or `bfloat16` gives a `DIAGNOSTIC` report in every
 mode. Only `rump` and `eft` also downgrade for an unverified backend
-profile. On JAX, this includes flag files in `XLA_FLAGS` and CPU fast math
-enabled at startup. Clearing the variable after initialization leaves XLA's
-settings in effect. Read `report.explain()` for the reason. Use
+profile. On JAX, Structax checks both inline `XLA_FLAGS` and XLA's effective
+options. A flag file that enables CPU fast math gives a `DIAGNOSTIC` report
+even if you clear `XLA_FLAGS` after initialization. A file that leaves fast
+math disabled still permits bounds. Read `report.explain()` for the reason. Use
 `require="bound"` to raise `ValueError` unless all columns have bounds.
 
 ## Streaming state-space inference

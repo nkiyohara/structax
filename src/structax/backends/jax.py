@@ -1179,8 +1179,6 @@ class JAX(Backend):
         if len(value.devices()) != 1 or value.device.platform not in ("cpu", "gpu"):
             return "Unverified device or sharding for HIGHEST precision"
         for token in os.environ.get("XLA_FLAGS", "").split():
-            if not token.startswith("-"):
-                return "Unverified XLA flag file"
             name, _, setting = token.lstrip("-").casefold().partition("=")
             # XLA treats a bare boolean flag as enabled. Fail closed on unknown values.
             if name == "xla_cpu_enable_fast_math" and setting not in ("false", "0"):

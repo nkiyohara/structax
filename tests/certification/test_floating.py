@@ -302,7 +302,21 @@ def test_jax_runtime_fast_math(tmp_path, source):
         env.pop("XLA_FLAGS", None)
     else:
         env["XLA_FLAGS"] = flag + ("true" if source == "cleared" else source)
+    _check_jax_runtime(env, source)
 
+
+@pytest.mark.parametrize("source", ["benign_file", "thread_flags"])
+def test_jax_unverified_flag_file(tmp_path, source):
+    if source == "benign_file":
+        path = tmp_path / "safe.flags"
+        path.write_text("--xla_cpu_enable_fast_math=false\n")
+        flags = str(path)
+    else:
+        flags = "--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1"
+    _check_jax_runtime(dict(os.environ, JAX_PLATFORMS="cpu", XLA_FLAGS=flags), source)
+
+
+def _check_jax_runtime(env, source):
     code = """
 import os
 import sys
@@ -323,21 +337,13 @@ for mode in ("rump", "eft"):
     report = stx.certify(q, r, mode=mode)
     if source in ("file", "cleared"):
         assert report.level is stx.CertificationLevel.DIAGNOSTIC, report.explain()
-        reason = "XLA flag file" if source == "file" else "XLA fast math"
-        with pytest.raises(ValueError, match=reason):
+        with pytest.raises(ValueError, match="XLA fast math"):
             stx.certify(q, r, mode=mode, require="bound")
     else:
         assert report.level is stx.CertificationLevel.BOUND, report.explain()
+        stx.certify(q, r, mode=mode, require="bound")
 """
     subprocess.run([sys.executable, "-c", code, source], env=env, check=True, timeout=60)
-
-
-def test_jax_unverified_flag_file(monkeypatch):
-    x = jax.device_put(np.ones(2))
-    q, r = stx.diag(x) @ x, _result(np.ones(2), jax.device_put)
-    monkeypatch.setenv("XLA_FLAGS", "--xla_cpu_enable_fast_math=false extra.flags")
-    for mode in MODES:
-        _diagnostic(q, r, "XLA flag file", mode)
 
 
 def test_jax_missing_debug_options(monkeypatch):
