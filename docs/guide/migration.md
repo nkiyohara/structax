@@ -45,7 +45,8 @@ streams.
 ### Numerical certification
 
 Pass a query and its `Result` to [`stx.certify`](../reference/certification.md) for a
-bound on the error of a solve or action. Call it outside JIT.
+bound on the error of a solve or action. Call it outside JIT. It returns a
+`stx.Certification`, whose columns each have a `stx.CertificationLevel`.
 
 ```python
 import numpy as np
@@ -145,7 +146,9 @@ import numpy as np
 import structax as stx
 
 rows, cols = [0, 0, 1, 1], [0, 1, 0, 1]
-template = stx.sparsity.static_sparse(np.ones(4), rows, cols, (2, 2), stx.positive_definite)
+template = stx.sparsity.static_sparse(
+    np.array([2.0, 1.0, 1.0, 2.0]), rows, cols, (2, 2), stx.positive_definite
+)
 closure = stx.sparsity.sparse_factor_closure(template)
 for diagonal in (3.0, 4.0):
     factor = closure.factor(np.array([diagonal, 1.0, 1.0, diagonal]))

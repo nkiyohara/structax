@@ -28,10 +28,11 @@ this page enable 64-bit JAX, which float64 and complex128 inputs need.
 ## A Gaussian likelihood
 
 A Gaussian model $y \sim \mathcal N(0, K)$ needs $K^{-1} y$ and $\log\det K$ for its
-likelihood, and $\operatorname{diag}(K^{-1})$ for its posterior variances. The operator
-and the queries go inside `@stx.compute`, which takes and returns ordinary arrays.
-`stx.inv(K)` is an expression, not a computed inverse: `K_inv @ y`
-asks for a solve, and `stx.diagonal(K_inv)` for the diagonal of the inverse.
+likelihood, and the precision diagonal $\operatorname{diag}(K^{-1})$ for its
+leave-one-out predictive variances, $1 / (K^{-1})_{ii}$. The operator and the queries
+go inside `@stx.compute`, which takes and returns ordinary arrays. `stx.inv(K)` is an
+expression, not a computed inverse: `K_inv @ y` asks for a solve, and
+`stx.diagonal(K_inv)` for the diagonal of the inverse.
 
 ```python
 import jax
@@ -56,9 +57,9 @@ d = jnp.asarray(rng.uniform(1, 2, n))
 U = jnp.asarray(rng.standard_normal((n, 10)))
 y = jnp.asarray(rng.standard_normal(n))
 
-alpha, logdet, variances = gp_terms(d, U, y)
+alpha, logdet, precision_diag = gp_terms(d, U, y)
 value = 0.5 * (y @ alpha + logdet + n * np.log(2 * np.pi))
-print(f"{value:.6f}", variances.shape)
+print(f"{value:.6f}", precision_diag.shape)
 ```
 
 ```text
@@ -72,7 +73,7 @@ print(f"{value:.6f}", variances.shape)
     _, dense_logdet = np.linalg.slogdet(dense)
     reference = 0.5 * (y @ np.linalg.solve(dense, y) + dense_logdet + n * np.log(2 * np.pi))
     np.testing.assert_allclose(value, reference, rtol=1e-10)
-    np.testing.assert_allclose(variances, np.diag(np.linalg.inv(dense)), rtol=1e-9)
+    np.testing.assert_allclose(precision_diag, np.diag(np.linalg.inv(dense)), rtol=1e-9)
     ```
 
 `stx.positive_definite` is a promise: Structax takes it on trust, uses it to choose
@@ -104,8 +105,8 @@ def gaussian_terms(K, y):
 
 
 def negative_log_likelihood(K, y):
-    alpha, logdet, variances = gaussian_terms(K, y)
-    return 0.5 * (y @ alpha + logdet + y.size * np.log(2 * np.pi)), variances
+    alpha, logdet, precision_diag = gaussian_terms(K, y)
+    return 0.5 * (y @ alpha + logdet + y.size * np.log(2 * np.pi)), precision_diag
 
 
 rng = np.random.default_rng(0)
@@ -127,7 +128,7 @@ structures = {
 }
 for name, K in structures.items():
     y = jnp.asarray(rng.standard_normal(K.shape[0]))
-    value, variances = negative_log_likelihood(K, y)
+    value, precision_diag = negative_log_likelihood(K, y)
     print(f"{name:18} {K.shape[0]:>5}  {value:.6f}")
 ```
 
@@ -138,10 +139,10 @@ block tridiagonal   2000  3930.244130
 
 For the Kronecker product $A \otimes B$, the plan factors the 40 × 40 and 50 × 50
 factors and does not form the 2,000 × 2,000 product. For the block-tridiagonal matrix,
-it runs one block Cholesky factorization and reads the variances by selected inversion. The
-[operators guide](guide/operators-and-queries.md) lists the structures, and
-[tensors and networks](guide/tensors-and-networks.md) shows how to write your own as a
-contraction.
+it runs one block Cholesky factorization and reads the diagonal of the inverse by
+selected inversion. The [operators guide](guide/operators-and-queries.md) lists the
+structures, and [tensors and networks](guide/tensors-and-networks.md) shows how to
+write your own as a contraction.
 
 ## Differentiate it
 
@@ -230,7 +231,7 @@ with stx.api.record_plans() as recording:
     for step in range(10):
         d = jnp.asarray(rng.uniform(1, 2, n))
         U = jnp.asarray(rng.standard_normal((n, 10)))
-        alpha, logdet, variances = gp_terms(d, U, jnp.ones(n))
+        alpha, logdet, precision_diag = gp_terms(d, U, jnp.ones(n))
 print(len(recording.plans), "plan for 10 calls")
 ```
 
@@ -286,7 +287,7 @@ checks           | 144054 |          30066 |    59
 ```
 
 One Cholesky factorization of the 10 × 10 core serves the solve, the log determinant
-and the variances. A dense Cholesky factorization of $K$ alone would take
+and the precision diagonal. A dense Cholesky factorization of $K$ alone would take
 $n^3 / 3 \approx 2.7 \times 10^9$ flops. Most of the `checks` stage is the residual check
 of the solve, which the default `verify_residuals=True` enables and
 [results and failures](guide/results-and-failures.md#what-a-solve-checks) defines.

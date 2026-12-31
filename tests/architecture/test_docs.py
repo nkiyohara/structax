@@ -323,7 +323,7 @@ inverse = np.linalg.inv(dense)
 x = inverse @ np.asarray(y)
 np.testing.assert_allclose(alpha, x, rtol=1e-10)
 np.testing.assert_allclose(logdet, np.linalg.slogdet(dense)[1], rtol=1e-12)
-np.testing.assert_allclose(variances, np.diag(inverse), rtol=1e-10)
+np.testing.assert_allclose(precision_diag, np.diag(inverse), rtol=1e-10)
 np.testing.assert_allclose(grad_d, 0.5 * (np.diag(inverse) - x**2), rtol=1e-9, atol=1e-12)
 """
 

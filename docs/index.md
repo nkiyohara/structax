@@ -1,17 +1,17 @@
 # ![](assets/icon-light.svg#only-light){ .hero-icon width="42" height="42" style="vertical-align:-0.24em" }![](assets/icon-dark.svg#only-dark){ .hero-icon width="42" height="42" style="vertical-align:-0.24em" } Structax
 
-Write a linear operator from its structure and state the quantities you need: solves, log
-determinants, inverse diagonals, samples and exact derivatives, in JAX, PyTorch or NumPy.
-Structax plans them together while `jax.jit` or `torch.compile` traces, so queries and
-derivatives share factorizations and the 80 GB dense problem below needs only one
-$20 \times 20$ Cholesky factor.
+Structax is structured linear algebra for JAX, PyTorch and NumPy. Write a linear operator
+from its structure and state the quantities you need: solves, log determinants, inverse
+diagonals, samples and exact derivatives. Structax plans them together while `jax.jit` or
+`torch.compile` traces, so queries and derivatives share factorizations and each
+evaluation of the 80 GB dense problem below needs only one $20 \times 20$ Cholesky factor.
 
 ```sh
 pip install structax
 ```
 
-A solve, a log determinant, marginal variances and a gradient for a
-$100{,}000 \times 100{,}000$ covariance matrix:
+A solve, a log determinant, the precision diagonal $\operatorname{diag}(K^{-1})$ and a
+gradient for a $100{,}000 \times 100{,}000$ covariance matrix $K$:
 
 ```python
 import jax
@@ -34,7 +34,7 @@ d = jax.random.uniform(key, (n,), minval=1.0, maxval=2.0)
 U = jax.random.normal(jax.random.fold_in(key, 1), (n, 20))
 y = jax.random.normal(jax.random.fold_in(key, 2), (n,))
 
-alpha, logdet, variances = gp_terms(d, U, y)
+alpha, logdet, precision_diag = gp_terms(d, U, y)
 print(f"n = {n:,}  yᵀK⁻¹y = {float(y @ alpha):.2f}  log|K| = {float(logdet):.2f}")
 
 
@@ -52,10 +52,12 @@ n = 100,000  yᵀK⁻¹y = 69464.82  log|K| = 38688.98
 grad shapes: (100000,) (100000, 20)
 ```
 
-The dense matrix is never formed. One $20 \times 20$ Cholesky factor serves all three
-outputs and `jax.grad`, through the Woodbury identity and the matrix determinant lemma.
+The dense matrix is never formed. Each evaluation computes one $20 \times 20$ Cholesky
+factor, through the Woodbury identity and the matrix determinant lemma. A `gp_terms`
+call shares it across the three outputs, and a `jax.grad` call shares its own across the
+value and the gradient.
 For $U$ of size $n \times k$ the work is $O(n k^2 + k^3)$ and the storage $O(n k)$, rather
-than $O(n^3)$ and $O(n^2)$. The diagram shows a solve and a log determinant sharing that
+than $O(n^3)$ and $O(n^2)$. The diagram shows a solve and a log determinant sharing one
 factor.
 
 ![Solve and log determinant sharing one core factorization](figures/plan-light.svg#only-light)
@@ -63,16 +65,17 @@ factor.
 
 A different structure for $K$ gives a different plan for the same queries;
 [Get started](getting-started.md#swap-the-structure) shows a Kronecker product and a
-block-tridiagonal matrix. Inspect a plan before execution with `plan.explain()`,
-`plan.cost()`, `plan.diagram()` and `plan.program()`, as described in
-[planning and limits](guide/planning-and-limits.md#the-program-as-text). The same
+block-tridiagonal matrix. To inspect a plan before execution, build it with
+[`plan = stx.plan(queries)`](guide/planning-and-limits.md#reading-explain) and call
+`plan.explain()`, `plan.cost()`, `plan.diagram()` or `plan.program()`. The same
 decorators work under `torch.compile` for PyTorch tensors, as
 [frameworks and backends](guide/frameworks-and-backends.md) shows.
 
 ## Performance
 
 On one CPU core, a diagonal plus rank-50 solve and log determinant took 1.4 s at
-$n = 1{,}000{,}000$, compared with 22 s for dense JAX at $n = 16{,}000$.
+$n = 1{,}000{,}000$, compared with 22 s for dense JAX at $n = 16{,}000$
+([measurement details](guide/frameworks-and-backends.md#cpu-scaling)).
 
 ![Time per call against matrix size for Structax and dense JAX](figures/scaling-light.svg#only-light)
 ![Time per call against matrix size for Structax and dense JAX](figures/scaling-dark.svg#only-dark)

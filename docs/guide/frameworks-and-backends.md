@@ -870,7 +870,7 @@ analytical Woodbury gradient reference. Verify denotes `verify_residuals`.
 
 #### PyTorch CUDA eager
 
-| Workload | Method | Verify | Warm ms | First ms | Peak MiB | Relative error | LOC |
+| Workload | Method | Verify | Warm ms | First ms | Peak MiB | Relative error | JAX LOC |
 |---|---|---|---:|---:|---:|---|---:|
 | product | Structax | True | 23.163 | 2194.4 | 16.298 | 3.00e-15, 0 | 3 |
 | product | Structax | False | 19.607 | 2103.9 | 16.159 | 3.00e-15, 0 | 3 |

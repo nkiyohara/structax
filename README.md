@@ -20,11 +20,11 @@
 
 </div>
 
-Write a linear operator from its structure and state the quantities you need: solves, log
-determinants, inverse diagonals, samples and exact derivatives, in JAX, PyTorch or NumPy.
-Structax plans them together while `jax.jit` or `torch.compile` traces, so queries and
-derivatives share factorizations and the 80 GB dense problem below needs only one
-20 × 20 Cholesky factor.
+Structax is structured linear algebra for JAX, PyTorch and NumPy. Write a linear operator
+from its structure and state the quantities you need: solves, log determinants, inverse
+diagonals, samples and exact derivatives. Structax plans them together while `jax.jit` or
+`torch.compile` traces, so queries and derivatives share factorizations and each
+evaluation of the 80 GB dense problem below needs only one 20 × 20 Cholesky factor.
 
 ```sh
 pip install structax
@@ -32,8 +32,8 @@ pip install structax
 pip install "jax[cuda12]" structax
 ```
 
-A solve, a log determinant, marginal variances and a gradient for a 100,000 × 100,000
-covariance matrix:
+A solve, a log determinant, the precision diagonal diag(K⁻¹) and a gradient for a
+100,000 × 100,000 covariance matrix K:
 
 ```python
 import jax
@@ -56,7 +56,7 @@ d = jax.random.uniform(key, (n,), minval=1.0, maxval=2.0)
 U = jax.random.normal(jax.random.fold_in(key, 1), (n, 20))
 y = jax.random.normal(jax.random.fold_in(key, 2), (n,))
 
-alpha, logdet, variances = gp_terms(d, U, y)
+alpha, logdet, precision_diag = gp_terms(d, U, y)
 print(f"n = {n:,}  yᵀK⁻¹y = {float(y @ alpha):.2f}  log|K| = {float(logdet):.2f}")
 
 
@@ -74,10 +74,12 @@ n = 100,000  yᵀK⁻¹y = 69464.82  log|K| = 38688.98
 grad shapes: (100000,) (100000, 20)
 ```
 
-The dense matrix is never formed. One 20 × 20 Cholesky factor serves all three outputs
-and `jax.grad`, through the Woodbury identity and the matrix determinant lemma, and
-`plan.explain()` shows the chosen rules before anything runs. The diagram shows a solve
-and a log determinant sharing that factor.
+The dense matrix is never formed. Each evaluation computes one 20 × 20 Cholesky factor,
+through the Woodbury identity and the matrix determinant lemma. A `gp_terms` call shares
+it across the three outputs, and a `jax.grad` call shares its own across the value and
+the gradient. [`stx.plan`](https://nkiyohara.github.io/structax/latest/guide/planning-and-limits/#reading-explain)
+shows the chosen rules before anything runs. The diagram shows a solve and a log
+determinant sharing one factor.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://nkiyohara.github.io/structax/latest/figures/plan-dark.svg">
@@ -87,7 +89,8 @@ and a log determinant sharing that factor.
 ## Performance
 
 On one CPU core, a diagonal plus rank-50 solve and log determinant took 1.4 s at
-n = 1,000,000, compared with 22 s for dense JAX at n = 16,000.
+n = 1,000,000, compared with 22 s for dense JAX at n = 16,000
+([measurement details](https://nkiyohara.github.io/structax/latest/guide/frameworks-and-backends/#cpu-scaling)).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://nkiyohara.github.io/structax/latest/figures/scaling-dark.svg">
@@ -143,7 +146,7 @@ blocks and inverses of these.
 
 | Library / Package | Role |
 |---|---|
-| JAX, Flax NNX, Flax Linen, Equinox | Main backend (`jit`, `vmap`, `jvp`, `grad`, float32/64, complex64/128) and model curvature; JAX has no CUDA lowering for `schur` or `hessenberg`, so those paths require CPU placement |
+| JAX, Flax NNX, Flax Linen, Equinox | Main backend (`jit`, `vmap`, `jvp`, `grad`, float32/64, complex64/128) and model curvature |
 | PyTorch, NumPy / SciPy, Lineax | Eager, autograd, `torch.compile`, SciPy sparse and Lineax interop (`pip install "structax[torch]"`, `flax`, `equinox`, `lineax`) |
 | `stx.distributions`, `stx.state_space`, `stx.riccati`, `stx.curvature`, `stx.implicit` | Structured [distributions](https://nkiyohara.github.io/structax/latest/guide/distributions/), [state space and control](https://nkiyohara.github.io/structax/latest/guide/state-space-and-control/), [curvature](https://nkiyohara.github.io/structax/latest/guide/curvature/) and [implicit differentiation](https://nkiyohara.github.io/structax/latest/guide/derivatives/) |
 

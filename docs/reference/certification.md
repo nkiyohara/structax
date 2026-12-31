@@ -87,8 +87,9 @@ arithmetic method.
 
 Use real float32 or float64 vectors or column matrices with an unbatched
 `stx.solve` or `stx.apply` query. NumPy, JAX and PyTorch arrays are read on
-the host, including device results from iterative solvers. The expected output precision comes from the stored query
-arrays, so a change in backend context leaves it unchanged.
+the host, including device results from iterative solvers. The expected
+output precision comes from the stored query arrays, so a change in
+backend context leaves it unchanged.
 When JAX converts host float64 inputs to float32, the check still uses
 the original float64 values for the residual.
 Keep inputs fixed during the check.

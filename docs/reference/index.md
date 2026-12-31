@@ -1,12 +1,5 @@
 # API reference
 
-Structax exports 89 names at the root, including 19 lazy namespaces. Use
-`stx.diag` and `stx.solve` directly. Choose a solver with `stx.methods.CG()`
-or a matrix function with `stx.linalg.sqrtm`. See the
-[v0.7.0 migration guide](../guide/migration.md), the
-[v0.6.0 migration table](../guide/migration.md#migration-table) and the
-[pre-1.0 API policy](../guide/migration.md#public-api-before-10).
-
 A typical program builds an operator that keeps its structure, states queries about
 it and answers them together with `stx.compute`. Queries answered together share the
 factorizations they have in common.
@@ -30,8 +23,8 @@ def gp(d, U, y):
 n, r = 100_000, 20
 d = jnp.linspace(1.0, 2.0, n)
 U = jax.random.normal(jax.random.key(0), (n, r)) / jnp.sqrt(r)
-alpha, logdet, variance = gp(d, U, jnp.ones(n))
-print(alpha.shape, variance.shape)
+alpha, logdet, precision_diag = gp(d, U, jnp.ones(n))
+print(alpha.shape, precision_diag.shape)
 ```
 
 ```text
@@ -40,6 +33,13 @@ print(alpha.shape, variance.shape)
 
 The three answers share one 20 × 20 Cholesky factor. The dense `K` would hold 10¹⁰
 entries, 80 GB in float64, and the plan does not form it.
+
+Structax exports 89 names at the root, including 19 lazy namespaces. Use
+`stx.diag` and `stx.solve` directly. Choose a solver with `stx.methods.CG()`
+or a matrix function with `stx.linalg.sqrtm`. See the
+[v0.7.0 migration guide](../guide/migration.md), the
+[v0.6.0 migration table](../guide/migration.md#migration-table) and the
+[pre-1.0 API policy](../guide/migration.md#public-api-before-10).
 
 ## Core
 
