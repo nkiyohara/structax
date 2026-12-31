@@ -1,5 +1,8 @@
 """Differential checks against the query words and the independent dyadic evaluator."""
 
+import os
+import subprocess
+import sys
 from dataclasses import replace
 from fractions import Fraction
 
@@ -285,6 +288,72 @@ def test_jax_fast_math_disabled(monkeypatch, value):
             assert (
                 stx.certify(q, r, mode=mode, require="bound").level is stx.CertificationLevel.BOUND
             )
+
+
+@pytest.mark.parametrize("source", ["file", "cleared", "unset", "false", "0"])
+def test_jax_runtime_fast_math(tmp_path, source):
+    env = dict(os.environ, JAX_PLATFORMS="cpu")
+    flag = "--xla_cpu_enable_fast_math="
+    if source == "file":
+        path = tmp_path / "fast.flags"
+        path.write_text(flag + "true\n")
+        env["XLA_FLAGS"] = str(path)
+    elif source == "unset":
+        env.pop("XLA_FLAGS", None)
+    else:
+        env["XLA_FLAGS"] = flag + ("true" if source == "cleared" else source)
+    _check_jax_runtime(env, source)
+
+
+@pytest.mark.parametrize("source", ["benign_file", "thread_flags"])
+def test_jax_unverified_flag_file(tmp_path, source):
+    if source == "benign_file":
+        path = tmp_path / "safe.flags"
+        path.write_text("--xla_cpu_enable_fast_math=false\n")
+        flags = str(path)
+    else:
+        flags = "--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1"
+    _check_jax_runtime(dict(os.environ, JAX_PLATFORMS="cpu", XLA_FLAGS=flags), source)
+
+
+def _check_jax_runtime(env, source):
+    code = """
+import os
+import sys
+import jax
+import pytest
+
+source = sys.argv[1]
+x = jax.numpy.ones(2).block_until_ready()
+if source == "cleared":
+    del os.environ["XLA_FLAGS"]
+
+import structax as stx
+
+q = stx.diag(x) @ x
+r = stx.results(q)
+assert stx.certify(q, r, mode="dyadic", require="bound").level is stx.CertificationLevel.BOUND
+for mode in ("rump", "eft"):
+    report = stx.certify(q, r, mode=mode)
+    if source in ("file", "cleared"):
+        assert report.level is stx.CertificationLevel.DIAGNOSTIC, report.explain()
+        with pytest.raises(ValueError, match="XLA fast math"):
+            stx.certify(q, r, mode=mode, require="bound")
+    else:
+        assert report.level is stx.CertificationLevel.BOUND, report.explain()
+        stx.certify(q, r, mode=mode, require="bound")
+"""
+    subprocess.run([sys.executable, "-c", code, source], env=env, check=True, timeout=60)
+
+
+def test_jax_missing_debug_options(monkeypatch):
+    from jaxlib import xla_client
+
+    x = jax.device_put(np.ones(2))
+    q, r = stx.diag(x) @ x, _result(np.ones(2), jax.device_put)
+    monkeypatch.setattr(xla_client, "CompileOptions", object)
+    for mode in MODES:
+        _diagnostic(q, r, "Cannot verify XLA fast math", mode)
 
 
 def test_host_profile():

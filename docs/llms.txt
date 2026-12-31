@@ -8,9 +8,9 @@ Version: dev (unreleased main branch)
 
 This file is for coding agents and for people who work with them. Its links and names
 match the version above. Structax is in pre-1.0 development. APIs may change between
-minor versions. Many names moved in v0.6.0, so check the installed version with
-`python -c "import structax; print(structax.__version__)"` and, for code written for
-0.5 or earlier, read the migration guide linked below.
+minor versions. Check the installed version with
+`python -c "import structax; print(structax.__version__)"` and read the v0.7.0
+migration guide below when updating older code.
 
 ## Install
 
@@ -163,7 +163,7 @@ decorated function has the same `.plan(...)` method. Custom rules are passed wit
 - [State space and control](https://nkiyohara.github.io/structax/dev/guide/state-space-and-control/): filtering, smoothing, Riccati equations
 - [Curvature](https://nkiyohara.github.io/structax/dev/guide/curvature/): K-FAC, Gauss-Newton and Fisher operators
 - [Frameworks and backends](https://nkiyohara.github.io/structax/dev/guide/frameworks-and-backends/): PyTorch, Flax, Equinox, SciPy, Lineax
-- [Migrating to v0.6.0](https://nkiyohara.github.io/structax/dev/guide/migration/): old and new spellings
+- [Migrating to v0.7.0](https://nkiyohara.github.io/structax/dev/guide/migration/) covers numerical certification, streaming updates and earlier API changes.
 - [Contracts](https://nkiyohara.github.io/structax/dev/concepts/contracts/): what a plan and a status guarantee
 
 ## Examples

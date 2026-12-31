@@ -134,8 +134,7 @@ run) was 2.5–4.4 s on the three shorter workloads and 133.7 s on the 16,384-st
 Eager PyTorch on the tested configuration had larger gaps against specialized implementations.
 See [RTX 3090 benchmarks](https://nkiyohara.github.io/structax/latest/guide/frameworks-and-backends/#rtx-3090-benchmarks)
 for the full JAX and PyTorch tables, peak memory, verification ratios, PyTorch 2.14.1+cu126
-disclosure, compilation status ([#220](https://github.com/nkiyohara/structax/issues/220)) and
-reproduction commands.
+disclosure, CPU full-graph capture results and reproduction commands.
 
 ## When to use it
 

@@ -76,6 +76,9 @@ illustrates how a solve and a log determinant share that core factorization.
 ![Solve and log determinant sharing one core factorization](figures/plan-light.svg#only-light)
 ![Solve and log determinant sharing one core factorization](figures/plan-dark.svg#only-dark)
 
+Use [`stx.certify`](reference/certification.md) to check a returned solve or
+action with exact dyadic or vectorized floating-point bounds.
+
 A different structure for $K$ gives a different plan for the same queries;
 [Get started](getting-started.md#swap-the-structure) shows a Kronecker product and a
 block-tridiagonal matrix. Plans can be inspected before execution with `plan.explain()`,
@@ -120,8 +123,7 @@ filter. Eager PyTorch on the tested configuration had larger gaps against specia
 implementations. See
 [RTX 3090 benchmarks](guide/frameworks-and-backends.md#rtx-3090-benchmarks)
 for the full JAX and PyTorch tables, peak memory, verification ratios, PyTorch
-2.14.1+cu126 disclosure, compilation status ([#220](https://github.com/nkiyohara/structax/issues/220))
-and reproduction commands.
+2.14.1+cu126 disclosure, CPU full-graph capture results and reproduction commands.
 
 ## Scope
 

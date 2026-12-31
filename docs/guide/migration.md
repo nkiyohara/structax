@@ -4,7 +4,8 @@
 
 Keep the query and the `Result` from `stx.results(query)` and pass both to
 [`stx.certify`](../reference/certification.md) for a numerical error bound.
-The new root types are `stx.Certification` and `stx.CertificationLevel`.
+This function and the new types `stx.Certification` and
+`stx.CertificationLevel` bring the root export count from 86 to 89.
 Existing plan checks and the arithmetic types exported by
 `stx.interop.lean` remain available. For independent arithmetic, import
 `Budget`, `Dyadic` and `Enclosure` directly from `structax.certification`.
@@ -13,7 +14,10 @@ The default check still uses exact dyadic arithmetic. Pass `mode="rump"`
 for vectorized bounds or `mode="eft"` to compensate cancellation.
 Storage in `float16` or `bfloat16` gives a `DIAGNOSTIC` report in every
 mode. Only `rump` and `eft` also downgrade for an unverified backend
-profile. Read `report.explain()` for the reason. Use
+profile. On JAX, Structax checks both inline `XLA_FLAGS` and XLA's effective
+options. A flag file that enables CPU fast math gives a `DIAGNOSTIC` report
+even if you clear `XLA_FLAGS` after initialization. A file that leaves fast
+math disabled still permits bounds. Read `report.explain()` for the reason. Use
 `require="bound"` to raise `ValueError` unless all columns have bounds.
 
 ## Streaming state-space inference
@@ -24,6 +28,29 @@ incrementally, start with `state = model.online()` and assign
 only transition-side arrays vary over time. Import `OnlineFilter` from
 `structax.state_space` for type annotations. See
 [Filtering one observation at a time](state-space-and-control.md#filtering-one-observation-at-a-time).
+
+## Removing Gaussian observations
+
+Use `state = prior.online(max_observations=K)` to retain up to `K` observation
+rows in [reusable slots](../reference/distributions.md#reusable-observation-slots).
+Choose a positive integer `K` and allow at least $K^2$ dense entries in
+`Limits.max_dense_entries` for the Woodbury system. Each call to `condition`
+fills the lowest free slots. Inspect `state.active` and `state.count`, then
+use `state = state.remove(index)` to free one or more occupied slots.
+Other slots keep their zero-based indices. The default `prior.online()`
+keeps its existing layout and raises `ValueError` on removal.
+
+Exceeding capacity or removing a duplicate, empty or out-of-range slot sets
+`Status.VIOLATED` for the whole operation. A posterior variance lost to
+cancellation gives `Status.UNRESOLVED`. Use `stx.recover(candidate, state)`
+to keep the previous state if an update fails.
+
+## PyTorch full-graph capture
+
+You can now use `torch.compile(fullgraph=True)` for `OnlineGaussian` updates,
+`LinearGaussianStateSpace.filter` and `OnlineFilter.step`. A compiled step can
+return the updated `OnlineFilter` directly or use `stx.recover(state.step(row), state)`.
+Pass that state into the next call. An unchanged input model retains its identity.
 
 ## Rule eligibility
 

@@ -28,7 +28,10 @@ def durations(reports, version, total):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("reports", type=Path, help="artifacts from one successful CI run")
+    parser.add_argument(
+        "reports", type=Path, help="CI and Full Matrix artifacts from the same successful revision"
+    )
     args = parser.parse_args()
-    tables = {v: durations(args.reports, v, n) for v, n in (("3.11", 12), ("3.13", 7))}
+    shards = (("3.11", 12), ("3.12", 7), ("3.13", 7))
+    tables = {v: durations(args.reports, v, n) for v, n in shards}
     DURATIONS.write_text(json.dumps(tables, indent=2, sort_keys=True) + "\n")

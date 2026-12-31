@@ -1183,6 +1183,18 @@ class JAX(Backend):
             # XLA treats a bare boolean flag as enabled. Fail closed on unknown values.
             if name == "xla_cpu_enable_fast_math" and setting not in ("false", "0"):
                 return "Unverified XLA fast math"
+
+        # XLA parses its flags once. CompileOptions inherits those process defaults
+        # even if the environment changed before Structax was imported.
+        try:
+            from jaxlib import xla_client
+
+            options = xla_client.CompileOptions()
+            debug = options.executable_build_options.debug_options
+            if debug.xla_cpu_enable_fast_math is not False:
+                return "Unverified XLA fast math"
+        except (ImportError, AttributeError, RuntimeError):
+            return "Cannot verify XLA fast math settings"
         return None
 
     @staticmethod
