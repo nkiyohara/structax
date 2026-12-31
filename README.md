@@ -109,32 +109,48 @@ post-compilation median of five calls, two for dense JAX; `uv run python -m benc
   <img alt="Time per call against matrix size for Structax and dense JAX" src="https://nkiyohara.github.io/structax/latest/figures/scaling-light.svg">
 </picture>
 
-Warm forward timings below were measured on an NVIDIA GeForce RTX 3090 (24 GB) under
-`jax.jit` (CUDA, float64, Structax 0.5.0, default `verify_residuals=True`): median of
-five fresh process medians (15 warm calls each). JAX LOC gives Structax / hand-written
-baseline.
+Warm timings below were measured on an NVIDIA GeForce RTX 3090 (24 GB) under
+`jax.jit` (JAX 0.12.1 CUDA 12, float64, checkout `783f5729`, Structax 0.6.0, default
+`verify_residuals=True`): median of five fresh process medians (15 warm calls each).
+JAX LOC gives Structax / hand-written baseline.
 
 | Workload | Structax default (ms) | Same method by hand (ms) | General alternative (ms) | JAX LOC |
 |---|---:|---:|---:|---:|
-| Kronecker product + noise + rank 16, order 16,384 | 15.193 | 13.161 (Woodbury) | 32.350 (PCG + SLQ) | 3 / 12 |
-| Kronecker sum, order 16,384 | 14.540 | 12.395 (Two eigh) | not timed | 2 / 6 |
-| Four-state Kalman filter, 16,384 steps | 20.227 | 9.734 (Parallel scan) | 415.713 (Sequential scan) | 2 / 32 |
-| Online Gaussian, 128 updates in 256 dimensions | 15.449 | 4.974 (Potter update) | 60.372 (Full rebuild) | 6 / 11 |
+| Kronecker product + noise + rank 16, order 16,384 | 13.101 | 12.985 (Woodbury) | 25.645 (PCG + SLQ) | 3 / 12 |
+| Kronecker sum, order 16,384 | 12.382 | 12.325 (Two eigh) | not timed | 2 / 6 |
+| Four-state Kalman filter (means, covs, log-lik), 16,384 steps | 11.994 | 3.420 (Parallel scan) | 507.880 (Sequential scan) | 3 / 39 |
+| Online Gaussian, 128 updates in 256 dimensions | 12.533 | 5.034 (Potter update) | 46.935 (Full rebuild) | 6 / 11 |
+| Diagonal + rank-20 GP NLL + `jax.grad`, order 100,000 | 3.922 | 2.085 (Woodbury + AD) | OOM (80 GB dense) | 9 / 11 |
 
-On the two Kronecker workloads, Structax took 15–17% longer than hand-written exact
-implementations with default residual checks (`verify_residuals=True`), and 2.4–5.8%
-longer with `verify_residuals=False` (the hand-written baselines omit residual checks,
-status tracking and custom AD). Against general alternatives, Structax was 2.1× faster
-than PCG + SLQ on the Kronecker product with an exact log determinant (vs 0.0394% SLQ
-error), 20.6× faster than a sequential scan on the filter, and 3.9× faster than full
-rebuild on online updates.
+On the two Kronecker workloads, Structax took 0.5–0.9% longer than hand-written exact
+implementations with default residual checks (`verify_residuals=True`), and 2.2–2.3%
+longer with `verify_residuals=False` (within process variation on the shared server,
+while the hand-written baselines omit residual checks, status tracking and custom AD).
+Against general alternatives, Structax was 2.0× faster than PCG + SLQ on the Kronecker
+product with an exact log determinant (vs 0.0394% SLQ error), 42.3× faster than a
+sequential scan on the full-output Kalman filter, and 3.7× faster than full rebuild on
+online updates. On the order-100,000 diagonal plus rank-20 GP log-likelihood and
+gradient, where a dense float64 matrix would take 80 GB, Structax ran in 3.922 ms
+default (3.623 ms with `verify_residuals=False`, 274 MiB peak) vs 2.085 ms for an
+unchecked hand-written Woodbury + AD baseline.
 
-Median default first-call latency (tracing, planning, compilation, initialization and first
-run) was 2.5–4.4 s on the three shorter workloads and 133.7 s on the 16,384-step filter.
-Eager PyTorch on the tested configuration had larger gaps against specialized implementations.
-See [RTX 3090 benchmarks](https://nkiyohara.github.io/structax/latest/guide/frameworks-and-backends/#rtx-3090-benchmarks)
-for the full JAX and PyTorch tables, peak memory, verification ratios, PyTorch 2.14.1+cu126
-disclosure, CPU full-graph capture results and reproduction commands.
+Hand-written unchecked code remained faster on warm parallel filter calls (11.994 ms
+checked / 8.749 ms unchecked vs 3.420 ms for a 39-line full-output associative scan,
+because Structax retains per-step solve, status and symmetry checks inside the blocked
+scan) and on warm online Gaussian updates (12.533 ms checked / 12.542 ms unchecked vs
+5.034 ms, ~2.5× due to launch-bound per-step checks and `lax.cond` overhead).
+
+Median default first-call latency (tracing, planning, compilation, initialization and
+first run) was 1.5–4.3 s on the four other workloads and 4.7 s on the 16,384-step
+filter (2.3 s with `verify_residuals=False`, down ~28.7× from 133.7 s in 0.5.0 and
+faster to compile than the 5.6 s hand-written parallel baseline). On CPU PyTorch
+2.15/2.16, `torch.compile(fullgraph=True, backend="inductor")` runs 73×–85× faster
+than baseline eager on `OnlineGaussian` and `LinearGaussianStateSpace.filter`; because
+PyTorch >= 2.15 CUDA wheels require CUDA 13.2 and this RTX 3090 host runs driver 535
+(CUDA 12.2), the guide reports legacy eager PyTorch 2.14.1+cu126 separately. See
+[RTX 3090 benchmarks](https://nkiyohara.github.io/structax/latest/guide/frameworks-and-backends/#rtx-3090-benchmarks)
+for the full JAX and PyTorch tables, checked vs unchecked ratios, peak memory, and
+reproduction commands.
 
 ## When to use it
 
