@@ -7,6 +7,7 @@ derivative programs (see `jax_linear`), so `jax.jvp` runs the tangent program an
 `jax.lax.map`.
 """
 
+import os
 from dataclasses import dataclass, replace
 from functools import partial
 from operator import index as integer_index
@@ -1170,6 +1171,27 @@ class JAX(Backend):
         if not isinstance(result, jax.ShapeDtypeStruct):
             raise TypeError("Expected the function to return one array")
         return result.shape, result.dtype
+
+    @staticmethod
+    def certification_issue(value):
+        if isinstance(value, Tracer):
+            return None  # The concrete-storage check refuses transformations.
+        if len(value.devices()) != 1 or value.device.platform not in ("cpu", "gpu"):
+            return "Unverified device or sharding for HIGHEST precision"
+        for token in os.environ.get("XLA_FLAGS", "").split():
+            name, _, setting = token.lstrip("-").casefold().partition("=")
+            # XLA treats a bare boolean flag as enabled. Fail closed on unknown values.
+            if name == "xla_cpu_enable_fast_math" and setting not in ("false", "0"):
+                return "Unverified XLA fast math"
+        return None
+
+    @staticmethod
+    def certification_matmul(a, b, like):
+        # Override even a reduced jax_default_matmul_precision. Inputs have
+        # already been widened exactly, including original host doubles.
+        with jax.enable_x64(True):
+            x, y = (jax.device_put(v, like.device) for v in (a, b))
+            return np.asarray(jnp.matmul(x, y, precision=jax.lax.Precision.HIGHEST))
 
     @staticmethod
     def is_concrete(value):

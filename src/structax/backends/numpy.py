@@ -670,6 +670,14 @@ class NumPy(Backend):
         return result.shape, result.dtype
 
     @staticmethod
+    def certification_issue(value):
+        return None
+
+    @staticmethod
+    def certification_matmul(a, b, like):
+        return np.matmul(a, b)
+
+    @staticmethod
     def is_concrete(value):
         return isinstance(value, (np.ndarray, np.generic, int, float, complex))
 

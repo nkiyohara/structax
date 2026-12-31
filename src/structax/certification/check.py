@@ -2,20 +2,23 @@
 
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 
 from ..backends import is_device_array, native_backend_of, working_dtype
+from ..backends.base import host_rounding_issue
 from ..fields import array_leaves
 from ..operators import Inverse, Sum, operators_in
 from ..properties import positive_definite
 from ..queries import Apply, Query
 from ..result import Result, Status
 from .actions import Action, Work, concrete, decode, read, weight
-from .dyadic import Dyadic, encloses, quotient, root, squares
+from .dyadic import Dyadic, binary_format, encloses, quotient, root, squares
 from .enclosures import Enclosure
+from .floating import FloatingAction, Reader, VectorWork, scalar
 from .guarantees import TcbTier
+from .rounding import Ball, UnverifiedPrecision
 
 
 class CertificationLevel(StrEnum):
@@ -37,11 +40,11 @@ class ColumnCertification:
 
     @property
     def level(self) -> CertificationLevel:
-        if self.reason is not None or self.forward is None or self.residual is None:
+        if self.forward is None or self.residual is None:
             return CertificationLevel.UNRESOLVED
         if not self.residual.tcb_tier.verified or not self.forward.tcb_tier.verified:
             return CertificationLevel.DIAGNOSTIC
-        return CertificationLevel.BOUND
+        return CertificationLevel.UNRESOLVED if self.reason else CertificationLevel.BOUND
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -70,6 +73,12 @@ class Certification:
         if CertificationLevel.DIAGNOSTIC in levels:
             return CertificationLevel.DIAGNOSTIC
         return CertificationLevel.BOUND
+
+    def explain(self) -> str:
+        """Summarize each refusal or diagnostic in column order."""
+        return self.reason or "\n".join(
+            f"Column {c.column} {c.level.value} {c.reason or ''}".rstrip() for c in self.columns
+        )
 
     def __reduce__(self):
         raise TypeError("Recheck the query and result to obtain numerical evidence")
@@ -120,20 +129,123 @@ def _column(
     low, high = root(square)
     if not encloses(low, high, square):
         raise ValueError("Invalid residual enclosure")
+    return _finish(j, action, solve, low, high)
+
+
+def _finish(
+    j: int, action: Action | FloatingAction, solve: bool, low: Dyadic, high: Dyadic
+) -> ColumnCertification:
     tier = TcbTier.INDEPENDENTLY_CHECKED
     residual = Enclosure(
         quantity="residual 2-norm", lower=low.fraction, upper=high.fraction, tcb_tier=tier
     )
     if solve:
         # ‖r‖ / ‖A‖ ≤ ‖y - x‖ ≤ ‖r‖ / σ_min(A). Check both proposals by multiplication.
-        low = quotient(low, action.norm, False)
-        high = quotient(high, action.singular, True)
-        if not encloses(low * action.norm, high * action.singular, square):
+        left = quotient(low, action.norm, False)
+        right = quotient(high, action.singular, True)
+        if left.man < 0 or left * action.norm > low or right * action.singular < high:
             raise ValueError("Invalid solution error enclosure")
+        low, high = left, right
     forward = Enclosure(
         quantity="absolute error 2-norm", lower=low.fraction, upper=high.fraction, tcb_tier=tier
     )
     return ColumnCertification(column=j, residual=residual, forward=forward)
+
+
+def _diagnostic(status: np.ndarray, reason: str) -> Certification:
+    def unknown(name):
+        # Nonnegativity alone gives no finite upper bound.
+        return Enclosure(quantity=name, lower=Dyadic.of(0).fraction, tcb_tier=TcbTier.DIAGNOSTIC)
+
+    return Certification(
+        columns=tuple(
+            ColumnCertification(
+                column=j,
+                reason=reason,
+                residual=unknown("residual 2-norm"),
+                forward=unknown("absolute error 2-norm"),
+            )
+            if code == Status.OK
+            else ColumnCertification(column=j, reason=f"Unsuccessful status {code}")
+            for j, code in enumerate(status.reshape(-1))
+        )
+    )
+
+
+def _profile(query, result, floating):
+    if floating and (issue := host_rounding_issue()):
+        return issue
+    for x in array_leaves((query.operator, query.vector, result.value)):
+        if not hasattr(x, "dtype"):
+            continue
+        backend = native_backend_of(x)
+        if not backend.is_concrete(x):
+            raise ValueError("Certification requires concrete array storage")
+        name = str(x.dtype).split(".")[-1]
+        if "float" in name and name not in ("float32", "float64"):
+            return f"Unverified floating-point precision {x.dtype}, expected float32 or float64"
+        if not floating:
+            continue
+        try:
+            if issue := backend.certification_issue(x):
+                return issue
+        except (AttributeError, RuntimeError, ValueError) as error:
+            return f"Unverified floating-point profile: {error}"
+    return None
+
+
+def _floating_columns(action, solve, scale, rhs, value, status, rtol, atol, eft):
+    """Share contractions across RHS columns, isolating exceptional arithmetic."""
+    b = Ball.exact(rhs.reshape(len(rhs), -1))
+    y = Ball.exact(value.reshape(len(value), -1))
+    codes = status.reshape(-1)
+    columns: dict[int, ColumnCertification] = {}
+    good = []
+    for j, code in enumerate(codes):
+        if code != Status.OK:
+            columns[j] = ColumnCertification(column=j, reason=f"Unsuccessful status {code}")
+        elif not np.isfinite(b.mid[:, j]).all() or not np.isfinite(y.mid[:, j]).all():
+            columns[j] = ColumnCertification(column=j, reason="Nonfinite RHS or result")
+        else:
+            good.append(j)
+
+    def check(indices):
+        if not indices:
+            return
+        try:
+            x = b.map(lambda v: v[:, indices])
+            z = y.map(lambda v: v[:, indices])
+            if solve:
+                target = x if scale == Dyadic.of(1) else x.scale(scalar(scale), eft)
+                observed = action.apply(z)
+            else:
+                target, observed = action.apply(x), z
+            residual = target.add(Ball(-observed.mid, observed.rad))
+        except UnverifiedPrecision:
+            raise
+        except ArithmeticError as error:
+            if len(indices) > 1:
+                for j in indices:
+                    check([j])
+            else:
+                j = indices[0]
+                columns[j] = ColumnCertification(column=j, reason=str(error))
+            return
+        for i, j in enumerate(indices):
+            try:
+                low, high = residual.map(lambda v: v[:, i]).norm()
+                reference, _ = target.map(lambda v: v[:, i]).norm()
+                if high > atol + rtol * reference:
+                    raise ValueError("Residual upper bound exceeds tolerance")
+                columns[j] = _finish(j, action, solve, low, high)
+            except (ValueError, ArithmeticError) as error:
+                columns[j] = ColumnCertification(column=j, reason=str(error))
+
+    try:
+        check(good)
+    except UnverifiedPrecision as error:
+        return _diagnostic(status, str(error))
+    return Certification(columns=tuple(columns[j] for j in range(len(codes))))
 
 
 def certify(
@@ -143,18 +255,41 @@ def certify(
     rtol: float = 1e-5,
     atol: float = 0.0,
     max_work: int = 2**21,
+    mode: Literal["dyadic", "rump", "eft"] = "dyadic",
+    require: Literal["bound"] | None = None,
 ) -> Certification:
-    """Check a concrete real solve or action against its query on the host.
+    """Check an action or solve, optionally requiring a bound for every column.
 
+    The default uses exact dyadic arithmetic. Use `mode="rump"` for vectorized
+    binary64 enclosures or `mode="eft"` for compensated arithmetic. Both
+    require verified full precision. A failed `require="bound"` raises ValueError.
     Compare the residual norm to `atol + rtol * reference_norm`. The reference
     is the right-hand side for a solve and the exact output for an action.
     A solve additionally needs a positive lower bound on its least singular
-    value derived from the coefficient. A failed check returns no error bound.
+    value derived from the coefficient.
 
-    `max_work` limits the total scalar entries visited in structured storage
-    and vector operations. This check synchronizes devices and runs outside
-    tracing and differentiation. It makes no claim about the producing program.
+    `max_work` charges scalar entries in exact mode and blocks of 64 entries
+    in floating modes. All modes synchronize devices and run outside tracing
+    and differentiation. The check makes no claim about the producing program.
     """
+    if mode not in ("dyadic", "rump", "eft") or require not in (None, "bound"):
+        raise ValueError("Expected dyadic, rump or eft and an optional bound requirement")
+    with np.errstate(invalid="raise", over="raise", divide="raise", under="ignore"):
+        report = _certify(query, result, rtol=rtol, atol=atol, max_work=max_work, mode=mode)
+    if require and not report.certified:
+        raise ValueError(f"Required bound unavailable: {report.explain()}")
+    return report
+
+
+def _certify(
+    query: Query,
+    result: Result[Any],
+    *,
+    rtol: float = 1e-5,
+    atol: float = 0.0,
+    max_work: int = 2**21,
+    mode: str,
+) -> Certification:
     if type(max_work) is not int or max_work < 0:
         raise ValueError("max_work must be a nonnegative integer")
     relative, absolute = Dyadic.of(rtol), Dyadic.of(atol)
@@ -162,10 +297,13 @@ def certify(
         raise ValueError("Expected nonnegative tolerances")
     if type(query) is not Apply or type(result) is not Result:
         return Certification(reason="Expected an apply or solve query and a Result")
-    work = Work(max_work)
+    work = Work(max_work) if mode == "dyadic" else VectorWork(max_work)
     try:
         op = query.operator
-        b, y, status = map(concrete, (query.vector, result.value, result.status))
+        status = concrete(result.status)
+        if issue := _profile(query, result, mode != "dyadic"):
+            return _diagnostic(status, issue)
+        b, y = map(concrete, (query.vector, result.value))
         if b.ndim not in (1, 2) or not b.size or b.shape[0] != op.shape[1]:
             raise ValueError("Invalid RHS shape")
         if y.shape != (op.shape[0], *b.shape[1:]):
@@ -192,7 +330,21 @@ def certify(
             if declared_pd and scale.man <= 0:
                 raise ValueError("A declared positive definite inverse needs a positive scale")
             op = op.terms[0]
-        action = read(op, work, inverse=solve, declared_pd=declared_pd)
+        action: Action | FloatingAction
+        if mode == "dyadic":
+            action = read(op, work, inverse=solve, declared_pd=declared_pd)
+        else:
+            binary_format(b.dtype)
+            binary_format(y.dtype)
+            runtime = native_backend_of(result.value)
+
+            def matmul(a, x):
+                return runtime.certification_matmul(a, x, result.value)
+
+            action = Reader(work, matmul, mode == "eft").read(op, solve, declared_pd)
+        for dtype in work.dtypes:
+            if dtype is not None and str(dtype).split(".")[-1] in ("float16", "bfloat16"):
+                return _diagnostic(status, f"Unverified floating-point precision {dtype}")
         expected = working_dtype(b.dtype, *work.dtypes)
         if y.dtype != expected and not (
             expected == np.float64 and y.dtype == np.float32 and _host_conversion(query, result)
@@ -200,7 +352,18 @@ def certify(
             raise ValueError("Result dtype disagrees with the query")
         if solve and action.singular.man <= 0:
             raise ValueError("No positive stability bound for this solve")
-    except (ValueError, TypeError, IndexError, ArithmeticError, RecursionError) as error:
+        if isinstance(action, FloatingAction):
+            return _floating_columns(
+                action, solve, scale, b, y, status, relative, absolute, mode == "eft"
+            )
+    except (
+        ValueError,
+        TypeError,
+        IndexError,
+        ArithmeticError,
+        RecursionError,
+        RuntimeError,
+    ) as error:
         return Certification(reason=str(error))
 
     columns: list[ColumnCertification] = []
@@ -209,16 +372,9 @@ def certify(
             columns.append(ColumnCertification(column=j, reason=f"Unsuccessful status {code}"))
             continue
         try:
-            column = _column(
-                j,
-                action,
-                solve,
-                scale,
-                b if b.ndim == 1 else b[:, j],
-                y if y.ndim == 1 else y[:, j],
-                relative,
-                absolute,
-            )
+            rhs = b if b.ndim == 1 else b[:, j]
+            value = y if y.ndim == 1 else y[:, j]
+            column = _column(j, action, solve, scale, rhs, value, relative, absolute)
         except (ValueError, TypeError, ArithmeticError) as error:
             column = ColumnCertification(column=j, reason=str(error))
         columns.append(column)

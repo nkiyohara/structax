@@ -1575,6 +1575,7 @@ def public_signatures(module):
 
 
 _KEYWORD_PARAMETERS = {
+    "certify": {"rtol", "atol", "max_work", "mode", "require"},
     "Gaussian.from_precision": {"linear", "mean"},
     "Gaussian.from_covariance": {"mean"},
     "Gaussian.from_low_rank": {"mean"},
