@@ -10,6 +10,7 @@ Import this module only when torch is installed; `backends.backend_of` does so w
 meets a tensor.
 """
 
+import os
 from collections.abc import Callable
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, is_dataclass
@@ -2455,6 +2456,28 @@ class Torch(Backend):
         with torch.no_grad():
             result = function(*arrays)
         return result_spec(result)
+
+    @staticmethod
+    def certification_issue(value):
+        if value.device.type not in ("cpu", "cuda"):
+            return "Unverified device for full precision matmul"
+        if torch.is_autocast_enabled(value.device.type):
+            return "Unverified autocast precision"
+        if (
+            torch.get_float32_matmul_precision() != "highest"
+            or torch.backends.cuda.matmul.allow_tf32
+            or torch.backends.cuda.matmul.fp32_precision not in ("ieee", "none")
+            or getattr(torch.backends.mkldnn, "matmul").fp32_precision not in ("ieee", "none")
+            or os.environ.get("TORCH_ALLOW_TF32_CUBLAS_OVERRIDE") == "1"
+        ):
+            return "TF32 or reduced float32 matmul precision enabled, expected highest"
+        return None
+
+    @staticmethod
+    def certification_matmul(a, b, like):
+        with torch.no_grad():
+            x, y = (torch.tensor(v.copy(order="C"), device=like.device) for v in (a, b))
+            return torch.matmul(x, y).cpu().numpy()
 
     @staticmethod
     def is_concrete(value):

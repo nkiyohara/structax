@@ -27,6 +27,7 @@ public import Structax.Displacement
 public import Structax.ErrorBounds.Composition
 public import Structax.ErrorBounds.Diagonal
 public import Structax.ErrorBounds.Dyadic
+public import Structax.ErrorBounds.FloatingPoint
 public import Structax.ErrorBounds.Product
 public import Structax.ErrorBounds.ShiftedCholesky
 public import Structax.ErrorBounds.Solve
@@ -130,6 +131,7 @@ The modules group theorems by subject.
 * `Structax.ErrorBounds.Composition` budgets of composite operators
 * `Structax.ErrorBounds.WoodburyCertificate` both errors of a returned column of D + U U*
 * `Structax.ErrorBounds.Dyadic` exact checks on the bits of inputs, outputs and witnesses
+* `Structax.ErrorBounds.FloatingPoint` rounding errors and compensated residuals
 * `Structax.ErrorBounds.ShiftedCholesky` both errors of a definite solve from a shifted factor
 * `Structax.TightDiagonalBounds` row-wise errors of diagonal solves and products
 * `Structax.Kron`         Kronecker product roots

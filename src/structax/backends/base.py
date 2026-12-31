@@ -459,6 +459,16 @@ class Backend(Protocol):
         """
 
     @staticmethod
+    def certification_issue(value: Any) -> str | None:
+        """Return a reason unless full precision arithmetic is available."""
+        return "Unverified floating-point backend"
+
+    @staticmethod
+    def certification_matmul(a: np.ndarray, b: np.ndarray, like: Any) -> np.ndarray:
+        """Multiply binary64 host operands on the device of like at full precision."""
+        raise NotImplementedError
+
+    @staticmethod
     def is_concrete(value: Any) -> bool:
         """Whether `value` holds numbers that can be read now, rather than being traced
         under a transformation. Decided from its type and storage alone, so asking never
@@ -480,3 +490,19 @@ class Backend(Protocol):
     def register(self, kind: type, data: tuple[str, ...], static: tuple[str, ...]) -> None:
         """Make instances of `kind` containers of arrays for the backend's
         transformations, with `data` fields as arrays and `static` fields as structure."""
+
+
+def host_rounding_issue() -> str | None:
+    """Probe tie breaking in both directions and gradual underflow on this thread."""
+    with np.errstate(all="ignore"):
+        for dtype, word in ((np.float32, np.uint32), (np.float64, np.uint64)):
+            least: np.ndarray = np.array([1], dtype=word).view(dtype)
+            if (least + least).view(word)[0] != 2:
+                return "Unverified floating-point profile: subnormal flushing"
+            one: np.ndarray = np.array([1, -1], dtype=dtype)
+            half = np.finfo(dtype).eps * dtype(0.5)
+            if not np.array_equal(one + one * half, one) or not np.array_equal(
+                one + one * (3 * half), one + one * (4 * half)
+            ):
+                return "Unverified floating-point profile: expected round to nearest, ties to even"
+    return None

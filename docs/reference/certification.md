@@ -37,11 +37,41 @@ can still mean a large forward error. For an action both enclosures measure
 $\|y-Ab\|_2$. Endpoints are exact Python fractions.
 
 The acceptance test is $\|r\|_2 \le \mathrm{atol} + \mathrm{rtol}\,\|t\|_2$,
-where $t=b$ for a solve and $t=Ab$ for an action. It compares squares
-exactly, including at equality. Choose the tolerances independently of the
+where $t=b$ for a solve and $t=Ab$ for an action. The default `mode="dyadic"` compares
+squares exactly, including at equality. Choose the tolerances independently of the
 solver. The defaults are `rtol=1e-5` and `atol=0`. To check the forward
 error against a separate tolerance, use `column.forward.decide(tolerance)`
 with a `fractions.Fraction`.
+
+## Vectorized bounds
+
+Pass `mode="rump"` for a rounding-mode-free check with binary64 arithmetic.
+An action propagates a center and componentwise absolute errors through
+the factors. For a length $k$ dot product, the relative contribution is
+$\gamma_k \sum_i |a_i x_i|$, where $\gamma_k = ku/(1-ku)$ and $u=2^{-53}$.
+The check requires $ku<1$. It also covers up to $2k$ absolute rounding
+errors, each amplified by at most $1+\gamma_k$. On the host the allowance
+per operation is at least $\eta=2^{-1074}$. Device contractions allow
+flushed intermediates and separately bound discarded subnormal operands.
+The checker rounds bounds outward and compares the residual upper bound
+to the tolerance using a lower bound for the reference norm. A close
+call can be unresolved even when the exact check passes.
+
+For heavy cancellation, `mode="eft"` uses host TwoProd and pairwise
+TwoSum to carry the low parts of dense products and sums. Outside the
+safe splitting range the product retains its full rounding allowance.
+Overflow or nonfinite intermediates invalidate the affected check.
+Both floating modes also support block, static sparse, permutation and
+selection actions. A general block solve still needs stability evidence.
+
+The checker reads array words on the host and runs dense Rump contractions
+on the result device. JAX uses explicit `HIGHEST` precision even under a
+reduced default. PyTorch requires the highest matmul precision with TF32
+and autocast disabled. Half precision, bfloat16 and unverified profiles
+give diagnostic enclosures without finite upper bounds. Inspect
+`report.explain()` or pass `require="bound"` to raise `ValueError` on
+any diagnostic or unresolved column. No mode retries with a different
+arithmetic method.
 
 ## Scope and cost
 
@@ -82,9 +112,12 @@ are inconclusive, and a shift can establish stability for a solve.
 
 `max_work` defaults to $2^{21}$. It limits the combined cost of traversing
 operator dimensions, reading storage and evaluating vector actions across
-columns. Exhaustion stops the affected check. No dense composite is built.
-The independent check trusts Python integer arithmetic, the implementation
-of the inequalities and the host transfer of array words. It starts no Lean
+columns. Floating modes charge vectorized work in blocks of 64 entries
+per operation. Exhaustion stops the affected check. No dense composite is built.
+The check trusts Python integer arithmetic,
+the implementation of the inequalities and the host transfer of array words.
+Floating modes additionally trust the backend rounding model and host
+round-to-nearest arithmetic with gradual underflow. It starts no Lean
 process. For verification of a selected program see [Interop](interop.md).
 
 ::: structax.certify

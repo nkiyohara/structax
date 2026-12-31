@@ -9,6 +9,12 @@ Existing plan checks and the arithmetic types exported by
 `stx.interop.lean` remain available. For independent arithmetic, import
 `Budget`, `Dyadic` and `Enclosure` directly from `structax.certification`.
 
+The default check still uses exact dyadic arithmetic. Pass `mode="rump"`
+for vectorized bounds or `mode="eft"` to compensate cancellation.
+Reduced precision or an unverified floating-point profile gives a
+`DIAGNOSTIC` report. Read `report.explain()` for the reason. Use
+`require="bound"` to raise `ValueError` unless all columns have bounds.
+
 ## Streaming state-space inference
 
 Existing calls to `model.filter(y)` are unchanged. To consume observations

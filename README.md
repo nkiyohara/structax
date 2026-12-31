@@ -168,6 +168,11 @@ an ill-conditioned system. Every answer carries a status: `stx.compute` masks fa
 floating-point results with NaN (`errors="raise"` raises `stx.NumericalError`),
 `stx.results` returns statuses and diagnostics, and `plan.relied_on` lists unchecked promises.
 
+Use [`stx.certify`](https://nkiyohara.github.io/structax/latest/reference/certification/)
+to check a returned solve or action with exact dyadic or vectorized floating-point
+bounds. The Lean library contains 868 public theorems, including conditional bounds
+for rounding and compensated residuals.
+
 Derivatives differentiate the mathematical query with the same factors rather than through
 factorizations or iterations (except the square-root factor of a sample). Optional
 experimental Lean 4 checkers (`lean.check`, `lean.plan`) verify supported NumPy plans;
