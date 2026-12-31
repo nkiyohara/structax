@@ -4367,15 +4367,19 @@ CPU as described in <a href="#devices">devices</a>. Cholesky
 factorizations, Hermitian eigensolvers, Krylov iterations, sketches, transforms,
 sparse factorizations, parallel scans, sampling and derivatives run on the GPU.</p>
 <h3 id="rtx-3090-benchmarks">RTX 3090 benchmarks<a class="headerlink" href="#rtx-3090-benchmarks" title="Permanent link">&para;</a></h3>
-<p>These forward calls use float64 on a single NVIDIA GeForce RTX 3090 (24 GB) per call,
-driver 535.183.01 (CUDA 12.2), CUDA toolkit 12.6.68 and Python 3.12.10. The checkout at
-<code>be4c34227c8281167809fbe5f3e082901d790650</code> reports Structax 0.5.0.
-The two environments use JAX 0.8.2 with CUDA runtime 12.9 and PyTorch 2.14.1+cu126
-respectively. This PyTorch wheel is <strong>below the project's 2.15 minimum</strong>.
-The CUDA 13.2 build needs a newer driver. We used the CUDA 12.6 wheel
-for these eager timings. Treat them as measurements of this configuration only.
+<p>These calls use float64 on a single NVIDIA GeForce RTX 3090 (24 GB) per call,
+driver 535.183.01 (CUDA 12.2), CUDA toolkit 12.6.68 and Python 3.13.7. The checkout at
+<code>783f57299356eac3f05df682f74830b8b18fdb9a</code> reports Structax 0.6.0 (pre-0.7.0 development
+branch). The two GPU environments use JAX 0.12.1 with CUDA runtime 12.9 (pinned in
+<code>benchmarks/gpu-jax-cu12.txt</code>) and PyTorch 2.14.1+cu126 respectively. This PyTorch wheel
+is <strong>below the project's 2.15 minimum</strong>: PyTorch &gt;= 2.15 CUDA wheels require CUDA 13.2
+(a newer driver than 535), so <code>torch.compile(fullgraph=True)</code> Inductor speedups are
+verified on CPU PyTorch 2.15/2.16 while RTX 3090 PyTorch numbers below cover legacy eager
+execution on 2.14.1+cu126 only. Treat the eager PyTorch table as measurements of that
+legacy configuration only.
 The <a href="https://github.com/nkiyohara/structax/blob/main/benchmarks/results/rtx3090.jsonl">raw JSON lines</a>
-use index zero for Structax and number the baselines in table order.</p>
+record <code>structax_version</code> and exact <code>commit</code> SHA in every row, use index zero for
+Structax and number the baselines in table order.</p>
 <p>Each row uses five fresh Python processes on the same seeded inputs. For each
 workload we ran the methods in table order once per round for five rounds.
 Within a process the first call includes tracing, planning, compilation where
@@ -4399,10 +4403,14 @@ after measuring timing and memory.</p>
 error. We apply the operator without assembling it. The product reference
 uses the determinant lemma in the shifted eigenbasis for Structax and the
 exact Structax answer for SLQ. The sum reference uses eigenvalues alone.
-Filter and stream errors compare the entire array of means in relative
-Frobenius norm with the sequential filter and prefix rebuild, respectively.
-The JAX stream reference solves all zero-padded prefix systems in a batch
-after timing. Verify denotes <code>verify_residuals</code>.</p>
+Filter errors compare all three outputs (filtered means, filtered covariances
+and exact marginal log-likelihood) in relative norm against the full-output
+sequential filter. Stream errors compare the entire array of means in relative
+Frobenius norm with prefix rebuild. The JAX stream reference solves all
+zero-padded prefix systems in a batch after timing. Grad errors report
+relative NLL value error followed by the maximum relative gradient error
+across <span class="arithmatex">\((\nabla_d \mathcal{L}, \nabla_U \mathcal{L})\)</span> against an independent
+analytical Woodbury gradient reference. Verify denotes <code>verify_residuals</code>.</p>
 <h4 id="jax-cuda-with-jaxjit">JAX CUDA with <code>jax.jit</code><a class="headerlink" href="#jax-cuda-with-jaxjit" title="Permanent link">&para;</a></h4>
 <table>
 <thead>
@@ -4422,9 +4430,9 @@ after timing. Verify denotes <code>verify_residuals</code>.</p>
 <td>product</td>
 <td>Structax</td>
 <td>True</td>
-<td style="text-align: right;">15.193</td>
-<td style="text-align: right;">4350.6</td>
-<td style="text-align: right;">86.500</td>
+<td style="text-align: right;">13.101</td>
+<td style="text-align: right;">4284.0</td>
+<td style="text-align: right;">148.625</td>
 <td>3.04e-15, 0</td>
 <td style="text-align: right;">3</td>
 </tr>
@@ -4432,9 +4440,9 @@ after timing. Verify denotes <code>verify_residuals</code>.</p>
 <td>product</td>
 <td>Structax</td>
 <td>False</td>
-<td style="text-align: right;">13.927</td>
-<td style="text-align: right;">3002.4</td>
-<td style="text-align: right;">86.500</td>
+<td style="text-align: right;">13.286</td>
+<td style="text-align: right;">3348.6</td>
+<td style="text-align: right;">148.625</td>
 <td>3.04e-15, 0</td>
 <td style="text-align: right;">3</td>
 </tr>
@@ -4442,9 +4450,9 @@ after timing. Verify denotes <code>verify_residuals</code>.</p>
 <td>product</td>
 <td>Woodbury</td>
 <td>n/a</td>
-<td style="text-align: right;">13.161</td>
-<td style="text-align: right;">1308.4</td>
-<td style="text-align: right;">82.625</td>
+<td style="text-align: right;">12.985</td>
+<td style="text-align: right;">3256.1</td>
+<td style="text-align: right;">132.500</td>
 <td>3.04e-15, 0</td>
 <td style="text-align: right;">12</td>
 </tr>
@@ -4452,19 +4460,19 @@ after timing. Verify denotes <code>verify_residuals</code>.</p>
 <td>product</td>
 <td>PCG + SLQ</td>
 <td>n/a</td>
-<td style="text-align: right;">32.350</td>
-<td style="text-align: right;">3834.0</td>
-<td style="text-align: right;">110.376</td>
-<td>9.11e-16, 3.94e-4</td>
+<td style="text-align: right;">25.645</td>
+<td style="text-align: right;">4668.0</td>
+<td style="text-align: right;">150.380</td>
+<td>9.72e-16, 3.94e-4</td>
 <td style="text-align: right;">41</td>
 </tr>
 <tr>
 <td>sum</td>
 <td>Structax</td>
 <td>True</td>
-<td style="text-align: right;">14.540</td>
-<td style="text-align: right;">2806.2</td>
-<td style="text-align: right;">80.625</td>
+<td style="text-align: right;">12.382</td>
+<td style="text-align: right;">4096.4</td>
+<td style="text-align: right;">288.501</td>
 <td>2.53e-15, 0</td>
 <td style="text-align: right;">2</td>
 </tr>
@@ -4472,9 +4480,9 @@ after timing. Verify denotes <code>verify_residuals</code>.</p>
 <td>sum</td>
 <td>Structax</td>
 <td>False</td>
-<td style="text-align: right;">12.692</td>
-<td style="text-align: right;">1557.4</td>
-<td style="text-align: right;">32.625</td>
+<td style="text-align: right;">12.600</td>
+<td style="text-align: right;">3436.4</td>
+<td style="text-align: right;">256.501</td>
 <td>2.53e-15, 0</td>
 <td style="text-align: right;">2</td>
 </tr>
@@ -4482,9 +4490,9 @@ after timing. Verify denotes <code>verify_residuals</code>.</p>
 <td>sum</td>
 <td>eigh</td>
 <td>n/a</td>
-<td style="text-align: right;">12.395</td>
-<td style="text-align: right;">411.4</td>
-<td style="text-align: right;">32.625</td>
+<td style="text-align: right;">12.325</td>
+<td style="text-align: right;">2908.1</td>
+<td style="text-align: right;">128.500</td>
 <td>2.53e-15, 0</td>
 <td style="text-align: right;">6</td>
 </tr>
@@ -4492,81 +4500,111 @@ after timing. Verify denotes <code>verify_residuals</code>.</p>
 <td>filter</td>
 <td>Structax</td>
 <td>True</td>
-<td style="text-align: right;">20.227</td>
-<td style="text-align: right;">133735.0</td>
-<td style="text-align: right;">304.128</td>
-<td>5.41e-16</td>
-<td style="text-align: right;">2</td>
+<td style="text-align: right;">11.994</td>
+<td style="text-align: right;">4663.0</td>
+<td style="text-align: right;">256.126</td>
+<td>4.32e-16, 2.74e-16, 1.43e-16</td>
+<td style="text-align: right;">3</td>
 </tr>
 <tr>
 <td>filter</td>
 <td>Structax</td>
 <td>False</td>
-<td style="text-align: right;">21.892</td>
-<td style="text-align: right;">66006.7</td>
-<td style="text-align: right;">144.503</td>
-<td>4.55e-16</td>
-<td style="text-align: right;">2</td>
+<td style="text-align: right;">8.749</td>
+<td style="text-align: right;">2250.7</td>
+<td style="text-align: right;">256.126</td>
+<td>4.32e-16, 2.74e-16, 1.43e-16</td>
+<td style="text-align: right;">3</td>
 </tr>
 <tr>
 <td>filter</td>
 <td>Sequential</td>
 <td>n/a</td>
-<td style="text-align: right;">415.713</td>
-<td style="text-align: right;">894.2</td>
-<td style="text-align: right;">64.126</td>
-<td>0</td>
-<td style="text-align: right;">9</td>
+<td style="text-align: right;">507.880</td>
+<td style="text-align: right;">1084.8</td>
+<td style="text-align: right;">256.126</td>
+<td>0, 0, 0</td>
+<td style="text-align: right;">15</td>
 </tr>
 <tr>
 <td>filter</td>
 <td>Parallel</td>
 <td>n/a</td>
-<td style="text-align: right;">9.734</td>
-<td style="text-align: right;">13080.0</td>
-<td style="text-align: right;">176.130</td>
-<td>5.11e-16</td>
-<td style="text-align: right;">32</td>
+<td style="text-align: right;">3.420</td>
+<td style="text-align: right;">5568.2</td>
+<td style="text-align: right;">256.126</td>
+<td>4.23e-16, 4.73e-16, 0</td>
+<td style="text-align: right;">39</td>
 </tr>
 <tr>
 <td>stream</td>
 <td>Structax</td>
 <td>True</td>
-<td style="text-align: right;">15.449</td>
-<td style="text-align: right;">2482.4</td>
-<td style="text-align: right;">128.754</td>
-<td>1.21e-15</td>
+<td style="text-align: right;">12.533</td>
+<td style="text-align: right;">1489.0</td>
+<td style="text-align: right;">144.753</td>
+<td>1.10e-15</td>
 <td style="text-align: right;">6</td>
 </tr>
 <tr>
 <td>stream</td>
 <td>Structax</td>
 <td>False</td>
-<td style="text-align: right;">15.530</td>
-<td style="text-align: right;">2469.9</td>
-<td style="text-align: right;">128.754</td>
-<td>1.21e-15</td>
+<td style="text-align: right;">12.542</td>
+<td style="text-align: right;">1481.5</td>
+<td style="text-align: right;">144.753</td>
+<td>1.10e-15</td>
 <td style="text-align: right;">6</td>
 </tr>
 <tr>
 <td>stream</td>
 <td>Root update</td>
 <td>n/a</td>
-<td style="text-align: right;">4.974</td>
-<td style="text-align: right;">811.6</td>
-<td style="text-align: right;">66.000</td>
-<td>1.16e-15</td>
+<td style="text-align: right;">5.034</td>
+<td style="text-align: right;">375.5</td>
+<td style="text-align: right;">144.753</td>
+<td>1.12e-15</td>
 <td style="text-align: right;">11</td>
 </tr>
 <tr>
 <td>stream</td>
 <td>Rebuild</td>
 <td>n/a</td>
-<td style="text-align: right;">60.372</td>
-<td style="text-align: right;">413.8</td>
-<td style="text-align: right;">64.755</td>
-<td>6.21e-16</td>
+<td style="text-align: right;">46.935</td>
+<td style="text-align: right;">2633.6</td>
+<td style="text-align: right;">129.251</td>
+<td>6.39e-16</td>
 <td style="text-align: right;">7</td>
+</tr>
+<tr>
+<td>grad</td>
+<td>Structax</td>
+<td>True</td>
+<td style="text-align: right;">3.922</td>
+<td style="text-align: right;">3682.2</td>
+<td style="text-align: right;">274.000</td>
+<td>0, 4.51e-16</td>
+<td style="text-align: right;">9</td>
+</tr>
+<tr>
+<td>grad</td>
+<td>Structax</td>
+<td>False</td>
+<td style="text-align: right;">3.623</td>
+<td style="text-align: right;">3195.3</td>
+<td style="text-align: right;">274.000</td>
+<td>0, 3.11e-16</td>
+<td style="text-align: right;">9</td>
+</tr>
+<tr>
+<td>grad</td>
+<td>Woodbury + AD</td>
+<td>n/a</td>
+<td style="text-align: right;">2.085</td>
+<td style="text-align: right;">1809.3</td>
+<td style="text-align: right;">274.000</td>
+<td>0, 7.68e-16</td>
+<td style="text-align: right;">11</td>
 </tr>
 </tbody>
 </table>
@@ -4589,28 +4627,28 @@ after timing. Verify denotes <code>verify_residuals</code>.</p>
 <td>product</td>
 <td>Structax</td>
 <td>True</td>
-<td style="text-align: right;">24.155</td>
-<td style="text-align: right;">2036.5</td>
-<td style="text-align: right;">15.408</td>
-<td>3.04e-15, 0</td>
+<td style="text-align: right;">23.163</td>
+<td style="text-align: right;">2194.4</td>
+<td style="text-align: right;">16.298</td>
+<td>3.00e-15, 0</td>
 <td style="text-align: right;">3</td>
 </tr>
 <tr>
 <td>product</td>
 <td>Structax</td>
 <td>False</td>
-<td style="text-align: right;">20.739</td>
-<td style="text-align: right;">1988.6</td>
-<td style="text-align: right;">15.531</td>
-<td>3.04e-15, 0</td>
+<td style="text-align: right;">19.607</td>
+<td style="text-align: right;">2103.9</td>
+<td style="text-align: right;">16.159</td>
+<td>3.00e-15, 0</td>
 <td style="text-align: right;">3</td>
 </tr>
 <tr>
 <td>product</td>
 <td>Woodbury</td>
 <td>n/a</td>
-<td style="text-align: right;">13.084</td>
-<td style="text-align: right;">194.4</td>
+<td style="text-align: right;">13.107</td>
+<td style="text-align: right;">185.5</td>
 <td style="text-align: right;">19.377</td>
 <td>3.04e-15, 0</td>
 <td style="text-align: right;">12</td>
@@ -4619,8 +4657,8 @@ after timing. Verify denotes <code>verify_residuals</code>.</p>
 <td>product</td>
 <td>PCG + SLQ</td>
 <td>n/a</td>
-<td style="text-align: right;">35.688</td>
-<td style="text-align: right;">279.2</td>
+<td style="text-align: right;">36.227</td>
+<td style="text-align: right;">300.9</td>
 <td style="text-align: right;">43.522</td>
 <td>9.66e-16, 3.94e-4</td>
 <td style="text-align: right;">41</td>
@@ -4629,28 +4667,28 @@ after timing. Verify denotes <code>verify_residuals</code>.</p>
 <td>sum</td>
 <td>Structax</td>
 <td>True</td>
-<td style="text-align: right;">20.222</td>
-<td style="text-align: right;">1745.1</td>
-<td style="text-align: right;">10.393</td>
-<td>2.53e-15, 0</td>
+<td style="text-align: right;">19.190</td>
+<td style="text-align: right;">1622.5</td>
+<td style="text-align: right;">11.371</td>
+<td>2.51e-15, 0</td>
 <td style="text-align: right;">2</td>
 </tr>
 <tr>
 <td>sum</td>
 <td>Structax</td>
 <td>False</td>
-<td style="text-align: right;">16.591</td>
-<td style="text-align: right;">1667.6</td>
-<td style="text-align: right;">10.387</td>
-<td>2.53e-15, 0</td>
+<td style="text-align: right;">16.472</td>
+<td style="text-align: right;">1540.8</td>
+<td style="text-align: right;">11.272</td>
+<td>2.51e-15, 0</td>
 <td style="text-align: right;">2</td>
 </tr>
 <tr>
 <td>sum</td>
 <td>eigh</td>
 <td>n/a</td>
-<td style="text-align: right;">12.091</td>
-<td style="text-align: right;">141.3</td>
+<td style="text-align: right;">12.089</td>
+<td style="text-align: right;">144.0</td>
 <td style="text-align: right;">9.628</td>
 <td>2.53e-15, 0</td>
 <td style="text-align: right;">6</td>
@@ -4659,68 +4697,68 @@ after timing. Verify denotes <code>verify_residuals</code>.</p>
 <td>filter</td>
 <td>Structax</td>
 <td>True</td>
-<td style="text-align: right;">787.944</td>
-<td style="text-align: right;">4000.8</td>
-<td style="text-align: right;">52.273</td>
-<td>5.39e-16</td>
-<td style="text-align: right;">2</td>
+<td style="text-align: right;">802.506</td>
+<td style="text-align: right;">4115.9</td>
+<td style="text-align: right;">108.731</td>
+<td>5.01e-16, 1.72e-16, 1.43e-16</td>
+<td style="text-align: right;">3</td>
 </tr>
 <tr>
 <td>filter</td>
 <td>Structax</td>
 <td>False</td>
-<td style="text-align: right;">261.476</td>
-<td style="text-align: right;">3531.0</td>
-<td style="text-align: right;">52.273</td>
-<td>5.39e-16</td>
-<td style="text-align: right;">2</td>
+<td style="text-align: right;">288.767</td>
+<td style="text-align: right;">3513.0</td>
+<td style="text-align: right;">108.731</td>
+<td>5.01e-16, 1.72e-16, 1.43e-16</td>
+<td style="text-align: right;">3</td>
 </tr>
 <tr>
 <td>filter</td>
 <td>Sequential</td>
 <td>n/a</td>
-<td style="text-align: right;">2621.119</td>
-<td style="text-align: right;">2708.9</td>
-<td style="text-align: right;">16.754</td>
-<td>0</td>
-<td style="text-align: right;">9</td>
+<td style="text-align: right;">4086.758</td>
+<td style="text-align: right;">4838.6</td>
+<td style="text-align: right;">34.879</td>
+<td>0, 0, 0</td>
+<td style="text-align: right;">15</td>
 </tr>
 <tr>
 <td>filter</td>
 <td>Parallel</td>
 <td>n/a</td>
-<td style="text-align: right;">50.012</td>
-<td style="text-align: right;">1477.8</td>
+<td style="text-align: right;">50.485</td>
+<td style="text-align: right;">1518.2</td>
 <td style="text-align: right;">52.127</td>
-<td>5.12e-16</td>
-<td style="text-align: right;">32</td>
+<td>5.12e-16, 3.16e-16, 0</td>
+<td style="text-align: right;">39</td>
 </tr>
 <tr>
 <td>stream</td>
 <td>Structax</td>
 <td>True</td>
-<td style="text-align: right;">652.485</td>
-<td style="text-align: right;">2126.3</td>
-<td style="text-align: right;">16.419</td>
-<td>1.20e-15</td>
+<td style="text-align: right;">678.065</td>
+<td style="text-align: right;">1944.2</td>
+<td style="text-align: right;">21.543</td>
+<td>1.18e-15</td>
 <td style="text-align: right;">6</td>
 </tr>
 <tr>
 <td>stream</td>
 <td>Structax</td>
 <td>False</td>
-<td style="text-align: right;">653.294</td>
-<td style="text-align: right;">2132.6</td>
-<td style="text-align: right;">16.419</td>
-<td>1.20e-15</td>
+<td style="text-align: right;">669.000</td>
+<td style="text-align: right;">1926.6</td>
+<td style="text-align: right;">21.543</td>
+<td>1.18e-15</td>
 <td style="text-align: right;">6</td>
 </tr>
 <tr>
 <td>stream</td>
 <td>Root update</td>
 <td>n/a</td>
-<td style="text-align: right;">22.332</td>
-<td style="text-align: right;">243.9</td>
+<td style="text-align: right;">22.041</td>
+<td style="text-align: right;">236.7</td>
 <td style="text-align: right;">11.133</td>
 <td>1.18e-15</td>
 <td style="text-align: right;">11</td>
@@ -4729,57 +4767,97 @@ after timing. Verify denotes <code>verify_residuals</code>.</p>
 <td>stream</td>
 <td>Rebuild</td>
 <td>n/a</td>
-<td style="text-align: right;">49.758</td>
-<td style="text-align: right;">193.2</td>
+<td style="text-align: right;">49.768</td>
+<td style="text-align: right;">185.5</td>
 <td style="text-align: right;">9.754</td>
 <td>0</td>
 <td style="text-align: right;">7</td>
 </tr>
+<tr>
+<td>grad</td>
+<td>Structax</td>
+<td>True</td>
+<td style="text-align: right;">40.244</td>
+<td style="text-align: right;">1916.7</td>
+<td style="text-align: right;">155.732</td>
+<td>0, 4.73e-16</td>
+<td style="text-align: right;">9</td>
+</tr>
+<tr>
+<td>grad</td>
+<td>Structax</td>
+<td>False</td>
+<td style="text-align: right;">35.319</td>
+<td style="text-align: right;">1885.9</td>
+<td style="text-align: right;">155.723</td>
+<td>0, 4.73e-16</td>
+<td style="text-align: right;">9</td>
+</tr>
+<tr>
+<td>grad</td>
+<td>Woodbury + AD</td>
+<td>n/a</td>
+<td style="text-align: right;">4.232</td>
+<td style="text-align: right;">222.7</td>
+<td style="text-align: right;">116.833</td>
+<td>0, 7.50e-16</td>
+<td style="text-align: right;">11</td>
+</tr>
 </tbody>
 </table>
 <h4 id="pytorch-compilation">PyTorch compilation<a class="headerlink" href="#pytorch-compilation" title="Permanent link">&para;</a></h4>
-<p>The PyTorch table uses eager execution for every method. The RTX 3090 host
-runs driver 535.183.01, which reports CUDA 12.2. We used the compatible
-PyTorch 2.14.1+cu126 wheel. The CUDA 13.2 build requires a newer driver.
-On this host we also tried each default Structax call with
-<code>torch.compile(fullgraph=True, backend="inductor")</code>. Capture failed before
-warm measurements were possible.</p>
+<p>The PyTorch GPU table uses eager execution on legacy PyTorch 2.14.1+cu126. The
+RTX 3090 host runs driver 535.183.01, which reports CUDA 12.2, while PyTorch</p>
+<blockquote>
+<p>= 2.15 CUDA wheels require CUDA 13.2. On 2.14.1+cu126, attempting
+<code>torch.compile(fullgraph=True, backend="inductor")</code> still fails capture before
+warm measurements are possible:</p>
+</blockquote>
 <table>
 <thead>
 <tr>
 <th>Structax call</th>
 <th style="text-align: right;">Median time to failure (ms)</th>
-<th>Capture failure</th>
+<th>Capture failure (PyTorch 2.14.1+cu126)</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td>product</td>
-<td style="text-align: right;">1908.6</td>
+<td style="text-align: right;">1685.8</td>
 <td><code>nonstrict_trace</code> input</td>
 </tr>
 <tr>
 <td>sum</td>
-<td style="text-align: right;">1906.3</td>
+<td style="text-align: right;">1666.2</td>
 <td><code>nonstrict_trace</code> input</td>
 </tr>
 <tr>
 <td>filter</td>
-<td style="text-align: right;">1394.4</td>
-<td><code>RLock</code> context manager</td>
+<td style="text-align: right;">1707.2</td>
+<td><code>nonstrict_trace</code> input</td>
 </tr>
 <tr>
 <td>stream</td>
-<td style="text-align: right;">1664.9</td>
-<td><code>Dense</code> dataclass fields</td>
+<td style="text-align: right;">1757.0</td>
+<td><code>nonstrict_trace</code> input</td>
+</tr>
+<tr>
+<td>grad</td>
+<td style="text-align: right;">1597.8</td>
+<td><code>queries.Apply</code> dataclass fields</td>
 </tr>
 </tbody>
 </table>
-<p>On CPU with PyTorch 2.15 and 2.16, the two Kronecker workloads compiled
-into one graph each and matched eager results. Current CPU tests also
-verify <code>torch.compile(fullgraph=True)</code> without graph breaks for
-<code>LinearGaussianStateSpace.filter</code>, <code>OnlineFilter.step</code> and <code>OnlineGaussian</code>
-updates. The CUDA measurements above describe the earlier benchmark checkout.</p>
+<p>On supported PyTorch 2.15 and 2.16 (verified on CPU in CI and on Slurm float64
+benchmarks), <code>torch.compile(fullgraph=True, backend="inductor")</code> captures
+<code>product</code>, <code>sum</code>, <code>LinearGaussianStateSpace.filter</code>, <code>OnlineFilter.step</code>, and
+<code>OnlineGaussian</code> updates in a single graph with zero graph breaks, speeding up
+warm execution by 48×–51× over same-revision eager at small problem sizes
+(dense <code>OnlineGaussian</code> at <code>n=16, m=4</code>: 7.702 ms eager to 0.159 ms Inductor,
+48.4×; sequential <code>LinearGaussianStateSpace.filter</code> at <code>T=16</code>: 72.740 ms eager
+to 1.428 ms Inductor, 50.9×). Measuring compiled PyTorch on CUDA requires a
+host with a CUDA 13.2 driver and PyTorch &gt;= 2.15.</p>
 <h4 id="warm-timing-summary">Warm timing summary<a class="headerlink" href="#warm-timing-summary" title="Permanent link">&para;</a></h4>
 <p>Each timing gives Structax default / Structax with residual verification off /
 hand-written baseline in milliseconds (warm median of five processes, 15 calls
@@ -4798,48 +4876,68 @@ each). JAX LOC gives Structax / baseline.</p>
 <tr>
 <td>Kronecker product + noise + rank 16, order 16,384</td>
 <td>Exact Woodbury</td>
-<td style="text-align: right;">15.193 / 13.927 / 13.161</td>
-<td style="text-align: right;">24.155 / 20.739 / 13.084</td>
+<td style="text-align: right;">13.101 / 13.286 / 12.985</td>
+<td style="text-align: right;">23.163 / 19.607 / 13.107</td>
 <td style="text-align: right;">3 / 12</td>
 </tr>
 <tr>
 <td>Kronecker sum, order 16,384</td>
 <td>Two eigendecompositions</td>
-<td style="text-align: right;">14.540 / 12.692 / 12.395</td>
-<td style="text-align: right;">20.222 / 16.591 / 12.091</td>
+<td style="text-align: right;">12.382 / 12.600 / 12.325</td>
+<td style="text-align: right;">19.190 / 16.472 / 12.089</td>
 <td style="text-align: right;">2 / 6</td>
 </tr>
 <tr>
-<td>Four-state Kalman filter, 16,384 steps</td>
-<td>Parallel scan</td>
-<td style="text-align: right;">20.227 / 21.892 / 9.734</td>
-<td style="text-align: right;">787.944 / 261.476 / 50.012</td>
-<td style="text-align: right;">2 / 32</td>
+<td>Four-state Kalman filter (means, covs, log-lik), 16,384 steps</td>
+<td>Parallel scan (full output)</td>
+<td style="text-align: right;">11.994 / 8.749 / 3.420</td>
+<td style="text-align: right;">802.506 / 288.767 / 50.485</td>
+<td style="text-align: right;">3 / 39</td>
 </tr>
 <tr>
 <td>Online Gaussian, 128 updates in 256 dimensions</td>
 <td>Potter root update</td>
-<td style="text-align: right;">15.449 / 15.530 / 4.974</td>
-<td style="text-align: right;">652.485 / 653.294 / 22.332</td>
+<td style="text-align: right;">12.533 / 12.542 / 5.034</td>
+<td style="text-align: right;">678.065 / 669.000 / 22.041</td>
 <td style="text-align: right;">6 / 11</td>
+</tr>
+<tr>
+<td>Diagonal + rank-20 GP NLL + <code>jax.grad</code>, order 100,000</td>
+<td>Woodbury + AD</td>
+<td style="text-align: right;">3.922 / 3.623 / 2.085</td>
+<td style="text-align: right;">40.244 / 35.319 / 4.232</td>
+<td style="text-align: right;">9 / 11</td>
 </tr>
 </tbody>
 </table>
-<p>On JAX CUDA, the two Kronecker workloads took 15–17% longer than hand-written
-exact implementations with default residual checks (<code>verify_residuals=True</code>)
-and 2.4–5.8% longer with <code>verify_residuals=False</code>, in 3 lines instead of 12 for
-the product and 2 instead of 6 for the sum. Both Structax product
-configurations beat PCG plus SLQ (2.1× faster by default), while computing an
-exact log determinant instead of SLQ's 0.0394% relative error.</p>
-<p>On the Kalman filter, both parallel Structax configurations beat the sequential
-filter (20.6× faster by default on JAX), while the hand-written parallel scan
-was faster on warm calls. Median first-call latency on JAX was 133.7 s by
-default, 66.0 s with verification off and 13.1 s for the parallel baseline. For
-online updates, the hand-written Potter recurrence was fastest on both
-backends; Structax beat full rebuild on JAX (15.45 vs 60.37 ms, 3.9× faster)
-and was slower than full rebuild on eager PyTorch (652.49 vs 49.76 ms). Across
-all four workloads, eager PyTorch on this configuration had larger gaps against
-specialized hand-written baselines than compiled JAX.</p>
+<p>On JAX CUDA, both Kronecker workloads stay close to hand-written exact
+implementations: Structax took 0.5–0.9% longer with default residual checks
+(<code>verify_residuals=True</code>, 1.005×–1.009×) and 2.2–2.3% longer with
+<code>verify_residuals=False</code>, in 3 lines instead of 12 for the product and 2
+instead of 6 for the sum. Both Structax product configurations beat PCG plus
+SLQ (2.0× faster by default), while computing an exact log determinant instead
+of SLQ's 0.0394% relative error.</p>
+<p>On the full-output Kalman filter (means, covariances and marginal
+log-likelihood), median first-call latency (tracing, planning, compilation,
+initialization and first run) on JAX was 4.7 s by default and 2.3 s with
+verification off, compared with 5.6 s for the hand-written full-output
+parallel baseline. Warm JAX execution took 11.994 ms by default (8.749 ms
+unchecked), 42.3× faster than the full-output sequential filter (507.880 ms),
+while the unchecked 39-line hand-written parallel scan remained faster on warm
+calls (3.420 ms, 3.5× vs checked / 2.6× vs unchecked) because Structax retains
+per-step solve, status and symmetry checks inside the blocked scan.</p>
+<p>For online updates, Structax took 12.533 ms by default on JAX (3.7× faster
+than full rebuild at 46.935 ms), while the unchecked hand-written Potter
+recurrence remained ~2.5× faster (5.034 ms) due to launch-bound per-step
+checks and <code>lax.cond</code> overhead; on legacy eager PyTorch 2.14.1+cu126, online
+updates were slower than full rebuild (678.065 vs 49.768 ms). On the
+order-100,000 diagonal plus rank-20 GP NLL + <code>jax.grad</code> workload (where dense
+float64 storage would take 80 GB and was not run), Structax computed value and
+exact query-level gradients (without differentiating through Cholesky) in
+3.922 ms default / 3.623 ms unchecked (274 MiB peak, max gradient error
+4.5e-16) vs 2.085 ms for an unchecked hand-written Woodbury + AD baseline.
+Across all five workloads, legacy eager PyTorch 2.14.1+cu126 had much larger
+Python dispatch gaps against specialized baselines than compiled JAX.</p>
 <h3 id="what-residual-verification-checks">What residual verification checks<a class="headerlink" href="#what-residual-verification-checks" title="Permanent link">&para;</a></h3>
 <p>With <code>verify_residuals=True</code> (the default), a direct square solve applies
 the original structured operator to each solution column. The compiled
@@ -4858,7 +4956,7 @@ ill-conditioned system.</p>
 promise, finiteness and iterative convergence checks remain. A filter can
 contain many checked solves. The scalar Potter update acts on a covariance
 root directly and has no per-step solve residual to skip. Both online runs
-set the option on the Gaussian prior. Timing differences there include
+set the option on the Gaussian prior. Timing differences near one include
 run-to-run variation.</p>
 <p>Each ratio divides the warm median with verification on by the median with
 it off. These are separate process measurements, so small ratios near one
@@ -4874,23 +4972,28 @@ need not indicate a reproducible improvement.</p>
 <tbody>
 <tr>
 <td>Kronecker product</td>
-<td style="text-align: right;">1.091×</td>
-<td style="text-align: right;">1.165×</td>
+<td style="text-align: right;">0.986×</td>
+<td style="text-align: right;">1.181×</td>
 </tr>
 <tr>
 <td>Kronecker sum</td>
-<td style="text-align: right;">1.146×</td>
-<td style="text-align: right;">1.219×</td>
+<td style="text-align: right;">0.983×</td>
+<td style="text-align: right;">1.165×</td>
 </tr>
 <tr>
 <td>Parallel filter</td>
-<td style="text-align: right;">0.924×</td>
-<td style="text-align: right;">3.013×</td>
+<td style="text-align: right;">1.371×</td>
+<td style="text-align: right;">2.779×</td>
 </tr>
 <tr>
 <td>Online Gaussian</td>
-<td style="text-align: right;">0.995×</td>
 <td style="text-align: right;">0.999×</td>
+<td style="text-align: right;">1.014×</td>
+</tr>
+<tr>
+<td>GP NLL + grad</td>
+<td style="text-align: right;">1.083×</td>
+<td style="text-align: right;">1.139×</td>
 </tr>
 </tbody>
 </table>
@@ -4911,11 +5014,14 @@ need not indicate a reproducible improvement.</p>
   log determinant by stochastic Lanczos quadrature (SLQ) with 32 fixed
   Rademacher probes and 20 steps per probe. Probe generation precedes timing.
   The estimate has sampling error even when the solve is accurate.</li>
-<li>The filter returns all 16,384 posterior means of a four-state system with
-  scalar observations. The sequential baseline runs a Kalman recurrence.
-  The parallel baseline composes the five filtering elements of Särkkä and
-  García-Fernández with <code>jax.lax.associative_scan</code> or PyTorch iterative
-  doubling. Both parallel methods work with four by four matrices.</li>
+<li>The filter returns all 16,384 filtered means, all 16,384 four-by-four
+  filtered covariances, and the exact scalar marginal log-likelihood of a
+  four-state system with scalar observations so all three implementations
+  compute identical outputs. The sequential baseline runs a full-output
+  Kalman recurrence. The parallel baseline composes the five filtering
+  elements of Särkkä and García-Fernández with <code>jax.lax.associative_scan</code> or
+  PyTorch iterative doubling and evaluates the innovation log-likelihood from
+  the resulting filtered moments.</li>
 <li>The online comparison returns all 128 posterior means for a 256-dimensional
   Gaussian with scalar observations and unit noise. Structax and the incremental
   baseline use Potter updates of a covariance root. Structax also checks
@@ -4924,6 +5030,16 @@ need not indicate a reproducible improvement.</p>
   methods and the sequential filter. To keep fixed shapes, the JAX rebuild
   zeros future design rows in a 128-row system. PyTorch uses Python loops
   and rebuilds only the observed prefix.</li>
+<li>The gradient workload evaluates the Gaussian negative log-likelihood
+  <span class="arithmatex">\(\tfrac{1}{2}(y^{\mathsf T} K^{-1} y + \log\det K)\)</span> and its exact
+  gradients with respect to <span class="arithmatex">\((d, U)\)</span> for
+  <span class="arithmatex">\(K = \operatorname{diag}(d) + U U^{\mathsf T}\)</span> at order <span class="arithmatex">\(n = 100{,}000\)</span>
+  and rank <span class="arithmatex">\(k = 20\)</span> (matching the front-page example, where dense float64
+  storage would take 80 GB). Structax shares the 20 by 20 Woodbury Cholesky
+  factor across solve, log determinant and query-level reverse-mode
+  differentiation without differentiating Cholesky; the hand-written baseline
+  differentiates through Woodbury and Cholesky with <code>jax.value_and_grad</code> or
+  <code>torch.autograd.grad</code> and omits residual, PD and status checks.</li>
 </ul>
 <p>The <a href="https://github.com/nkiyohara/structax/blob/main/benchmarks/gpu_strong_baselines.py">benchmark source</a>
 counts nonblank, non-comment physical lines from the first statement of
@@ -4933,21 +5049,20 @@ the same JAX LOC column. The functions default to JAX operations and scans.
 The harness binds PyTorch operations and separate loop implementations
 outside those bodies. The counts describe calling code, excluding library
 internals, backend selection and any extra PyTorch code.</p>
-<p>Structax can share factors across the two queries, propagates status and
-provides exact differentiation rules for supported operations. The exact
-hand-written solvers also reuse factors. The baselines omit explicit
-residual verification, status handling and custom derivative rules.
-The timings cover forward execution only.</p>
+<p>Structax shares factors across queries, propagates status and provides exact
+query-level differentiation rules for supported operations. The exact
+hand-written solvers also reuse factors. The baselines omit explicit residual
+verification, status handling and custom derivative rules.</p>
 <h3 id="reproduce-the-measurements">Reproduce the measurements<a class="headerlink" href="#reproduce-the-measurements" title="Permanent link">&para;</a></h3>
-<p>Run from the benchmark checkout with two idle cards. Each call uses one GPU.
-On this host the JAX filter ran on GPU 0 while GPU 1 ran the remaining JAX
-cases, then PyTorch. The devices were both RTX 3090s. Every method in a
-given workload and backend ran on the same device.</p>
+<p>Run from commit <code>783f57299356eac3f05df682f74830b8b18fdb9a</code> with idle RTX 3090
+cards. Each call uses one GPU. On this host all five JAX workloads ran on
+GPU 0 while GPU 1 ran legacy eager PyTorch 2.14.1+cu126 and inductor capture
+checks. Every method in a given workload and backend ran on the same device.</p>
 <div class="language-sh highlight"><pre><span></span><code><a id="__codelineno-30-1" name="__codelineno-30-1" href="#__codelineno-30-1"></a><span class="nb">export</span><span class="w"> </span><span class="nv">XLA_PYTHON_CLIENT_PREALLOCATE</span><span class="o">=</span><span class="nb">false</span><span class="w"> </span><span class="nv">JAX_ENABLE_X64</span><span class="o">=</span><span class="m">1</span>
 <a id="__codelineno-30-2" name="__codelineno-30-2" href="#__codelineno-30-2"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OPENBLAS_NUM_THREADS</span><span class="o">=</span><span class="m">1</span><span class="w"> </span><span class="nv">OMP_NUM_THREADS</span><span class="o">=</span><span class="m">1</span><span class="w"> </span><span class="nv">TORCHINDUCTOR_COMPILE_THREADS</span><span class="o">=</span><span class="m">1</span>
 <a id="__codelineno-30-3" name="__codelineno-30-3" href="#__codelineno-30-3"></a><span class="nb">export</span><span class="w"> </span><span class="nv">TORCHINDUCTOR_CACHE_DIR</span><span class="o">=</span><span class="s2">"</span><span class="k">$(</span>mktemp<span class="w"> </span>-d<span class="k">)</span><span class="s2">"</span>
-<a id="__codelineno-30-4" name="__codelineno-30-4" href="#__codelineno-30-4"></a>uv<span class="w"> </span>venv<span class="w"> </span>--python<span class="w"> </span><span class="m">3</span>.12.10<span class="w"> </span>/tmp/stx-jax
-<a id="__codelineno-30-5" name="__codelineno-30-5" href="#__codelineno-30-5"></a>uv<span class="w"> </span>venv<span class="w"> </span>--python<span class="w"> </span><span class="m">3</span>.12.10<span class="w"> </span>/tmp/stx-torch
+<a id="__codelineno-30-4" name="__codelineno-30-4" href="#__codelineno-30-4"></a>uv<span class="w"> </span>venv<span class="w"> </span>--python<span class="w"> </span><span class="m">3</span>.13.7<span class="w"> </span>/tmp/stx-jax
+<a id="__codelineno-30-5" name="__codelineno-30-5" href="#__codelineno-30-5"></a>uv<span class="w"> </span>venv<span class="w"> </span>--python<span class="w"> </span><span class="m">3</span>.13.7<span class="w"> </span>/tmp/stx-torch
 <a id="__codelineno-30-6" name="__codelineno-30-6" href="#__codelineno-30-6"></a><span class="o">(</span>
 <a id="__codelineno-30-7" name="__codelineno-30-7" href="#__codelineno-30-7"></a><span class="w">  </span>.<span class="w"> </span>/tmp/stx-jax/bin/activate
 <a id="__codelineno-30-8" name="__codelineno-30-8" href="#__codelineno-30-8"></a><span class="w">  </span>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-r<span class="w"> </span>benchmarks/gpu-jax-cu12.txt
@@ -4956,21 +5071,20 @@ given workload and backend ran on the same device.</p>
 <a id="__codelineno-30-11" name="__codelineno-30-11" href="#__codelineno-30-11"></a><span class="o">(</span>
 <a id="__codelineno-30-12" name="__codelineno-30-12" href="#__codelineno-30-12"></a><span class="w">  </span>.<span class="w"> </span>/tmp/stx-torch/bin/activate
 <a id="__codelineno-30-13" name="__codelineno-30-13" href="#__codelineno-30-13"></a><span class="w">  </span>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span><span class="nv">torch</span><span class="o">==</span><span class="m">2</span>.14.1+cu126<span class="w"> </span>--extra-index-url<span class="w"> </span>https://download.pytorch.org/whl/cu126<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-30-14" name="__codelineno-30-14" href="#__codelineno-30-14"></a><span class="w">    </span><span class="nv">jax</span><span class="o">==</span><span class="m">0</span>.12.2<span class="w"> </span><span class="nv">numpy</span><span class="o">==</span><span class="m">2</span>.5.5<span class="w"> </span><span class="nv">scipy</span><span class="o">==</span><span class="m">1</span>.18.1<span class="w"> </span>array-api-compat<span class="o">==</span><span class="m">1</span>.16.0
+<a id="__codelineno-30-14" name="__codelineno-30-14" href="#__codelineno-30-14"></a><span class="w">    </span><span class="nv">jax</span><span class="o">==</span><span class="m">0</span>.12.1<span class="w"> </span><span class="nv">numpy</span><span class="o">==</span><span class="m">2</span>.5.5<span class="w"> </span><span class="nv">scipy</span><span class="o">==</span><span class="m">1</span>.18.1<span class="w"> </span>array-api-compat<span class="o">==</span><span class="m">1</span>.16.0
 <a id="__codelineno-30-15" name="__codelineno-30-15" href="#__codelineno-30-15"></a><span class="w">  </span>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--no-deps<span class="w"> </span>-e<span class="w"> </span>.
 <a id="__codelineno-30-16" name="__codelineno-30-16" href="#__codelineno-30-16"></a><span class="o">)</span>
 <a id="__codelineno-30-17" name="__codelineno-30-17" href="#__codelineno-30-17"></a><span class="nv">module</span><span class="o">=</span>benchmarks.gpu_strong_baselines
-<a id="__codelineno-30-18" name="__codelineno-30-18" href="#__codelineno-30-18"></a><span class="nv">CUDA_VISIBLE_DEVICES</span><span class="o">=</span><span class="m">0</span><span class="w"> </span>/tmp/stx-jax/bin/python<span class="w"> </span>-m<span class="w"> </span><span class="s2">"</span><span class="nv">$module</span><span class="s2">"</span><span class="w"> </span>--mode<span class="w"> </span>jax<span class="w"> </span>--processes<span class="w"> </span><span class="m">5</span><span class="w"> </span>filter<span class="w"> </span><span class="p">&amp;</span>
-<a id="__codelineno-30-19" name="__codelineno-30-19" href="#__codelineno-30-19"></a><span class="nv">filter_pid</span><span class="o">=</span><span class="nv">$!</span>
+<a id="__codelineno-30-18" name="__codelineno-30-18" href="#__codelineno-30-18"></a><span class="nv">CUDA_VISIBLE_DEVICES</span><span class="o">=</span><span class="m">0</span><span class="w"> </span>/tmp/stx-jax/bin/python<span class="w"> </span>-m<span class="w"> </span><span class="s2">"</span><span class="nv">$module</span><span class="s2">"</span><span class="w"> </span>--mode<span class="w"> </span>jax<span class="w"> </span>--processes<span class="w"> </span><span class="m">5</span><span class="w"> </span>&gt;<span class="w"> </span>jax.jsonl<span class="w"> </span><span class="p">&amp;</span>
+<a id="__codelineno-30-19" name="__codelineno-30-19" href="#__codelineno-30-19"></a><span class="nv">jax_pid</span><span class="o">=</span><span class="nv">$!</span>
 <a id="__codelineno-30-20" name="__codelineno-30-20" href="#__codelineno-30-20"></a><span class="nb">export</span><span class="w"> </span><span class="nv">CUDA_VISIBLE_DEVICES</span><span class="o">=</span><span class="m">1</span>
-<a id="__codelineno-30-21" name="__codelineno-30-21" href="#__codelineno-30-21"></a><span class="k">for</span><span class="w"> </span><span class="k">case</span><span class="w"> </span><span class="k">in</span><span class="w"> </span>product<span class="w"> </span>sum<span class="w"> </span>stream<span class="p">;</span><span class="w"> </span><span class="k">do</span>
-<a id="__codelineno-30-22" name="__codelineno-30-22" href="#__codelineno-30-22"></a><span class="w">  </span>/tmp/stx-jax/bin/python<span class="w"> </span>-m<span class="w"> </span><span class="s2">"</span><span class="nv">$module</span><span class="s2">"</span><span class="w"> </span>--mode<span class="w"> </span>jax<span class="w"> </span>--processes<span class="w"> </span><span class="m">5</span><span class="w"> </span><span class="s2">"</span><span class="nv">$case</span><span class="s2">"</span>
-<a id="__codelineno-30-23" name="__codelineno-30-23" href="#__codelineno-30-23"></a><span class="k">done</span>
-<a id="__codelineno-30-24" name="__codelineno-30-24" href="#__codelineno-30-24"></a>/tmp/stx-torch/bin/python<span class="w"> </span>-m<span class="w"> </span><span class="s2">"</span><span class="nv">$module</span><span class="s2">"</span><span class="w"> </span>--mode<span class="w"> </span>eager<span class="w"> </span>--processes<span class="w"> </span><span class="m">5</span>
-<a id="__codelineno-30-25" name="__codelineno-30-25" href="#__codelineno-30-25"></a><span class="k">for</span><span class="w"> </span><span class="k">case</span><span class="w"> </span><span class="k">in</span><span class="w"> </span>product<span class="w"> </span>sum<span class="w"> </span>filter<span class="w"> </span>stream<span class="p">;</span><span class="w"> </span><span class="k">do</span>
-<a id="__codelineno-30-26" name="__codelineno-30-26" href="#__codelineno-30-26"></a><span class="w">  </span>/tmp/stx-torch/bin/python<span class="w"> </span>-m<span class="w"> </span><span class="s2">"</span><span class="nv">$module</span><span class="s2">"</span><span class="w"> </span>--mode<span class="w"> </span>inductor<span class="w"> </span>--processes<span class="w"> </span><span class="m">5</span><span class="w"> </span><span class="s2">"</span><span class="nv">$case</span><span class="s2">"</span><span class="w"> </span><span class="m">0</span>
-<a id="__codelineno-30-27" name="__codelineno-30-27" href="#__codelineno-30-27"></a><span class="k">done</span>
-<a id="__codelineno-30-28" name="__codelineno-30-28" href="#__codelineno-30-28"></a><span class="nb">wait</span><span class="w"> </span><span class="s2">"</span><span class="nv">$filter_pid</span><span class="s2">"</span>
+<a id="__codelineno-30-21" name="__codelineno-30-21" href="#__codelineno-30-21"></a>/tmp/stx-torch/bin/python<span class="w"> </span>-m<span class="w"> </span><span class="s2">"</span><span class="nv">$module</span><span class="s2">"</span><span class="w"> </span>--mode<span class="w"> </span>eager<span class="w"> </span>--processes<span class="w"> </span><span class="m">5</span><span class="w"> </span>&gt;<span class="w"> </span>eager.jsonl
+<a id="__codelineno-30-22" name="__codelineno-30-22" href="#__codelineno-30-22"></a>:<span class="w"> </span>&gt;<span class="w"> </span>inductor.jsonl
+<a id="__codelineno-30-23" name="__codelineno-30-23" href="#__codelineno-30-23"></a><span class="k">for</span><span class="w"> </span><span class="k">case</span><span class="w"> </span><span class="k">in</span><span class="w"> </span>product<span class="w"> </span>sum<span class="w"> </span>filter<span class="w"> </span>stream<span class="w"> </span>grad<span class="p">;</span><span class="w"> </span><span class="k">do</span>
+<a id="__codelineno-30-24" name="__codelineno-30-24" href="#__codelineno-30-24"></a><span class="w">  </span>/tmp/stx-torch/bin/python<span class="w"> </span>-m<span class="w"> </span><span class="s2">"</span><span class="nv">$module</span><span class="s2">"</span><span class="w"> </span>--mode<span class="w"> </span>inductor<span class="w"> </span>--processes<span class="w"> </span><span class="m">5</span><span class="w"> </span><span class="s2">"</span><span class="nv">$case</span><span class="s2">"</span><span class="w"> </span><span class="m">0</span><span class="w"> </span>&gt;&gt;<span class="w"> </span>inductor.jsonl
+<a id="__codelineno-30-25" name="__codelineno-30-25" href="#__codelineno-30-25"></a><span class="k">done</span>
+<a id="__codelineno-30-26" name="__codelineno-30-26" href="#__codelineno-30-26"></a><span class="nb">wait</span><span class="w"> </span><span class="s2">"</span><span class="nv">$jax_pid</span><span class="s2">"</span>
+<a id="__codelineno-30-27" name="__codelineno-30-27" href="#__codelineno-30-27"></a>cat<span class="w"> </span>jax.jsonl<span class="w"> </span>eager.jsonl<span class="w"> </span>inductor.jsonl<span class="w"> </span>&gt;<span class="w"> </span>benchmarks/results/rtx3090.jsonl
 </code></pre></div>
 <p>For a PyTorch 2.15 or newer installation with CUDA 13.2 on a compatible
 driver, run the following from the benchmark checkout. The sequential
