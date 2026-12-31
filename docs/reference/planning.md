@@ -454,8 +454,8 @@ and codecs together.
 
 ## Persistence
 
-Version 0.4 uses format 2 for both operators and plans. Recreate older
-checkpoints from the original inputs. The loader rejects unsupported format
+Saved plans use schema 3 and saved operators use schema 2. Recreate older plan
+files from the original queries. The loader rejects unsupported format
 versions before reconstructing records. Extension records require the same
 provider selection passed through `rules=` at save time.
 

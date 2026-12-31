@@ -787,6 +787,13 @@ CPU as described in [devices](#devices). Cholesky
 factorizations, Hermitian eigensolvers, Krylov iterations, sketches, transforms,
 sparse factorizations, parallel scans, sampling and derivatives run on the GPU.
 
+### CPU scaling
+
+The [scaling figure](../index.md#performance) compares a diagonal plus rank-50 solve and
+log determinant with dense JAX on one CPU core. It was measured with Structax 0.1.0 in
+float64. Each point is the median of five calls after compilation, or two for dense JAX.
+Reproduce it with `uv run python -m benchmarks.scaling`.
+
 ### RTX 3090 benchmarks
 
 These calls use float64 on a single NVIDIA GeForce RTX 3090 (24 GB) per call,
@@ -863,7 +870,7 @@ analytical Woodbury gradient reference. Verify denotes `verify_residuals`.
 
 #### PyTorch CUDA eager
 
-| Workload | Method | Verify | Warm ms | First ms | Peak MiB | Relative error | JAX LOC |
+| Workload | Method | Verify | Warm ms | First ms | Peak MiB | Relative error | LOC |
 |---|---|---|---:|---:|---:|---|---:|
 | product | Structax | True | 23.163 | 2194.4 | 16.298 | 3.00e-15, 0 | 3 |
 | product | Structax | False | 19.607 | 2103.9 | 16.159 | 3.00e-15, 0 | 3 |

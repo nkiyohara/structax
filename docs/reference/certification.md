@@ -1,7 +1,7 @@
 # Numerical certification
 
 Pass the original query and its concrete `Result` to `stx.certify` after execution.
-For example, check a solve without forming its low-rank update.
+The update below is never formed.
 
 ```python
 import numpy as np
@@ -9,14 +9,22 @@ import structax as stx
 
 with stx.use_backend("numpy"):
     a = stx.diag(np.array([2.0, 3.0])) + stx.low_rank(np.ones((2, 1)))
-    q = stx.solve(a, np.array([1.0, 2.0]))
-    result = stx.results(q)
-    report = stx.certify(q, result, rtol=1e-12)
-
-assert report.certified
-column = report.columns[0]
-assert column.forward.upper < 1e-12
+    query = stx.solve(a, np.array([1.0, 2.0]))
+    report = stx.certify(query, stx.results(query), rtol=1e-12)
+assert report.certified and report.columns[0].forward.upper < 1e-12
 ```
+
+!!! note "Call outside JIT"
+
+    `stx.certify` reads concrete arrays on the host. Call it after a function compiled
+    with `jax.jit` or `torch.compile` has returned, and outside tracing and
+    differentiation. Inaccessible traced storage gives `UNRESOLVED`.
+
+| `mode` | Arithmetic | Use it for |
+|---|---|---|
+| `"dyadic"` (default) | Exact integer arithmetic on the stored bits | Small problems, and comparisons that are exact at the tolerance |
+| `"rump"` | Vectorized binary64 with rounding bounds | Larger problems. Dense contractions run on the result's device |
+| `"eft"` | Vectorized binary64 on the host with compensated products and sums | Residuals with heavy cancellation |
 
 ## Reading a report
 
@@ -79,9 +87,7 @@ arithmetic method.
 
 Use real float32 or float64 vectors or column matrices with an unbatched
 `stx.solve` or `stx.apply` query. NumPy, JAX and PyTorch arrays are read on
-the host, including device results from iterative solvers. Call outside
-JIT, tracing and differentiation. Inaccessible traced storage gives
-`UNRESOLVED`. The expected output precision comes from the stored query
+the host, including device results from iterative solvers. The expected output precision comes from the stored query
 arrays, so a change in backend context leaves it unchanged.
 When JAX converts host float64 inputs to float32, the check still uses
 the original float64 values for the residual.

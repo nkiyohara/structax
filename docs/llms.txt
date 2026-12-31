@@ -163,7 +163,7 @@ decorated function has the same `.plan(...)` method. Custom rules are passed wit
 - [State space and control](https://nkiyohara.github.io/structax/dev/guide/state-space-and-control/): filtering, smoothing, Riccati equations
 - [Curvature](https://nkiyohara.github.io/structax/dev/guide/curvature/): K-FAC, Gauss-Newton and Fisher operators
 - [Frameworks and backends](https://nkiyohara.github.io/structax/dev/guide/frameworks-and-backends/): PyTorch, Flax, Equinox, SciPy, Lineax
-- [Migrating to v0.7.0](https://nkiyohara.github.io/structax/dev/guide/migration/) covers numerical certification, streaming updates and earlier API changes.
+- [Migrating to v0.7.0](https://nkiyohara.github.io/structax/dev/guide/migration/): required changes, new features and the v0.6.0 renames
 - [Contracts](https://nkiyohara.github.io/structax/dev/concepts/contracts/): what a plan and a status guarantee
 
 ## Examples
@@ -185,7 +185,8 @@ decorated function has the same `.plan(...)` method. Custom rules are passed wit
 - [`stx.certify`](https://nkiyohara.github.io/structax/dev/reference/certification/#structax.certify)
   checks an unbatched real action or solve against its concrete Result on the host.
   Inspect each column of `stx.Certification` for `stx.CertificationLevel.BOUND`
-  before using its forward error enclosure. No Lean installation is needed.
+  before using its forward error enclosure. Call it outside JIT. No Lean
+  installation is needed.
 - [`stx.Limits`](https://nkiyohara.github.io/structax/dev/reference/planning/#structax.Limits),
   [`stx.Result`](https://nkiyohara.github.io/structax/dev/reference/planning/#structax.Result),
   [`stx.Status`](https://nkiyohara.github.io/structax/dev/reference/planning/#structax.Status),
@@ -201,7 +202,15 @@ decorated function has the same `.plan(...)` method. Custom rules are passed wit
 - [Properties](https://nkiyohara.github.io/structax/dev/reference/properties/), `stx.properties`
 - [`stx.distributions.Gaussian`](https://nkiyohara.github.io/structax/dev/reference/distributions/#structax.distributions.Gaussian) and
   [`stx.distributions.OnlineGaussian`](https://nkiyohara.github.io/structax/dev/reference/distributions/#structax.distributions.OnlineGaussian),
-  whose `condition(observation=H, y=y, noise=R)` assimilates one observation
+  whose `condition(observation=H, y=y, noise=R)` assimilates one observation. Start with
+  `prior.online(max_observations=K)` to drop rows later with `state.remove(index)`
+- [`stx.state_space.OnlineFilter`](https://nkiyohara.github.io/structax/dev/reference/state_space/#structax.state_space.OnlineFilter):
+  a streaming Kalman filter. Start with `model.online()` and call `state.step(y)`
+- [`stx.factor_updates.append_cholesky`](https://nkiyohara.github.io/structax/dev/reference/queries/#structax.factor_updates.append_cholesky) and
+  [`stx.factor_updates.delete_cholesky`](https://nkiyohara.github.io/structax/dev/reference/queries/#structax.factor_updates.delete_cholesky)
+  add or remove rows and columns of a saved Cholesky factor
+- [`stx.sparsity.sparse_factor_closure`](https://nkiyohara.github.io/structax/dev/reference/structures/#structax.sparsity.sparse_factor_closure)
+  reuses one symbolic analysis across sparse matrices with the same pattern
 
 ## Attribution and citation
 

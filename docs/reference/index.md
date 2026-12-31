@@ -3,7 +3,9 @@
 Structax exports 89 names at the root, including 19 lazy namespaces. Use
 `stx.diag` and `stx.solve` directly. Choose a solver with `stx.methods.CG()`
 or a matrix function with `stx.linalg.sqrtm`. See the
-[v0.6 migration table and pre-1.0 API policy](../guide/migration.md).
+[v0.7.0 migration guide](../guide/migration.md), the
+[v0.6.0 migration table](../guide/migration.md#migration-table) and the
+[pre-1.0 API policy](../guide/migration.md#public-api-before-10).
 
 A typical program builds an operator that keeps its structure, states queries about
 it and answers them together with `stx.compute`. Queries answered together share the

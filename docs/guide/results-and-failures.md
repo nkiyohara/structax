@@ -7,7 +7,9 @@ only when it meets its own stopping tolerance. By default a failed floating-poin
 complex answer is returned as NaN. [`stx.results`](../reference/planning.md) returns
 the status and diagnostics, such as the backward error of a solve or the iteration
 count of a named method. An accepted solve has a small backward error. Its forward
-error can still be large when the matrix is ill conditioned.
+error can still be large when the matrix is ill conditioned. To bound it, pass the query
+and its result to [`stx.certify`](../reference/certification.md), which is called outside
+JIT.
 
 ## Values and results
 

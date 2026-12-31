@@ -227,7 +227,7 @@ selected output lacks the requested guarantee.
 | General Woodbury solve, shared solve and logdet, [two-term Kronecker pencil](../concepts/lean-proofs.md#checking-a-kronecker-pencil) | Pass `require="exact"` |
 | Dense actions and 2 × 2 block solves | Use `lean.check` with `require="exact"` on an existing plan |
 
-In v0.5.0, replace per-query constructors with `lean.check(plan, lean_root=..., require=...)`.
+Call `lean.check(plan, lean_root=..., require=...)` for each of these requests.
 For a single query, including a dense action, `checked.results(query)` returns
 one `Result`. A tuple of queries returns a tuple in query order.
 `checked.rational_entries` reports how many entries a call can check with exact arithmetic.

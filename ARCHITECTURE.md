@@ -353,7 +353,7 @@ columns. A numerical bound makes no claim about the producing program.
   are compared by type and value.
 * **`lean.prove(plan)`** exports source for offline coverage and gap auditing
   by root. [#138](https://github.com/nkiyohara/structax/issues/138) tracks
-  retirement in v0.6.0. `Proof.check(lean_root)` compiles trusted source and returns
+  retirement in v0.8.0. `Proof.check(lean_root)` compiles trusted source and returns
   accepted theorem names by root. A successful audit neither binds an
   executable nor establishes a numerical bound.
 * **ErrorBounds** proves implications under explicit numerical assumptions.

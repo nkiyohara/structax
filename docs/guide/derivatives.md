@@ -165,48 +165,49 @@ Scalar diagonal log determinants also support `jax.jacrev(jax.grad(f))`.
 
 ### Factor handles
 
-A handle from `stx.factor` keeps its factorization under second derivatives.
-The mixed pullback varies the operator the handle holds and solves with the
-held factors, so `jax.jvp` over `jax.grad`, `jax.grad` over `jax.jvp`,
-`jax.hessian` and `jax.jacrev(jax.jacfwd(f))` add no factorization to the
-primal one. This holds for dense, diagonal, Kronecker and diagonal plus thin
-update operands. A Kronecker handle reuses the factor of each part. A Woodbury
-handle reuses its retained capacitance factor in place of the bordered system,
-for Gram and general updates of any rank, and varies its thin factors as well
-as its diagonal. The derivatives of its log determinant contract A⁻¹ itself.
-Row i of A = D + U V keeps hᵢ (1 − ℓᵢ) of its diagonal entry of A⁻¹, a share
-1 − ℓᵢ relative to hᵢ = 1/dᵢ, with leverage ℓᵢ = uᵢ C⁻¹ vᵢ / dᵢ. Rounding in ℓᵢ
-costs that entry a relative error of about
-δᵢ = ε (1 + |uᵢ| |C⁻¹| |vᵢ| / |dᵢ|) / |1 − ℓᵢ|. This is ε / cancelᵢ, with
-cancelᵢ = |1 − ℓᵢ| / (1 + |ℓᵢ|), unless the entries of C⁻¹ cancel among
-themselves. A leverage far from one, whether negative, complex or above one,
-cancels nothing. A first derivative of the log determinant loses about δᵢ and
-a second about δᵢ / cancelᵢ. Where a row would lose more than ε^¼ or ε^⅕
-respectively, that derivative is NaN. A rank-one update instead borders in
-closed form its row with the smallest cancel score, the most cancellation. The
-first derivatives of a Gram update of rank one or two delete that row in closed
-form. Neither limit applies to that row. A power of two scales the bordered 2x2
-system so that the pivot and the product of the row's update entries are at most
-one in magnitude. A handle that retained its capacitance factor also writes D +
-U V as S (D₀ + U₀ V₀) S, with S = diag(2ᵏ) chosen from D alone so that each
-entry of D₀ lies between ½ and 2 in magnitude. Both scalings are exact, and C =
-I + V D⁻¹ U is unchanged, so the handle's factor of C serves as it is. The
-inverse M = (D₀ + U₀ V₀)⁻¹ forms in those units, and A⁻¹ = S⁻¹ M S⁻¹ meets the
-variations of U and V in their own units. Only where two variations of D pair
-with each other are they scaled by S⁻², to meet M itself. Neither scaling
-balances U against V. A rank-one update reads A⁻¹ U and V A⁻¹ from its bordered
-system directly. Products of an unbalanced U₀ and V₀ can still leave the range
-of the dtype: an overflow makes the second derivative NaN or infinite, and a
-processor that flushes subnormal numbers to zero can lose an intermediate that
-underflows. Solves and their derivatives use the handle's own solves and none of
-these checks. Solves, log determinants, `quadratic_form(stx.inv(F), b)`, `apply`
-and several queries on one handle differentiate in the operator, the right-hand
-side or both. The handle can be built inside the differentiated function or
-passed in. A passed handle varies with the arrays of its operator. Its stored
-factors receive no variation and a zero gradient. In PyTorch, double backward
-covers a plan on a handle with one floating output, a real scalar such as
-`logdet` or `quadratic_form`. A plan with a sibling output raises
-`stx.Unsupported`.
+A handle from `stx.factor` keeps its factorization under second derivatives. The mixed
+pullback varies the operator the handle holds and solves with the held factors, so
+`jax.jvp` over `jax.grad`, `jax.grad` over `jax.jvp`, `jax.hessian` and
+`jax.jacrev(jax.jacfwd(f))` add no factorization to the primal one. This holds for
+dense, diagonal, Kronecker and diagonal plus thin update operands. A Kronecker handle
+reuses the factor of each part. A Woodbury handle reuses its retained capacitance
+factor in place of the bordered system, for Gram and general updates of any rank, and
+varies its thin factors as well as its diagonal. Solves, log determinants,
+`quadratic_form(stx.inv(F), b)`, `apply` and several queries on one handle
+differentiate in the operator, the right-hand side or both. The handle can be built
+inside the differentiated function or passed in. A passed handle varies with the
+arrays of its operator. Its stored factors receive no variation and a zero gradient.
+Solves and their derivatives use the handle's own solves and none of the rounding
+checks below. In PyTorch, double backward covers a plan on a handle with one floating
+output, a real scalar such as `logdet` or `quadratic_form`. A plan with a sibling
+output raises `stx.Unsupported`.
+
+The derivatives of the log determinant of a Woodbury handle contract A⁻¹ itself. Row i
+of A = D + U V keeps hᵢ (1 − ℓᵢ) of its diagonal entry of A⁻¹, a share 1 − ℓᵢ relative
+to hᵢ = 1/dᵢ, with leverage ℓᵢ = uᵢ C⁻¹ vᵢ / dᵢ. Rounding in ℓᵢ costs that entry a
+relative error of about δᵢ = ε (1 + |uᵢ| |C⁻¹| |vᵢ| / |dᵢ|) / |1 − ℓᵢ|. This is ε /
+cancelᵢ, with cancelᵢ = |1 − ℓᵢ| / (1 + |ℓᵢ|), unless the entries of C⁻¹ cancel among
+themselves. A leverage far from one, whether negative, complex or above one, cancels
+nothing. A first derivative of the log determinant loses about δᵢ and a second about
+δᵢ / cancelᵢ. Where a row would lose more than ε^¼ or ε^⅕ respectively, that
+derivative is NaN.
+
+A rank-one update borders in closed form its row with the smallest cancel score, the
+most cancellation. The first derivatives of a Gram update of rank one or two delete
+that row in closed form. Neither limit applies to that row.
+
+A power of two scales the bordered 2x2 system so that the pivot and the product of the
+row's update entries are at most one in magnitude. A handle that retained its
+capacitance factor also writes D + U V as S (D₀ + U₀ V₀) S, with S = diag(2ᵏ) chosen
+from D alone so that each entry of D₀ lies between ½ and 2 in magnitude. Both scalings
+are exact, and C = I + V D⁻¹ U is unchanged, so the handle's factor of C serves as it
+is. The inverse M = (D₀ + U₀ V₀)⁻¹ forms in those units, and A⁻¹ = S⁻¹ M S⁻¹ meets the
+variations of U and V in their own units. Only where two variations of D pair with
+each other are they scaled by S⁻², to meet M itself. Neither scaling balances U
+against V. A rank-one update reads A⁻¹ U and V A⁻¹ from its bordered system directly.
+Products of an unbalanced U₀ and V₀ can still leave the range of the dtype: an
+overflow makes the second derivative NaN or infinite, and a processor that flushes
+subnormal numbers to zero can lose an intermediate that underflows.
 
 ```python
 import jax

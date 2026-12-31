@@ -473,11 +473,10 @@ records, one per quantity. An enclosure keeps an exact value, a lower bound and 
 bound apart from the threshold of the test that was passed. A threshold alone is not an
 enclosure.
 
-In v0.5.0, replace per-query constructors with `lean.check` and choose the
-guarantee from the [table above](#verification-paths). For a single query,
-`checked.results(query)` returns one `Result`, including for a dense action.
-For a tuple it returns a tuple in query order. Use `checked.run(query)` to
-keep the results and bounds of the same call.
+Call `lean.check` for every supported query and choose the guarantee from the [table
+above](#verification-paths). For a single query, `checked.results(query)` returns one
+`Result`, including for a dense action. For a tuple it returns a tuple in query order.
+Use `checked.run(query)` to keep the results and bounds of the same call.
 
 ## Checking dense actions before execution
 
