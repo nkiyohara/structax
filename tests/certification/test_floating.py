@@ -138,6 +138,49 @@ def test_gradual_underflow_and_large_partner(backend, mode, dtype):
 
 
 @pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("exponent", [-1080, -1075, -1023, -980])
+def test_same_sign_underflow_dot(backend, mode, exponent):
+    # Normal inputs, but at -1080 even 1024 products rounded individually
+    # to zero lose 16 units of the smallest subnormal in the exact sum.
+    n = 1024
+    mantissa = np.nextafter(1.0, 2.0)
+    a = np.full((1, n), np.ldexp(mantissa, exponent // 2))
+    x = np.full(n, np.ldexp(mantissa, exponent - exponent // 2))
+    _compare(
+        stx.dense(backend.array(a)) @ backend.array(x),
+        _result(np.zeros(1), backend.array),
+        _q(a) @ _q(x),
+        mode,
+    )
+
+
+def test_two_prod_underflow_before_reduction():
+    from structax.certification.rounding import _two_prod
+
+    # Check each tail before outward rounding in the reduction can hide its loss.
+    exponents = np.arange(1024) % 101 - 1080
+    mantissa = np.nextafter(1.0, 2.0)
+    a = np.ldexp(mantissa, exponents // 2)
+    x = np.ldexp(mantissa, exponents - exponents // 2)
+    p, tail, radius = _two_prod(a, x)
+    exact = _q(a) * _q(x)
+    represented = _q(p) + _q(tail)
+    assert np.all(abs(exact - represented) <= _q(radius))
+    assert abs(sum(exact) - sum(represented)) <= sum(_q(radius))
+
+
+def test_two_prod_safe_range():
+    from structax.certification.rounding import _two_prod
+
+    lo, hi = 2.0**-450, 2.0**450
+    a = np.array([np.nextafter(lo, 0.0), lo, hi, np.nextafter(hi, np.inf)])
+    x = np.ones_like(a)
+    for left, right in ((a, x), (x, a)):
+        _, _, radius = _two_prod(left, right)
+        np.testing.assert_array_equal(radius > 0, [True, False, False, True])
+
+
+@pytest.mark.parametrize("mode", MODES)
 def test_ill_conditioned_and_extreme_diagonal(backend, mode):
     d = np.array([2.0**-400, 2.0**400])
     y = np.array([np.nextafter(1.0, 2.0), 1.0])
@@ -204,7 +247,44 @@ def test_unverified_precision(backend, monkeypatch, mode):
     _diagnostic(q, replace(r, value=backend.array(np.ones(3, np.float16))), "float16", mode)
     runtime = native_backend_of(x)
     monkeypatch.setattr(runtime, "certification_issue", staticmethod(lambda value: "Unverified"))
-    _diagnostic(q, r, "Unverified", mode)
+    if mode == "dyadic":
+        assert stx.certify(q, r, mode=mode, require="bound").level is stx.CertificationLevel.BOUND
+    else:
+        _diagnostic(q, r, "Unverified", mode)
+
+
+@pytest.mark.parametrize(
+    "flag",
+    [
+        "--xla_cpu_enable_fast_math",
+        "--xla_cpu_enable_fast_math=1",
+        "--xla_cpu_enable_fast_math=True",
+        "--xla_cpu_enable_fast_math=TRUE",
+        "-XLA_CPU_ENABLE_FAST_MATH=unknown",
+        "--xla_cpu_enable_fast_math=",
+    ],
+)
+def test_jax_fast_math(monkeypatch, flag):
+    with stx.use_backend("jax"):
+        x = jax.device_put(np.ones(2))
+        q, r = stx.diag(x) @ x, _result(np.ones(2), jax.device_put)
+        monkeypatch.setenv("XLA_FLAGS", f"--other=1\t{flag} --xla_cpu_enable_fast_math=0")
+        for mode in MODES:
+            _diagnostic(q, r, "XLA fast math", mode)
+        assert stx.certify(q, r, require="bound").level is stx.CertificationLevel.BOUND
+
+
+@pytest.mark.parametrize("value", ["false", "FALSE", "0"])
+def test_jax_fast_math_disabled(monkeypatch, value):
+    with stx.use_backend("jax"):
+        x = jax.device_put(np.ones(2))
+        q, r = stx.diag(x) @ x, _result(np.ones(2), jax.device_put)
+        flags = f"--other_xla_cpu_enable_fast_math=true --xla_cpu_enable_fast_math={value}"
+        monkeypatch.setenv("XLA_FLAGS", flags)
+        for mode in MODES:
+            assert (
+                stx.certify(q, r, mode=mode, require="bound").level is stx.CertificationLevel.BOUND
+            )
 
 
 def test_host_profile():
@@ -242,8 +322,17 @@ def test_torch_precision():
         try:
             torch.set_float32_matmul_precision("high")
             _diagnostic(q, r, "TF32")
+            _diagnostic(q, r, "TF32", "eft")
+            for dtype in (torch.float32, torch.float64):
+                y = x.to(dtype)
+                report = stx.certify(
+                    stx.diag(y) @ y, replace(r, value=y), mode="dyadic", require="bound"
+                )
+                assert report.level is stx.CertificationLevel.BOUND
             torch.set_float32_matmul_precision("highest")
             _diagnostic(q, replace(r, value=x.to(torch.bfloat16)), "bfloat16")
+            for mode in ("dyadic", "eft"):
+                _diagnostic(q, replace(r, value=x.to(torch.bfloat16)), "bfloat16", mode)
             with torch.autocast(device_type="cpu"):
                 _diagnostic(q, r, "autocast")
         finally:

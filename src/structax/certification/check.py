@@ -181,14 +181,16 @@ def _profile(query, result, floating):
         backend = native_backend_of(x)
         if not backend.is_concrete(x):
             raise ValueError("Certification requires concrete array storage")
+        name = str(x.dtype).split(".")[-1]
+        if "float" in name and name not in ("float32", "float64"):
+            return f"Unverified floating-point precision {x.dtype}, expected float32 or float64"
+        if not floating:
+            continue
         try:
             if issue := backend.certification_issue(x):
                 return issue
         except (AttributeError, RuntimeError, ValueError) as error:
             return f"Unverified floating-point profile: {error}"
-        name = str(x.dtype).split(".")[-1]
-        if "float" in name and name not in ("float32", "float64"):
-            return f"Unverified floating-point precision {x.dtype}, expected float32 or float64"
     return None
 
 
@@ -341,7 +343,7 @@ def _certify(
 
             action = Reader(work, matmul, mode == "eft").read(op, solve, declared_pd)
         for dtype in work.dtypes:
-            if dtype is not None and str(dtype) in ("float16", "bfloat16"):
+            if dtype is not None and str(dtype).split(".")[-1] in ("float16", "bfloat16"):
                 return _diagnostic(status, f"Unverified floating-point precision {dtype}")
         expected = working_dtype(b.dtype, *work.dtypes)
         if y.dtype != expected and not (

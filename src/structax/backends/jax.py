@@ -1178,8 +1178,11 @@ class JAX(Backend):
             return None  # The concrete-storage check refuses transformations.
         if len(value.devices()) != 1 or value.device.platform not in ("cpu", "gpu"):
             return "Unverified device or sharding for HIGHEST precision"
-        if "xla_cpu_enable_fast_math=true" in os.environ.get("XLA_FLAGS", ""):
-            return "Unverified XLA fast math"
+        for token in os.environ.get("XLA_FLAGS", "").split():
+            name, _, setting = token.lstrip("-").casefold().partition("=")
+            # XLA treats a bare boolean flag as enabled. Fail closed on unknown values.
+            if name == "xla_cpu_enable_fast_math" and setting not in ("false", "0"):
+                return "Unverified XLA fast math"
         return None
 
     @staticmethod

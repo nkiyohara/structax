@@ -64,11 +64,13 @@ Overflow or nonfinite intermediates invalidate the affected check.
 Both floating modes also support block, static sparse, permutation and
 selection actions. A general block solve still needs stability evidence.
 
-The checker reads array words on the host and runs dense Rump contractions
-on the result device. JAX uses explicit `HIGHEST` precision even under a
-reduced default. PyTorch requires the highest matmul precision with TF32
-and autocast disabled. Half precision, bfloat16 and unverified profiles
-give diagnostic enclosures without finite upper bounds. Inspect
+All modes read array words on the host. Storage in `float16` or `bfloat16`
+gives diagnostic enclosures without finite upper bounds in every mode.
+Only `rump` and `eft` check the backend execution profile. They give the
+same diagnostic result for unverified settings such as XLA fast math,
+PyTorch TF32 or autocast. Dense Rump contractions run on the result
+device. JAX uses explicit `HIGHEST` precision even under a reduced
+default. PyTorch requires the highest matmul precision. Inspect
 `report.explain()` or pass `require="bound"` to raise `ValueError` on
 any diagnostic or unresolved column. No mode retries with a different
 arithmetic method.

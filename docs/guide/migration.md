@@ -11,8 +11,9 @@ Existing plan checks and the arithmetic types exported by
 
 The default check still uses exact dyadic arithmetic. Pass `mode="rump"`
 for vectorized bounds or `mode="eft"` to compensate cancellation.
-Reduced precision or an unverified floating-point profile gives a
-`DIAGNOSTIC` report. Read `report.explain()` for the reason. Use
+Storage in `float16` or `bfloat16` gives a `DIAGNOSTIC` report in every
+mode. Only `rump` and `eft` also downgrade for an unverified backend
+profile. Read `report.explain()` for the reason. Use
 `require="bound"` to raise `ValueError` unless all columns have bounds.
 
 ## Streaming state-space inference
