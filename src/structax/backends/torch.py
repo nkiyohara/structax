@@ -206,6 +206,7 @@ _opaque_box = SimpleNamespace()
 _opaque_permanent = _OpaqueTable()
 _opaque_instances = _OpaqueTable()
 _opaque_counter = 0
+_OPAQUE_ATTEMPTS = 8
 # Guards every lookup, allocation and pruning of the tables above. It is reentrant
 # because hashing, comparing or finalizing a user's value can pin another one.
 _opaque_lock = RLock()
@@ -274,32 +275,42 @@ def _pin_opaque_raw(value: Any) -> str:
     with _opaque_lock:
         _prune_opaque_on_dynamo_reset()
         permanent = isinstance(value, _PERMANENT_OPAQUE_TYPES)
-        table = _opaque_permanent if permanent else _opaque_instances
         obj_id = id(value)
-        slot = table.ids.get(obj_id)
-        if slot is not None and getattr(_opaque_box, slot, None) is value:
+        # Hashing and comparing run user code, which can reset Dynamo and pin again.
+        # That replaces the instance table, so start over with the current one. Nothing
+        # is published until both steps have finished on the same table.
+        for _ in range(_OPAQUE_ATTEMPTS):
+            table = _opaque_permanent if permanent else _opaque_instances
+            slot = table.ids.get(obj_id)
+            if slot is not None and getattr(_opaque_box, slot, None) is value:
+                return slot
+            eq_key: tuple[type, Any] | None = None
+            try:
+                candidate = (type(value), _opaque_key(value))
+                slot = table.equal.get(candidate)
+                eq_key = candidate
+            except TypeError:
+                slot = None
+            if not permanent and table is not _opaque_instances:
+                continue
+            if slot is not None and hasattr(_opaque_box, slot):
+                return slot
+            slot = f"{'p' if permanent else 'o'}{_opaque_counter}"
+            _opaque_counter += 1
+            if eq_key is not None:
+                slot = table.equal.setdefault(eq_key, slot)
+                if not permanent and table is not _opaque_instances:
+                    continue
+                if hasattr(_opaque_box, slot):
+                    return slot  # User code pinned an equal value during the store.
+            table.slots.append(slot)
+            table.ids[obj_id] = slot
+            setattr(_opaque_box, slot, value)
             return slot
-        eq_key: tuple[type, Any] | None = None
-        try:
-            candidate = (type(value), _opaque_key(value))
-            slot = table.equal.get(candidate)
-            eq_key = candidate
-        except TypeError:
-            slot = None
-        if slot is not None and hasattr(_opaque_box, slot):
-            return slot
-        slot = f"{'p' if permanent else 'o'}{_opaque_counter}"
-        _opaque_counter += 1
-        # This store hashes the value and is the last step that runs user code. Until
-        # it succeeds the slot is unpublished. A reset during it replaces the table.
-        if eq_key is not None:
-            table.equal[eq_key] = slot
-        if not permanent:
-            table = _opaque_instances
-        table.slots.append(slot)
-        table.ids[obj_id] = slot
-        setattr(_opaque_box, slot, value)
-        return slot
+    raise RuntimeError(
+        f"Hashing or comparing a static {type(value).__name__} value keeps calling "
+        "torch._dynamo.reset()"
+    )
 
 
 @torch.compiler.assume_constant_result

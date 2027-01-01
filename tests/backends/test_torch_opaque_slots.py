@@ -46,32 +46,47 @@ def _run_threads(*targets):
         raise errors[0]
 
 
-class _Meeting:
-    """Equal values that wait for the other thread after missing the equality table.
+class _Colliding:
+    """Values that share one hash, are equal by label and report each comparison.
 
-    The key takes the first hash, the lookup the second and the store the third.
+    Pinning one beside an unequal value compares it once in the lookup and once in
+    the store. Counting hashes instead would depend on whether tuples cache theirs.
     """
 
-    def __init__(self, barrier):
-        self.barrier = barrier
-        self.hashes = 0
-
-    def __eq__(self, other):
-        return isinstance(other, _Meeting)
+    def __init__(self, label, on_compare=None):
+        self.label = label
+        self.on_compare = on_compare
+        self.compared = 0
 
     def __hash__(self):
-        self.hashes += 1
-        if self.hashes == 3:
-            try:
-                self.barrier.wait(_BLOCKED)
-            except threading.BrokenBarrierError:
-                pass
         return 7
+
+    def __eq__(self, other):
+        for value in (self, other):
+            if value.on_compare is not None:
+                value.compared += 1
+                value.on_compare(value.compared)
+        return self.label == other.label
+
+
+def _held(slots, kind, label):
+    values = vars(slots._opaque_box).values()
+    return [v for v in values if isinstance(v, kind) and v.label == label]
 
 
 def test_concurrent_equal_values_share_one_slot(slots):
     barrier = threading.Barrier(2)
-    values = [_Meeting(barrier), _Meeting(barrier)]
+
+    def meet(compared):
+        # Both threads have missed the lookup once they reach the store.
+        if compared == 2:
+            try:
+                barrier.wait(_BLOCKED)
+            except threading.BrokenBarrierError:
+                pass
+
+    slots._pin_opaque_raw(_Colliding("other"))
+    values = [_Colliding("same", meet), _Colliding("same", meet)]
     names = [None, None]
 
     def pin(index):
@@ -79,8 +94,7 @@ def test_concurrent_equal_values_share_one_slot(slots):
 
     _run_threads(lambda: pin(0), lambda: pin(1))
     assert names[0] == names[1]
-    held = [v for v in vars(slots._opaque_box).values() if isinstance(v, _Meeting)]
-    assert len(held) == 1
+    assert len(_held(slots, _Colliding, "same")) == 1
 
 
 def test_pin_during_reset_pruning_keeps_its_slot_reclaimable(slots):
@@ -117,16 +131,12 @@ def test_pin_during_reset_pruning_keeps_its_slot_reclaimable(slots):
 
 
 class _Fragile:
-    """A value whose hash raises on demand, or on its `fails_on`-th call."""
+    """A value whose hash raises on demand."""
 
-    def __init__(self, fails_on=None):
-        self.broken = False
-        self.fails_on = fails_on
-        self.hashes = 0
+    broken = False
 
     def __hash__(self):
-        self.hashes += 1
-        if self.broken or self.hashes == self.fails_on:
+        if self.broken:
             raise RuntimeError("unavailable hash")
         return 17
 
@@ -149,12 +159,18 @@ def test_raising_hash_during_pruning_does_not_leak_other_values(slots):
 
 
 def test_failed_allocation_publishes_no_slot(slots):
-    """The store into the equality table hashes the key a third time and may raise."""
-    value = _Fragile(fails_on=3)
+    """The store into the equality table compares keys again and may raise."""
+
+    def fail(compared):
+        if compared == 2:
+            raise RuntimeError("unavailable comparison")
+
+    slots._pin_opaque_raw(_Colliding("other"))
+    value = _Colliding("same", fail)
     alive = weakref.ref(value)
-    with pytest.raises(RuntimeError, match="unavailable hash"):
+    with pytest.raises(RuntimeError, match="unavailable comparison"):
         slots._pin_opaque_raw(value)
-    assert not any(held is value for held in vars(slots._opaque_box).values())
+    assert _held(slots, _Colliding, "same") == []
     name = slots._pin_opaque_raw(value)
     assert getattr(slots._opaque_box, name) is value
     assert slots._pin_opaque_raw(value) == name
@@ -165,29 +181,75 @@ def test_failed_allocation_publishes_no_slot(slots):
     assert alive() is None
 
 
-def test_reset_while_a_value_is_hashed_keeps_its_slot_reclaimable(slots):
-    """A nested pin can prune between an outer pin's lookup and its store."""
+class _Resetting:
+    """Equal by label. Resets Dynamo and pins again at one hash or comparison, or at all."""
 
-    class _Resetting:
-        hashes = 0
+    def __init__(self, slots, label, event=None, at=None):
+        self.slots = slots
+        self.label = label
+        self.event = event
+        self.at = at
+        self.seen = 0
 
-        def __hash__(self):
-            self.hashes += 1
-            if self.hashes == 3:
-                torch._dynamo.reset()
-                slots._pin_opaque_raw(stx.Limits(max_dense_entries=34))
-            return 19
+    def notice(self, event):
+        if event != self.event:
+            return
+        self.seen += 1
+        if self.at in (None, self.seen):
+            torch._dynamo.reset()
+            self.slots._pin_opaque_raw(stx.Limits(max_dense_entries=34))
 
-    value = _Resetting()
+    def __hash__(self):
+        self.notice("hash")
+        return 19
+
+    def __eq__(self, other):
+        self.notice("compare")
+        other.notice("compare")
+        return self.label == other.label
+
+
+@pytest.mark.parametrize(
+    ("event", "at"), [("hash", 1), ("hash", 2), ("hash", 3), ("compare", 1), ("compare", 2)]
+)
+def test_reset_while_a_value_is_keyed_keeps_one_reclaimable_slot(slots, event, at):
+    """A nested pin can replace the table during any hash or comparison of an outer one."""
+    slots._pin_opaque_raw(_Resetting(slots, "other"))
+    value = _Resetting(slots, "same", event, at)
     alive = weakref.ref(value)
     name = slots._pin_opaque_raw(value)
+    # Python versions whose tuples cache their hash never reach the third one.
+    assert value.seen >= at or (event, at) == ("hash", 3)
     assert getattr(slots._opaque_box, name) is value
+    assert slots._pin_opaque_raw(_Resetting(slots, "same")) == name
     assert slots._pin_opaque_raw(value) == name
+    assert len(_held(slots, _Resetting, "same")) == 1
     del value
     torch._dynamo.reset()
     slots._pin_opaque_raw(stx.Limits(max_dense_entries=35))
     gc.collect()
     assert alive() is None
+
+
+def test_equal_value_pinned_while_keying_shares_its_slot(slots):
+    """A nested pin of an equal value wins without any reset taking place."""
+    nested = []
+
+    def pin_equal(compared):
+        if compared == 2:
+            nested.append(slots._pin_opaque_raw(_Colliding("same")))
+
+    slots._pin_opaque_raw(_Colliding("other"))
+    name = slots._pin_opaque_raw(_Colliding("same", pin_equal))
+    assert nested == [name]
+    assert len(_held(slots, _Colliding, "same")) == 1
+
+
+def test_value_that_always_resets_is_refused(slots):
+    """Retrying forever would hang every other thread on the lock."""
+    with pytest.raises(RuntimeError, match="torch._dynamo.reset"):
+        slots._pin_opaque_raw(_Resetting(slots, "same", "hash"))
+    assert _held(slots, _Resetting, "same") == []
 
 
 def test_pinning_from_a_hash_reenters_the_lock(slots):
