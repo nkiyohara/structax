@@ -267,6 +267,11 @@ def _overheads(text):
     prose = " ".join(text.split())
     found = re.findall(claim, prose)
     assert len(found) == prose.count("% longer") == len(dict(map(reversed, found)))
+    # The claims share one sentence, which names their workloads and their baseline.
+    (sentence,) = (part for part in re.split(r"(?<=\.) (?=[A-Z])", prose) if "% longer" in part)
+    assert re.findall(r"\bthe (?:two )?([^,]+) workloads\b", sentence) == ["Kronecker"]
+    (baseline,) = re.findall(r"% longer than (?:the )?(.+?) implementations\b", sentence)
+    assert set(baseline.split()) - {"JAX"} == {"hand-written", "exact"}
     return {verify == "True": span for span, verify in found}
 
 
@@ -564,6 +569,27 @@ def test_front_page_performance_rejects_swapped_labels(bench, page):
     for stale in (guide.replace("first-call", "warm"), f"{guide}\n\n{guide}"):
         with pytest.raises((AssertionError, ValueError)):
             _check_front_page_performance(section, *measured, bench, guide=stale)
+
+
+@pytest.mark.parametrize("page", ["README.md", "docs/index.md"])
+@pytest.mark.parametrize(
+    ("original", "changed"),
+    [
+        ("two Kronecker workloads", "Kalman and GP workloads"),
+        ("hand-written exact", "PCG + SLQ approximate"),
+    ],
+)
+def test_front_page_overhead_names_its_workload_and_baseline(bench, page, original, changed):
+    root = Path(bench.__file__).resolve().parents[1]
+    measured = _load_rtx3090_measurements(root)
+    section = (root / page).read_text().split("## Performance\n")[1].split("\n## ")[0]
+    guide = _first_call_paragraph(root)
+    _check_front_page_performance(section, *measured, bench, guide=guide)
+    assert section.count(original) == 1
+    with pytest.raises(AssertionError):
+        _check_front_page_performance(
+            section.replace(original, changed), *measured, bench, guide=guide
+        )
 
 
 METHODS = {
