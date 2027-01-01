@@ -20,20 +20,14 @@
 
 </div>
 
-Structax is structured linear algebra for JAX, PyTorch and NumPy. Write a linear operator
-from its structure and state the quantities you need: solves, log determinants, inverse
-diagonals, samples and exact derivatives. Structax plans them together while `jax.jit` or
-`torch.compile` traces, so the 80 GB dense problem below needs only small core factors:
-one 20 × 20 Cholesky for the queries, plus a 40 × 40 LU for `jax.grad`.
+Structax is structured linear algebra for JAX, PyTorch and NumPy. Describe a matrix from
+its structure and ask for solves, log determinants, inverse diagonals, samples and exact
+derivatives. Structax plans them together, so the 80 GB dense problem below reduces to
+small shared factors.
 
 ```sh
 pip install structax
-# For NVIDIA GPUs, install CUDA-enabled JAX alongside Structax:
-pip install "jax[cuda12]" structax
 ```
-
-A solve, a log determinant, the precision diagonal diag(K⁻¹) and a gradient for a
-100,000 × 100,000 covariance matrix K:
 
 ```python
 import jax
@@ -74,18 +68,77 @@ n = 100,000  yᵀK⁻¹y = 69464.82  log|K| = 38688.98
 grad shapes: (100000,) (100000, 20)
 ```
 
-The dense matrix is never formed. Through the Woodbury identity and the matrix
-determinant lemma, a `gp_terms` call computes one 20 × 20 Cholesky factor and shares it
-across the three outputs. A `jax.grad` call computes the same factor once for the value
-and the gradient, plus a 40 × 40 LU for the derivative of the log determinant.
+The dense matrix is never formed: the three queries share one 20 × 20 Cholesky factor.
+A `jax.grad` call computes that factor once for the value and the gradient, plus a
+40 × 40 LU for the derivative of the log determinant.
 [`stx.plan`](https://nkiyohara.github.io/structax/latest/guide/planning-and-limits/#reading-explain)
-shows the chosen rules before anything runs. The diagram shows a solve and a log
-determinant sharing one factor.
+shows the chosen rules before anything runs.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://nkiyohara.github.io/structax/latest/figures/plan-dark.svg">
   <img alt="Solve and log determinant sharing one core factorization" src="https://nkiyohara.github.io/structax/latest/figures/plan-light.svg">
 </picture>
+
+## What is Structax?
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nkiyohara.github.io/structax/latest/figures/stack-dark.svg">
+  <img alt="The layers of Structax between applications and the JAX, PyTorch and NumPy backends" src="https://nkiyohara.github.io/structax/latest/figures/stack-light.svg">
+</picture>
+
+| Layer | Role |
+|---|---|
+| [Operators and queries](https://nkiyohara.github.io/structax/latest/guide/operators-and-queries/) | Build a matrix from diagonal, low-rank, Kronecker, block-tridiagonal, sparse, Toeplitz and other parts, and state the quantities you need |
+| [Query planner](https://nkiyohara.github.io/structax/latest/guide/planning-and-limits/) | Choose algebraic rules for all queries together and share factors between them |
+| [Exact derivatives](https://nkiyohara.github.io/structax/latest/guide/derivatives/) | Differentiate the mathematical query in JAX and PyTorch, reusing its factors |
+| [Safety and verification](https://nkiyohara.github.io/structax/latest/concepts/contracts/) | Bound formed matrices with `stx.Limits`, check solves with `verify_residuals`, and optionally bound errors with `stx.certify` or check NumPy plans in Lean 4 |
+
+Structax suits matrices that are too large to form and whose structure is known. For a
+small or unstructured matrix, `jnp.linalg` or `numpy.linalg` is usually sufficient.
+Structax does not detect structure in a dense array;
+[`stx.api.suggest_structure`](https://nkiyohara.github.io/structax/latest/getting-started/#starting-from-a-dense-array)
+inspects one and suggests builders.
+
+## Examples
+
+<table>
+<tr>
+<td align="center">
+
+[<picture><source media="(prefers-color-scheme: dark)" srcset="https://nkiyohara.github.io/structax/latest/figures/examples/gp-hypers-posterior-dark.svg"><img alt="Random-feature GP fitted by L-BFGS on 10,000 points" src="https://nkiyohara.github.io/structax/latest/figures/examples/gp-hypers-posterior-light.svg" width="260"></picture><br>Gaussian processes](https://nkiyohara.github.io/structax/latest/examples/gp-hyperparameters/)
+
+</td>
+<td align="center">
+
+[<picture><source media="(prefers-color-scheme: dark)" srcset="https://nkiyohara.github.io/structax/latest/figures/examples/state-space-gp-posterior-dark.svg"><img alt="Matérn-3/2 posterior from the state-space smoother" src="https://nkiyohara.github.io/structax/latest/figures/examples/state-space-gp-posterior-light.svg" width="260"></picture><br>State-space GPs & Kalman smoothing](https://nkiyohara.github.io/structax/latest/examples/state-space-gp/)
+
+</td>
+<td align="center">
+
+[<picture><source media="(prefers-color-scheme: dark)" srcset="https://nkiyohara.github.io/structax/latest/figures/examples/laplace-predictive-dark.svg"><img alt="Laplace predictive uncertainty of a trained tanh network" src="https://nkiyohara.github.io/structax/latest/figures/examples/laplace-predictive-light.svg" width="260"></picture><br>Neural network uncertainty](https://nkiyohara.github.io/structax/latest/examples/laplace-uncertainty/)
+
+</td>
+</tr>
+<tr>
+<td align="center">
+
+[<picture><source media="(prefers-color-scheme: dark)" srcset="https://nkiyohara.github.io/structax/latest/figures/examples/graphs-heat-dark.svg"><img alt="Shortcuts carry heat across the grid at once" src="https://nkiyohara.github.io/structax/latest/figures/examples/graphs-heat-light.svg" width="260"></picture><br>Diffusion on graphs](https://nkiyohara.github.io/structax/latest/examples/graphs/)
+
+</td>
+<td align="center">
+
+[<picture><source media="(prefers-color-scheme: dark)" srcset="https://nkiyohara.github.io/structax/latest/figures/examples/second-order-loss-dark.svg"><img alt="Matrix-free Gauss–Newton against Adam" src="https://nkiyohara.github.io/structax/latest/figures/examples/second-order-loss-light.svg" width="260"></picture><br>Second-order training](https://nkiyohara.github.io/structax/latest/examples/second-order-training/)
+
+</td>
+<td align="center">
+
+[<picture><source media="(prefers-color-scheme: dark)" srcset="https://nkiyohara.github.io/structax/latest/figures/examples/bures-geodesic-dark.svg"><img alt="The Bures–Wasserstein geodesic between two Gaussians" src="https://nkiyohara.github.io/structax/latest/figures/examples/bures-geodesic-light.svg" width="260"></picture><br>Optimal transport & geometry](https://nkiyohara.github.io/structax/latest/examples/optimal-transport-bures/)
+
+</td>
+</tr>
+</table>
+
+See [all 25 examples](https://nkiyohara.github.io/structax/latest/examples/), each a notebook that opens in Colab.
 
 ## Performance
 
@@ -116,67 +169,31 @@ alternatives, it was 2.0× faster than PCG + SLQ (with an exact log determinant 
 a 0.0394% SLQ error), 42.3× faster than a sequential scan on the Kalman filter and 3.7×
 faster than full rebuild on online updates.
 
-On the other three workloads, hand-written code without checks is faster (checked /
-unchecked / hand-written: 11.994 / 8.749 / 3.420 ms for the filter, 12.533 / 12.542 /
-5.034 ms for online updates and 3.922 / 3.623 / 2.085 ms for the GP gradient), while
-Structax retains per-step checks and status tracking.
-
-Median first-call latency, including planning and compilation, was 4.7 s on the filter
-and 1.5–4.3 s on the other four workloads. See
+Specialized hand-written code without checks is faster on the other three workloads; see
 [RTX 3090 benchmarks](https://nkiyohara.github.io/structax/latest/guide/benchmarks/#rtx-3090-benchmarks)
-for provenance, unchecked timings, PyTorch results and reproduction commands.
+for unchecked timings, first-call latency, PyTorch results and reproduction commands.
 
-## When to use it
+## Guarantees
 
-Use Structax when a matrix is too large to form densely, its structure is known, and you
-need multiple queries or derivatives through it. For a small or unstructured matrix,
-`jnp.linalg` or `numpy.linalg` is usually sufficient. Structax does not detect structure
-in a dense array; `stx.api.suggest_structure` inspects an array and suggests builders.
-
-Operators compose from diagonal, low-rank, Kronecker, banded, block-tridiagonal, sparse,
-Toeplitz, hierarchical, state-space and tensor-network parts, and from sums, products,
-blocks and inverses of these.
-
-| Expression | Plan | Guide |
-|---|---|---|
-| `diag(d) + low_rank(U)` | Woodbury and determinant lemma on one small Cholesky factor | [Get started](https://nkiyohara.github.io/structax/latest/getting-started/) |
-| `kron(A, B) + low_rank(u)` | Woodbury around Kronecker factors | [Gaussian processes](https://nkiyohara.github.io/structax/latest/examples/gaussian-processes/) |
-| `structures.block_tridiagonal(...)` | Block Cholesky for mean, variances, logdet and draws | [Kalman smoothing](https://nkiyohara.github.io/structax/latest/examples/kalman-smoothing/) |
-| `einsum(...)`, `sparsity.static_sparse(...)`, `toeplitz(c)`, `structures.hodlr(...)` | Contractions, sparse Cholesky, superfast Toeplitz and hierarchical factors | [Operators](https://nkiyohara.github.io/structax/latest/guide/operators-and-queries/) |
-| `structures.lti_state_space(...)`, `structures.tensor_train(cores)` | Scans, FFTs and core-by-core tensor-train products | [State-space](https://nkiyohara.github.io/structax/latest/examples/state-space-layers/) |
-
-| Library / Package | Role |
-|---|---|
-| JAX, Flax NNX, Flax Linen, Equinox | Main backend (`jit`, `vmap`, `jvp`, `grad`, float32/64, complex64/128) and model curvature |
-| PyTorch, NumPy / SciPy, Lineax | Eager, autograd, `torch.compile`, SciPy sparse and Lineax interop (`pip install "structax[torch]"`, `flax`, `equinox`, `lineax`) |
-| `stx.distributions`, `stx.state_space`, `stx.riccati`, `stx.curvature`, `stx.implicit` | Structured [distributions](https://nkiyohara.github.io/structax/latest/guide/distributions/), [state space and control](https://nkiyohara.github.io/structax/latest/guide/state-space-and-control/), [curvature](https://nkiyohara.github.io/structax/latest/guide/curvature/) and [implicit differentiation](https://nkiyohara.github.io/structax/latest/guide/derivatives/) |
-
-## Limits and correctness
-
-By default a plan forms no matrix with more entries than the largest input array or the
-longest vector dimension of the query; requesting a dense result also allows space for
-that result. A query with no plan within `stx.Limits` raises `stx.PlanningError` before
-any computation and lists options that fit. Structax adds no jitter or truncation and
-uses an iterative or randomized method only when you request one.
-
-By default (`verify_residuals=True`), direct square solves check the backward error
-against the operator as written. This does not bound the forward error of an
-ill-conditioned system; [`stx.certify`](https://nkiyohara.github.io/structax/latest/reference/certification/)
-checks a returned solve or action with exact dyadic or vectorized floating-point bounds.
-Every answer carries a status: `stx.compute` masks failed floating-point results with NaN
-(`errors="raise"` raises `stx.NumericalError`), `stx.results` returns statuses and
-diagnostics, and `plan.relied_on` lists unchecked promises.
-
-Derivatives differentiate the mathematical query with the same factors rather than through
-factorizations or iterations (except the square-root factor of a sample). Optional
-experimental Lean 4 checkers (`lean.check`, `lean.plan`) verify supported NumPy plans;
-ordinary execution does not require Lean. See
+A query with no plan within `stx.Limits` raises `stx.PlanningError` before any
+computation, so Structax never forms a larger dense matrix silently, and it adds no jitter
+or truncation. Direct square solves check their backward error by default
+(`verify_residuals=True`), and every result has an explicit status. Backward error alone
+does not bound the forward error; [`stx.certify`](https://nkiyohara.github.io/structax/latest/reference/certification/)
+checks a returned solve or action with exact dyadic or vectorized floating-point error
+bounds. Optional experimental Lean 4 checkers verify supported NumPy plans, and ordinary
+execution needs no Lean. See
 [contracts](https://nkiyohara.github.io/structax/latest/concepts/contracts/),
 [residual checks](https://nkiyohara.github.io/structax/latest/guide/results-and-failures/#what-a-solve-checks)
 and [Lean proofs](https://nkiyohara.github.io/structax/latest/concepts/lean-proofs/).
 
-Structax is in pre-1.0 development. APIs may change between minor versions; see the
-[migration guide](https://nkiyohara.github.io/structax/latest/guide/migration/).
+## Ecosystem
+
+| Use with | Support |
+|---|---|
+| JAX, Flax, Equinox | `jit`, `vmap`, `jvp` and `grad`; on NVIDIA GPUs, `pip install "jax[cuda12]" structax` |
+| PyTorch, NumPy, SciPy, Lineax | Autograd and `torch.compile`, eager NumPy, SciPy sparse matrices and Lineax operators; see [frameworks and backends](https://nkiyohara.github.io/structax/latest/guide/frameworks-and-backends/) |
+| Domain modules | [Distributions](https://nkiyohara.github.io/structax/latest/guide/distributions/), [state space and control](https://nkiyohara.github.io/structax/latest/guide/state-space-and-control/), [curvature](https://nkiyohara.github.io/structax/latest/guide/curvature/) and [implicit differentiation](https://nkiyohara.github.io/structax/latest/guide/derivatives/) |
 
 ## Related work
 
@@ -208,3 +225,6 @@ Machine-readable metadata is also in [CITATION.cff](https://github.com/nkiyohara
 ## License
 
 Apache-2.0.
+
+Structax is pre-1.0, and APIs may change between minor versions; see the
+[migration guide](https://nkiyohara.github.io/structax/latest/guide/migration/).
