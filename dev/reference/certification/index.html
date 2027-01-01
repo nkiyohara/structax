@@ -3280,20 +3280,48 @@
 
 <h1 id="numerical-certification">Numerical certification<a class="headerlink" href="#numerical-certification" title="Permanent link">&para;</a></h1>
 <p>Pass the original query and its concrete <code>Result</code> to <code>stx.certify</code> after execution.
-For example, check a solve without forming its low-rank update.</p>
+The update below is never formed.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="k">with</span> <span class="n">stx</span><span class="o">.</span><span class="n">use_backend</span><span class="p">(</span><span class="s2">"numpy"</span><span class="p">):</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">a</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">2.0</span><span class="p">,</span> <span class="mf">3.0</span><span class="p">]))</span> <span class="o">+</span> <span class="n">stx</span><span class="o">.</span><span class="n">low_rank</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">((</span><span class="mi">2</span><span class="p">,</span> <span class="mi">1</span><span class="p">)))</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">q</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">]))</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">result</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">results</span><span class="p">(</span><span class="n">q</span><span class="p">)</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">report</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">certify</span><span class="p">(</span><span class="n">q</span><span class="p">,</span> <span class="n">result</span><span class="p">,</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-12</span><span class="p">)</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>
-<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="k">assert</span> <span class="n">report</span><span class="o">.</span><span class="n">certified</span>
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="n">column</span> <span class="o">=</span> <span class="n">report</span><span class="o">.</span><span class="n">columns</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="k">assert</span> <span class="n">column</span><span class="o">.</span><span class="n">forward</span><span class="o">.</span><span class="n">upper</span> <span class="o">&lt;</span> <span class="mf">1e-12</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">query</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">]))</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">report</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">certify</span><span class="p">(</span><span class="n">query</span><span class="p">,</span> <span class="n">stx</span><span class="o">.</span><span class="n">results</span><span class="p">(</span><span class="n">query</span><span class="p">),</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-12</span><span class="p">)</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="k">assert</span> <span class="n">report</span><span class="o">.</span><span class="n">certified</span> <span class="ow">and</span> <span class="n">report</span><span class="o">.</span><span class="n">columns</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">forward</span><span class="o">.</span><span class="n">upper</span> <span class="o">&lt;</span> <span class="mf">1e-12</span>
 </code></pre></div>
+<div class="admonition note">
+<p class="admonition-title">Call outside JIT</p>
+<p><code>stx.certify</code> reads concrete arrays on the host. Call it after a function compiled
+with <code>jax.jit</code> or <code>torch.compile</code> has returned, and outside tracing and
+differentiation. Inaccessible traced storage gives <code>UNRESOLVED</code>.</p>
+</div>
+<table>
+<thead>
+<tr>
+<th><code>mode</code></th>
+<th>Arithmetic</th>
+<th>Use it for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>"dyadic"</code> (default)</td>
+<td>Exact integer arithmetic on the stored bits</td>
+<td>Small problems, and comparisons that are exact at the tolerance</td>
+</tr>
+<tr>
+<td><code>"rump"</code></td>
+<td>Vectorized binary64 with rounding bounds</td>
+<td>Larger problems. Dense contractions run on the result's device</td>
+</tr>
+<tr>
+<td><code>"eft"</code></td>
+<td>Vectorized binary64 on the host with compensated products and sums</td>
+<td>Residuals with heavy cancellation</td>
+</tr>
+</tbody>
+</table>
 <h2 id="reading-a-report">Reading a report<a class="headerlink" href="#reading-a-report" title="Permanent link">&para;</a></h2>
 <p><code>report.certified</code> means every column has level <code>CertificationLevel.BOUND</code>.
 Both the residual and forward enclosures must have a verified trust tier.
@@ -3346,10 +3374,9 @@ arithmetic method.</p>
 <h2 id="scope-and-cost">Scope and cost<a class="headerlink" href="#scope-and-cost" title="Permanent link">&para;</a></h2>
 <p>Use real float32 or float64 vectors or column matrices with an unbatched
 <code>stx.solve</code> or <code>stx.apply</code> query. NumPy, JAX and PyTorch arrays are read on
-the host, including device results from iterative solvers. Call outside
-JIT, tracing and differentiation. Inaccessible traced storage gives
-<code>UNRESOLVED</code>. The expected output precision comes from the stored query
-arrays, so a change in backend context leaves it unchanged.
+the host, including device results from iterative solvers. The expected
+output precision comes from the stored query arrays, so a change in
+backend context leaves it unchanged.
 When JAX converts host float64 inputs to float32, the check still uses
 the original float64 values for the residual.
 Keep inputs fixed during the check.

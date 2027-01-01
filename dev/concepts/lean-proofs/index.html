@@ -4416,11 +4416,10 @@ the trust tier of the evidence.</p>
 records, one per quantity. An enclosure keeps an exact value, a lower bound and an upper
 bound apart from the threshold of the test that was passed. A threshold alone is not an
 enclosure.</p>
-<p>In v0.5.0, replace per-query constructors with <code>lean.check</code> and choose the
-guarantee from the <a href="#verification-paths">table above</a>. For a single query,
-<code>checked.results(query)</code> returns one <code>Result</code>, including for a dense action.
-For a tuple it returns a tuple in query order. Use <code>checked.run(query)</code> to
-keep the results and bounds of the same call.</p>
+<p>Call <code>lean.check</code> for every supported query and choose the guarantee from the <a href="#verification-paths">table
+above</a>. For a single query, <code>checked.results(query)</code> returns one
+<code>Result</code>, including for a dense action. For a tuple it returns a tuple in query order.
+Use <code>checked.run(query)</code> to keep the results and bounds of the same call.</p>
 <h2 id="checking-dense-actions-before-execution">Checking dense actions before execution<a class="headerlink" href="#checking-dense-actions-before-execution" title="Permanent link">&para;</a></h2>
 <p><code>lean.check</code> with <code>require="exact"</code> checks a NumPy plan against the original query using
 the <a href="https://github.com/nkiyohara/structax/blob/47b1191/lean/Structax/IR.lean">typed SSA semantics</a>.

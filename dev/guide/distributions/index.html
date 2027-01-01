@@ -3861,7 +3861,9 @@ retain the structured information-form update. The limits apply to every query.<
 <p>Call <code>prior.online()</code> once on a full-rank Gaussian. Each <code>condition</code> returns a
 new state. The mean keeps its original shape, either <code>(n,)</code> or <code>(n, D)</code>, so a
 block of m observations needs data of shape <code>(m,)</code> or <code>(m, D)</code> respectively.
-The same code works in an eager loop or inside a JAX scan.</p>
+The same code works in an eager loop or inside a JAX scan. To remove observations
+later, start with <code>prior.online(max_observations=K)</code> and call <code>state.remove(index)</code>, as in
+<a href="../../reference/distributions/#reusable-observation-slots">reusable observation slots</a>.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <a id="__codelineno-22-2" name="__codelineno-22-2" href="#__codelineno-22-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
 <a id="__codelineno-22-3" name="__codelineno-22-3" href="#__codelineno-22-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.distributions</span><span class="w"> </span><span class="kn">import</span> <span class="n">Gaussian</span>

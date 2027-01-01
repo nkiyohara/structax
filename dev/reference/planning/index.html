@@ -15073,8 +15073,8 @@ With <code>per_column=True</code>, <code>holds</code> has exactly the shape of t
     </div>
 
 </div><h2 id="persistence">Persistence<a class="headerlink" href="#persistence" title="Permanent link">&para;</a></h2>
-<p>Version 0.4 uses format 2 for both operators and plans. Recreate older
-checkpoints from the original inputs. The loader rejects unsupported format
+<p>Saved plans use schema 3 and saved operators use schema 2. Recreate older plan
+files from the original queries. The loader rejects unsupported format
 versions before reconstructing records. Extension records require the same
 provider selection passed through <code>rules=</code> at save time.</p>
 

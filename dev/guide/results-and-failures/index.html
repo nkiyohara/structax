@@ -3426,7 +3426,9 @@ only when it meets its own stopping tolerance. By default a failed floating-poin
 complex answer is returned as NaN. <a href="../../reference/planning/"><code>stx.results</code></a> returns
 the status and diagnostics, such as the backward error of a solve or the iteration
 count of a named method. An accepted solve has a small backward error. Its forward
-error can still be large when the matrix is ill conditioned.</p>
+error can still be large when the matrix is ill conditioned. To bound it, pass the query
+and its result to <a href="../../reference/certification/"><code>stx.certify</code></a>, which is called outside
+JIT.</p>
 <h2 id="values-and-results">Values and results<a class="headerlink" href="#values-and-results" title="Permanent link">&para;</a></h2>
 <p><code>stx.compute</code> returns the arrays, shaped like the queries you passed: a tuple for a
 tuple, a dict for a dict. <code>stx.results</code> takes the same queries and returns a
