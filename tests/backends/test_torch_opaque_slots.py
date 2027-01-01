@@ -3,7 +3,6 @@
 import gc
 import threading
 import weakref
-from types import SimpleNamespace
 
 import pytest
 
@@ -18,18 +17,13 @@ _JOIN = 30
 
 
 @pytest.fixture
-def slots(monkeypatch):
-    """The backend module with empty opaque tables, so no other test's slots take part."""
+def slots():
+    """The backend module without instance slots left over from other tests."""
     from structax.backends import torch as backend
 
     torch._dynamo.reset()
     backend._pin_opaque_raw(None)
-    monkeypatch.setattr(backend, "_opaque_box", SimpleNamespace())
-    for name in ("_opaque_ids", "_opaque_eq"):
-        monkeypatch.setattr(backend, name, {})
-    monkeypatch.setattr(backend, "_opaque_instance_slots", [])
     yield backend
-    # Graphs compiled here name slots of the temporary box.
     torch._dynamo.reset()
 
 
@@ -85,33 +79,29 @@ def test_concurrent_equal_values_share_one_slot(slots):
 
     _run_threads(lambda: pin(0), lambda: pin(1))
     assert names[0] == names[1]
-    assert len(vars(slots._opaque_box)) == 1
+    held = [v for v in vars(slots._opaque_box).values() if isinstance(v, _Meeting)]
+    assert len(held) == 1
 
 
 def test_pin_during_reset_pruning_keeps_its_slot_reclaimable(slots):
     """A slot pinned while another thread prunes must be tracked for the next reset."""
     pruning, pinned = threading.Event(), threading.Event()
 
-    class _SlowKey:
-        """Pause the pruning thread when it removes this value's equality entry."""
+    class _SlowRelease:
+        """Pause the pruning thread when it drops the last reference to this value."""
 
-        armed = False
+        __hash__ = None
 
-        def __hash__(self):
-            if self.armed and threading.current_thread().name == "pruner":
-                pruning.set()
-                pinned.wait(_BLOCKED)
-            return 11
+        def __del__(self):
+            pruning.set()
+            pinned.wait(_BLOCKED)
 
-    first = _SlowKey()
-    slots._pin_opaque_raw(first)
-    _SlowKey.armed = True
+    slots._pin_opaque_raw(_SlowRelease())
     torch._dynamo.reset()
     late = stx.Limits(max_dense_entries=41)
     names = {}
 
     def prune():
-        threading.current_thread().name = "pruner"
         slots._pin_opaque_raw(stx.Limits(max_dense_entries=40))
 
     def pin():
@@ -124,6 +114,80 @@ def test_pin_during_reset_pruning_keeps_its_slot_reclaimable(slots):
     torch._dynamo.reset()
     slots._pin_opaque_raw(stx.Limits(max_dense_entries=42))
     assert not hasattr(slots._opaque_box, names["late"])
+
+
+class _Fragile:
+    """A value whose hash raises on demand, or on its `fails_on`-th call."""
+
+    def __init__(self, fails_on=None):
+        self.broken = False
+        self.fails_on = fails_on
+        self.hashes = 0
+
+    def __hash__(self):
+        self.hashes += 1
+        if self.broken or self.hashes == self.fails_on:
+            raise RuntimeError("unavailable hash")
+        return 17
+
+
+def test_raising_hash_during_pruning_does_not_leak_other_values(slots):
+    """Pruning must release every instance slot even if a pinned value stops hashing."""
+    first, other = _Fragile(), _Fragile()
+    alive = [weakref.ref(first), weakref.ref(other)]
+    slots._pin_opaque_raw(first)
+    slots._pin_opaque_raw(other)
+    first.broken = True
+    torch._dynamo.reset()
+    slots._pin_opaque_raw(stx.Limits(max_dense_entries=31))
+    first.broken = False
+    del first, other
+    torch._dynamo.reset()
+    slots._pin_opaque_raw(stx.Limits(max_dense_entries=32))
+    gc.collect()
+    assert [ref() is not None for ref in alive] == [False, False]
+
+
+def test_failed_allocation_publishes_no_slot(slots):
+    """The store into the equality table hashes the key a third time and may raise."""
+    value = _Fragile(fails_on=3)
+    alive = weakref.ref(value)
+    with pytest.raises(RuntimeError, match="unavailable hash"):
+        slots._pin_opaque_raw(value)
+    assert not any(held is value for held in vars(slots._opaque_box).values())
+    name = slots._pin_opaque_raw(value)
+    assert getattr(slots._opaque_box, name) is value
+    assert slots._pin_opaque_raw(value) == name
+    del value
+    torch._dynamo.reset()
+    slots._pin_opaque_raw(stx.Limits(max_dense_entries=33))
+    gc.collect()
+    assert alive() is None
+
+
+def test_reset_while_a_value_is_hashed_keeps_its_slot_reclaimable(slots):
+    """A nested pin can prune between an outer pin's lookup and its store."""
+
+    class _Resetting:
+        hashes = 0
+
+        def __hash__(self):
+            self.hashes += 1
+            if self.hashes == 3:
+                torch._dynamo.reset()
+                slots._pin_opaque_raw(stx.Limits(max_dense_entries=34))
+            return 19
+
+    value = _Resetting()
+    alive = weakref.ref(value)
+    name = slots._pin_opaque_raw(value)
+    assert getattr(slots._opaque_box, name) is value
+    assert slots._pin_opaque_raw(value) == name
+    del value
+    torch._dynamo.reset()
+    slots._pin_opaque_raw(stx.Limits(max_dense_entries=35))
+    gc.collect()
+    assert alive() is None
 
 
 def test_pinning_from_a_hash_reenters_the_lock(slots):
