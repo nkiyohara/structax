@@ -510,9 +510,7 @@ print(grown.shape, window.shape, stx.Status(int(window.status)).name)
 
     np.testing.assert_allclose(alpha, np.linalg.solve(K[1:, 1:], y[1:]), rtol=1e-10)
     np.testing.assert_allclose(logdet, np.linalg.slogdet(K[1:, 1:])[1], rtol=1e-12)
-    np.testing.assert_allclose(
-        stx.compute(stx.solve(grown, y)), np.linalg.solve(K, y), rtol=1e-10
-    )
+    np.testing.assert_allclose(stx.compute(stx.solve(grown, y)), np.linalg.solve(K, y), rtol=1e-10)
     ```
 
 Both functions return a factor that later queries and further updates accept. If the
