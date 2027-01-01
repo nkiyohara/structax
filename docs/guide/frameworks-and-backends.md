@@ -303,6 +303,42 @@ reuse the second graph.
     assert state.status == stx.Status.OK
     ```
 
+Gradients pass through the compiled calls. Build the model from the parameter outside the
+compiled step. Here the two calls give the log-likelihood of two observations and its
+derivative with respect to the log of the process noise:
+
+```python
+import torch
+
+from structax.state_space import LinearGaussianStateSpace
+
+eye = torch.eye(2, dtype=torch.float64)
+F = torch.tensor([[1.0, 0.1], [0.0, 1.0]], dtype=torch.float64)
+H = torch.tensor([[1.0, 0.0]], dtype=torch.float64)
+R = torch.tensor([[0.1]], dtype=torch.float64)
+y = torch.tensor([[1.2], [0.7]], dtype=torch.float64)
+
+
+@torch.compile(fullgraph=True, isolate_recompiles=True)
+def step(state, y):
+    return state.step(y)
+
+
+log_q = torch.tensor(-4.0, dtype=torch.float64, requires_grad=True)
+model = LinearGaussianStateSpace(F, torch.exp(log_q) * eye, H, R)
+state = step(model.online(), y[0])
+state = step(state, y[1])
+(gradient,) = torch.autograd.grad(state.log_likelihood, log_q)
+
+batch = LinearGaussianStateSpace(F, torch.exp(log_q) * eye, H, R).filter(y)
+(expected,) = torch.autograd.grad(batch.log_likelihood, log_q)
+torch.testing.assert_close(state.log_likelihood, batch.log_likelihood)
+torch.testing.assert_close(gradient, expected)
+```
+
+For a missing observation, pass `mask=` with a boolean tensor to `step`, and a finite
+placeholder in `y`.
+
 ### Sparse patterns under `torch.compile`
 
 A `static_sparse` pattern is part of the structure. On PyTorch its Cholesky, LDL and
@@ -851,16 +887,10 @@ CPU as described in [devices](#devices). Cholesky
 factorizations, Hermitian eigensolvers, Krylov iterations, sketches, transforms,
 sparse factorizations, parallel scans, sampling and derivatives run on the GPU.
 
-The [RTX 3090 benchmarks](benchmarks.md#rtx-3090-benchmarks) cover five workloads
-at commit `3c1d0ff6` with JAX 0.12.1 and CUDA 12. For example, the 16,384-step filter
-took 12.225 ms with default checks under `jax.jit`, compared with 507.575 ms for a
-sequential scan and 3.870 ms for a hand-written parallel scan without checks.
-All three return means, covariances and the marginal log-likelihood.
-
-The CUDA results for PyTorch use legacy 2.14.1+cu126. Driver 535.183.01 reports
-CUDA 12.2, so compiled PyTorch >= 2.15 GPU benchmarks are deferred to v0.9 on a
-CUDA 13.2 host. See [PyTorch Inductor on CPU](benchmarks.md#pytorch-inductor-on-cpu)
-for timings on supported versions.
+The [benchmarks](benchmarks.md#rtx-3090-benchmarks) time five workloads on an NVIDIA
+RTX 3090 against hand-written implementations, and state which PyTorch versions the
+[compiled CPU](benchmarks.md#pytorch-inductor-on-cpu) and
+[legacy CUDA](benchmarks.md#pytorch-cuda-eager-legacy) results use.
 
 ## Lean
 

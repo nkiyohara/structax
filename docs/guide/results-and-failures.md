@@ -109,74 +109,29 @@ print(values.tolist(), (codes != 0).tolist())
 ### What a solve checks
 
 For an ordinary square solve, verification applies the original operator once
-more to the computed $x$. The independent residual is $r=b-Ax$. A direct
-solve reports the per-column diagnostic
+more to the computed $x$. With the residual $r=b-Ax$ and a lower bound $M$ of
+$\|A\|_2$, each column is accepted when
 
 $$
-\eta = \frac{\|r\|_2}{M\|x\|_2 + \|b\|_2},
-\qquad 0 \leq M \leq \|A\|_2 .
+\eta = \frac{\|r\|_2}{M\|x\|_2 + \|b\|_2}
+\leq \tau(n, \mathrm{dtype}) = \frac{8n\epsilon}{1+8n\sqrt{\epsilon}} .
 $$
 
-A lower bound $M$ makes this an upper estimate of joint backward error.
+Here $n$ is the larger matrix dimension and $\epsilon$ the machine epsilon of the
+returned dtype. `diagnostics.backward_error` holds $\eta$. The cutoff is close to
+$8n\epsilon$ for small $n$ and never exceeds $\sqrt{\epsilon}$. A column that misses it
+is `UNRESOLVED`.
 
-For a stored $m \times n$ matrix the check uses
-$M=\max(\max_{ij}|a_{ij}|,\|A\|_F/\sqrt{\min(m,n)})$. Each entry is a component of
-$A e_j$, and the sum of squared singular values is at most $\min(m,n)\|A\|_2^2$.
+- A small $\eta$ means that $x$ solves a nearby system. It does not bound the distance to
+  the exact solution of an ill-conditioned one.
+- CG must meet its own tolerance on the same residual,
+  $\|r\|_2 \leq \mathrm{rtol}\,\|b\|_2+\mathrm{atol}$. The absolute term matters
+  for a small or zero right-hand side.
+- Direct least squares compares the part of the residual that the fit can still reduce with
+  the same cutoff.
 
-The check scales entries before squaring and keeps the largest entry magnitude if it is
-subnormal or if the stronger endpoint would overflow. Rounding a subnormal norm to the
-nearest representable value can substantially overstate the lower bound.
-
-The same estimates apply to disjoint subsets of stored entries, including the main
-diagonal blocks of a block-banded matrix. Direct sums take the largest available block
-bound and Kronecker products multiply factor bounds when all the necessary endpoints are
-known.
-
-Products of independent factors combine binary exponents before rescaling. If the final
-product exceeds the finite range, the largest finite value is still a valid lower bound.
-The corresponding upper bound is positive infinity.
-
-If the lower endpoint is unknown the check reuses $\|Ax\|_2$ in place of $M\|x\|_2$.
-These implications assume exact arithmetic and the stated structural promises. A loose
-upper bound cannot justify acceptance. A zero numerator and denominator give zero.
-
-The default direct check measures the returned solution in working
-precision. Let $n$ be the larger matrix dimension and $\epsilon$ the machine
-epsilon of the returned dtype. For $n>0$ the acceptance policy is
-
-$$
-\frac{\eta}{8n\epsilon}+\frac{\eta}{\sqrt{\epsilon}}\leq 1
-\quad\Longleftrightarrow\quad
-\eta \leq \tau(n, \mathrm{dtype}) = \frac{8n\epsilon}{1+8n\sqrt{\epsilon}}.
-$$
-
-The first term allows for roundoff accumulating with dimension. The second asks for
-about half the significand bits of relative accuracy in the measured residual.
-
-At this scale $\eta^2\leq\epsilon$. Adding the two fractions enforces both requirements
-and avoids switching policies at a particular dimension. The cutoff increases
-monotonically with $n$. It is close to $8n\epsilon$ when $8n\sqrt{\epsilon}\ll1$ and
-increases smoothly toward $\sqrt{\epsilon}$. At $n=0$ it is zero.
-
-Execution and the program check use the same cutoff rounded to the real
-component dtype. Adjacent dimensions can share a cutoff. The limit stays
-well below one, so a zero solution for a nonzero right-hand side fails
-with $\eta=1$. This is an acceptance policy. It neither bounds the
-roundoff of every solver nor predicts the forward error. A loose lower
-norm estimate or cancellation may still leave a column unresolved.
-
-Direct least squares uses the same dimensionless cutoff for stationarity.
-It compares $\|B r\|_2/(M\|x\|_2+\|b\|_2)$ to the cutoff. Ordinarily
-$B=A^\mathsf{H}/M$ with $M$ the operator norm estimate. With a singular
-value cutoff, $B=U_\mathrm{kept}^\mathsf{H}$ and $M=\sigma_\mathrm{max}$.
-Both tests measure the part of the residual relevant to the fit, in
-residual units. They can vanish for a nonzero residual and do not give
-the square solve's joint backward-error bound.
-
-For CG the independent check requires
-$\|r\|_2 \leq \mathrm{rtol}\,\|b\|_2+\mathrm{atol}$.
-The absolute term matters for a small or zero right-hand side. Least squares
-can additionally apply $A^\mathsf{H}$ to test stationarity.
+[Numerical accuracy](../concepts/numerical-accuracy.md#the-residual-check-of-a-solve)
+explains how $M$ is computed and why the cutoff has this form.
 
 Use `verify_residuals=True` (the default) or `verify_residuals=False` on `compute`, `results`,
 `plan`, `explain` and `cost`. For a decorated
@@ -198,25 +153,6 @@ has shape `(*batch_shape, k)`. With `errors="nan"` a failed column masks
 that column in its batch item. A scalar failure applies to the whole answer.
 For accuracy-sensitive float32 inputs, see
 [working precision](planning-and-limits.md#precision-and-search-limits).
-
-### Small multipliers and subnormal inputs
-
-Pivoted band LU divides each entry below the pivot by the pivot after
-the row swap. If a nonzero entry would give a multiplier smaller in
-magnitude than the smallest normal number of the working precision,
-the factor and answers that use it report `UNRESOLVED`. This check also
-applies to entries created during elimination. For example, in float32
-the ratio $2^{-120}/2^{40}$ rounds to zero even though both inputs are
-normal. An exact zero entry and a multiplier of $2^{-126}$ both pass
-this check. The default failure value and its active derivatives are NaN.
-
-On CPUs, flush-to-zero (FTZ) discards subnormal results and
-denormals-are-zero (DAZ) treats subnormal inputs as zero. JAX on XLA CPU
-and PyTorch with `torch.set_flush_denormal(True)` can therefore read a
-subnormal tangent or cotangent as zero before arithmetic. The band
-inverse sweep cannot recover a direction already lost on input. Scale
-the direction into the normal range before passing it to the backend,
-then undo the scale on the derivative.
 
 ## Status
 
@@ -356,6 +292,10 @@ print(x.status_name, x.value)
 UNRESOLVED [nan nan nan]
 ```
 
+Numbers near the smallest normal number of the dtype can also give `UNRESOLVED`, for
+example in the LU factorization of a banded matrix. Scale the inputs up. See
+[small multipliers and subnormal inputs](../concepts/numerical-accuracy.md#small-multipliers-and-subnormal-inputs).
+
 ### NOT_CONVERGED
 
 A named iteration is held to its own tolerance on the operator as written. One step of
@@ -381,18 +321,10 @@ print(x.status_name, int(x.diagnostics.iterations))
 NOT_CONVERGED 1
 ```
 
-The residual norm, `rtol` times the norm of the right-hand side and `atol` are compared
-at their own scales, so a small row cannot disappear beside a large one. With a
-right-hand side of $(10^{25}, 10^{-22})$ in float32, `rtol=0` and `atol=1e-24`, a solution that
-leaves the second row unsolved is `NOT_CONVERGED`. The recurrences of CG, MINRES,
-GMRES and LSMR divide each right-hand side by its largest entry. A row more than the
-range of the dtype below it is lost there, and further iterations cannot recover it. Use
-a wider dtype or scale the equations.
-
-Least squares applies $A^H$ to the large and the small rows of the residual separately,
-each at its own scale. If a product could still leave the range of the dtype, the solve is
-`NOT_CONVERGED` unless its tolerances cover the possible loss. This can reject an exact
-minimizer when $A$ has entries near the limits of the dtype.
+Rows of very different size need care. In float32, a right-hand side that spans more than
+the range of the dtype can stay `NOT_CONVERGED` however many iterations you allow. Use a
+wider dtype or scale the equations. See
+[scales in iterative methods](../concepts/numerical-accuracy.md#scales-in-iterative-methods).
 
 In a training loop, the status lets the caller skip a step instead of applying NaN
 or a partially converged update to the weights.

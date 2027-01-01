@@ -62,12 +62,10 @@ shows the chosen rules before anything runs.
 ![The layers of Structax between applications and the JAX, PyTorch and NumPy backends](figures/stack-light.svg#only-light)
 ![The layers of Structax between applications and the JAX, PyTorch and NumPy backends](figures/stack-dark.svg#only-dark)
 
-| Layer | Role |
-|---|---|
-| [Operators and queries](guide/operators-and-queries.md) | Build a matrix from diagonal, low-rank, Kronecker, block-tridiagonal, sparse, Toeplitz and other parts, and state the quantities you need |
-| [Query planner](guide/planning-and-limits.md) | Choose algebraic rules for all queries together and share factors between them |
-| [Exact derivatives](guide/derivatives.md) | Differentiate the mathematical query in JAX and PyTorch, reusing its factors |
-| [Safety and verification](concepts/contracts.md) | Bound formed matrices with `stx.Limits`, check solves with `verify_residuals`, and optionally bound errors with `stx.certify` or check NumPy plans in Lean 4 |
+You build a matrix from its parts and state the quantities you need. The planner chooses
+algebraic rules for all of them together, shares the factors, and runs the program on the
+arrays of your framework. Derivatives are those of the mathematical query and reuse the
+same factors.
 
 Structax suits matrices that are too large to form and whose structure is known. For a
 small or unstructured matrix, `jnp.linalg` or `numpy.linalg` is usually sufficient.
@@ -128,52 +126,34 @@ reproduction commands.
 
 ## Guarantees
 
-A query with no plan within `stx.Limits` raises `stx.PlanningError` before any
-computation, so Structax never forms a larger dense matrix silently, and it adds no jitter
-or truncation. Direct square solves check their backward error by default
-(`verify_residuals=True`), and every result has an explicit status. Backward error alone
-does not bound the forward error; [`stx.certify`](reference/certification.md)
-checks a returned solve or action with exact dyadic or vectorized floating-point error
-bounds. Optional experimental Lean 4 checkers verify supported NumPy plans, and ordinary
-execution needs no Lean. See
-[contracts](concepts/contracts.md),
-[residual checks](guide/results-and-failures.md#what-a-solve-checks)
-and [Lean proofs](concepts/lean-proofs.md).
+- Structax raises `stx.PlanningError` before any computation if no plan fits within
+  `stx.Limits`. It never forms a larger dense matrix silently.
+- It adds no jitter and no truncation. Every result has an explicit status, and direct
+  square solves [check their residual](guide/results-and-failures.md#what-a-solve-checks)
+  by default.
+- A small residual does not bound the error of the answer.
+  [`stx.certify`](reference/certification.md) computes such a bound for a returned solve
+  or action, and needs no Lean installation.
 
-## Ecosystem
-
-| Use with | Support |
-|---|---|
-| JAX, Flax, Equinox | `jit`, `vmap`, `jvp` and `grad`; on NVIDIA GPUs, `pip install "jax[cuda12]" structax` |
-| PyTorch, NumPy, SciPy, Lineax | Autograd and `torch.compile`, eager NumPy, SciPy sparse matrices and Lineax operators; see [frameworks and backends](guide/frameworks-and-backends.md) |
-| Domain modules | [Distributions](guide/distributions.md), [state space and control](guide/state-space-and-control.md), [curvature](guide/curvature.md) and [implicit differentiation](guide/derivatives.md) |
+The [contracts](concepts/contracts.md) state these guarantees in full. Experimental
+[Lean 4 checkers](concepts/lean-proofs.md) verify supported NumPy plans.
 
 ## Documentation
 
-- [Get started](getting-started.md): the terms of a Gaussian likelihood for three
-  structured covariance matrices, their derivatives, and the plan Structax chose.
-- [Examples](examples/index.md): Gaussian processes, Kalman smoothing, PDEs, graphs and
-  second-order training.
-- [Operators and queries](guide/operators-and-queries.md) and
-  [tensors and networks](guide/tensors-and-networks.md): the builders, queries and
-  contractions.
-- [Planning and limits](guide/planning-and-limits.md): `plan.explain()`,
-  `plan.cost()`, `plan.diagram()`, `plan.program()` and the limits on formed matrices
-  and work.
-- [Derivatives](guide/derivatives.md) and
-  [results and failures](guide/results-and-failures.md): derivative plans, statuses and
-  the residual checks.
-- [Distributions](guide/distributions.md) and
-  [state space and control](guide/state-space-and-control.md): Gaussian and Student-t
-  models, state-space models and Riccati equations.
-- [Frameworks and backends](guide/frameworks-and-backends.md) and
-  [benchmarks](guide/benchmarks.md): the JAX, PyTorch and NumPy integrations, and the
-  timings with their provenance.
-- [Contracts](concepts/contracts.md), [how it works](concepts/how-it-works.md) and
-  [Lean proofs](concepts/lean-proofs.md): the guarantees, the planner, and the
-  experimental Lean 4 verification of supported programs.
-- [API reference](reference/index.md): the public names, page by page.
-- [llms.txt](llms.txt): a plain-text summary of this version for coding agents.
+| To | Read |
+|---|---|
+| Solve a first problem | [Get started](getting-started.md), then the [examples](examples/index.md) |
+| Describe a matrix or a tensor | [Operators and queries](guide/operators-and-queries.md), [tensors and networks](guide/tensors-and-networks.md) |
+| See or limit what a plan does | [Planning and limits](guide/planning-and-limits.md) |
+| Differentiate a query | [Derivatives](guide/derivatives.md) |
+| Act on a failed solve | [Results and failures](guide/results-and-failures.md) |
+| Stream data, slide a window or refit a sparse model | [Updating factors](guide/updating-factors.md) |
+| Model Gaussians, time series or control problems | [Distributions](guide/distributions.md), [state space and control](guide/state-space-and-control.md), [curvature](guide/curvature.md) |
+| Use PyTorch, NumPy, SciPy, Flax, Equinox, Lineax or a GPU | [Frameworks and backends](guide/frameworks-and-backends.md) |
+| Compare timings | [Benchmarks](guide/benchmarks.md) |
+| Understand the design | [How it works](concepts/how-it-works.md), [numerical accuracy](concepts/numerical-accuracy.md) |
+| Look up a name | [API reference](reference/index.md) |
+| Upgrade | [Migration guide](guide/migration.md) |
 
-Structax is pre-1.0, and APIs may change between minor versions; see the
-[migration guide](guide/migration.md).
+Coding agents can read [llms.txt](llms.txt), a plain-text summary of this version.
+Structax is pre-1.0, and APIs may change between minor versions.

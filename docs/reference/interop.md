@@ -247,7 +247,7 @@ on the inputs and returned values.
 Budgets derive evidence for composite matrices from that of their parts, and enclose the
 errors of a returned solution. They evaluate theorems of the Lean library in exact
 arithmetic without running Lean or checking a program. See
-[evidence for composite matrices](../concepts/lean-proofs.md#evidence-for-composite-matrices).
+[evidence for composite matrices](../concepts/lean-verification.md#evidence-for-composite-matrices).
 `check` evaluates the same rules for a tensor contraction and a structured solve of it,
 and `run.bounds` then holds an `Enclosure` or a `SolveErrors` for each column.
 
@@ -260,7 +260,7 @@ and `run.bounds` then holds an `Enclosure` or a `SolveErrors` for each column.
 
 Dyadic certificates check bounds in integer arithmetic on the bits of stored arrays. Lean
 proves the checks sound, and its kernel can evaluate a small instance again. See
-[checks on the stored bits](../concepts/lean-proofs.md#checks-on-the-stored-bits).
+[checks on the stored bits](../concepts/lean-verification.md#checks-on-the-stored-bits).
 
 | Symbol | Role |
 |---|---|
