@@ -1,15 +1,17 @@
 """Running a program on a backend."""
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 
-from ..backends import Backend, snapshot
+from ..backends import Backend, capturing_graph, snapshot
 from ..backends.batching import column_call
-from ..backends.table import describe_target
+from ..backends.table import KernelTable, describe_target
 from ..errors import Unsupported
-from ..kernels.declare import routine
+from ..kernels.declare import KernelRef, routine
+from ..kernels.library import current_binding
 from .program import Instruction, Output, Program, Region, Value, instructions
 
 Array = Any
@@ -175,7 +177,8 @@ def run(
         for slot, array in values.items():
             if isinstance(array, (np.ndarray, np.generic)):
                 values[slot] = backend.bind_host_input(array, slot.dtype)
-        _execute(schedule.body, values, backend, schedule.releases, observe)
+        steps = _bound_steps(schedule, backend)
+        _execute(schedule.body, values, backend, schedule.releases, observe, steps)
         return values
 
     independent = program.independent
@@ -203,7 +206,69 @@ def run(
     return tuple(record.map(values.__getitem__) for record in program.results)
 
 
-def _execute(body, values, backend, releases, observe=None):
+@dataclass(frozen=True, slots=True)
+class _Step:
+    """An instruction's kernel and options, resolved against one library binding.
+
+    `binding` is what resolved the kernel, or None for a native routine.
+    """
+
+    kernel: Callable
+    options: dict[str, Any]
+    binding: Any
+    name: str
+    regions: bool
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class _BoundSteps:
+    """The steps of one program or region for the binding and table they came from.
+
+    The schedule owns its latest instance, so the steps live no longer than the
+    program and a change of library replaces them.
+    """
+
+    table: KernelTable
+    active: Any
+    steps: tuple[_Step | None, ...]
+
+    def __deepcopy__(self, memo):
+        return None
+
+    def __reduce__(self):
+        return type(None), ()
+
+
+def _bound_steps(schedule: Program | Region, backend: Backend) -> tuple[_Step | None, ...] | None:
+    """Resolve a schedule's kernels once per active library binding and native table.
+
+    A plain kernel name resolves through the active binding, so the program and the
+    backend alone do not identify a step. Graph capture resolves each instruction as
+    it is traced. So does a backend whose table can still change.
+    """
+    table = backend.kernels
+    if not isinstance(table, KernelTable) or backend.is_compiling() or capturing_graph():
+        return None
+    active = current_binding()
+    bound = schedule.__dict__.get("_bound")
+    if bound is None or bound.table is not table or bound.active is not active:
+        steps = tuple(_bind_step(ins, backend, active) for ins in schedule.body)
+        bound = _BoundSteps(table, active, steps)
+        object.__setattr__(schedule, "_bound", bound)
+    return bound.steps
+
+
+def _bind_step(ins: Instruction, backend: Backend, active) -> _Step | None:
+    op = ins.op
+    binding = getattr(op, "binding", None) or active
+    if binding is None and isinstance(op, KernelRef) and op.library is not None:
+        # Binding this library checks all of its captures, so bind it on every call.
+        return None
+    regions = any(isinstance(v, Region) for v in ins.inputs)
+    return _Step(routine(backend, op), dict(ins.static), binding, str(op), regions)
+
+
+def _execute(body, values, backend, releases, observe=None, steps=None):
     def function(region):
         captures = {v: values[v] for v in region.captures}
         if backend.is_compiling():
@@ -213,7 +278,8 @@ def _execute(body, values, backend, releases, observe=None):
 
         def call(*args):
             local = {**captures, **dict(zip(region.params, args, strict=True))}
-            _execute(region.body, local, backend, region.releases)
+            steps = _bound_steps(region, backend)
+            _execute(region.body, local, backend, region.releases, None, steps)
             values = tuple(local[v] for v in region.results)
             return (values[0] if len(values) == 1 else values), local[region.status]
 
@@ -229,10 +295,24 @@ def _execute(body, values, backend, releases, observe=None):
         call.empty_mapped = empty_mapped
         return call
 
-    for ins, release in zip(body, releases, strict=True):
-        operands = tuple(function(v) if isinstance(v, Region) else values[v] for v in ins.inputs)
-        result = routine(backend, ins.op)(*operands, **dict(ins.static))
-        values.update(zip(ins.outputs, _leaves(result), strict=True))
+    for i, (ins, release) in enumerate(zip(body, releases, strict=True)):
+        step = None if steps is None else steps[i]
+        if step is None:
+            kernel, options, regions = routine(backend, ins.op), dict(ins.static), True
+        else:
+            # A cached kernel runs only while its binding and captures are current.
+            if step.binding is not None:
+                step.binding.check_current(step.name)
+            kernel, options, regions = step.kernel, step.options, step.regions
+        if regions:
+            operands = [function(v) if isinstance(v, Region) else values[v] for v in ins.inputs]
+        else:
+            operands = [values[v] for v in ins.inputs]
+        result = kernel(*operands, **options)
+        if len(ins.outputs) == 1 and not isinstance(result, tuple):
+            values[ins.outputs[0]] = result
+        else:
+            values.update(zip(ins.outputs, _leaves(result), strict=True))
         if observe is not None:
             observe(ins, result)
         del operands, result

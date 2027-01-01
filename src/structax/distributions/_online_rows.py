@@ -11,7 +11,7 @@ import numpy as np
 
 from .. import kernels as k
 from .._domain import stop_gradient
-from ..backends import array_dtype, backend_of, canonical_dtype
+from ..backends import backend_of, canonical_dtype
 from ..kernels.safe_math import Gate, weighted_norm_sq
 from ..operators import Dense, Diagonal, Identity, Operator, Product, Selection
 from ..operators.helpers import checked_index_data
@@ -21,6 +21,7 @@ from ._online_noise import (
     _any_subnormal,
     _cast,
     _diagonal_values,
+    _exact_nonzero,
     _is_subnormal,
     _rows,
     _scalar_pair3,
@@ -213,165 +214,182 @@ def guard_band_weights(factor: Any, rhs: Any, weight: Any, keep: Any) -> tuple[A
     return guard(factor, rhs, weight, keep)
 
 
-def _potter_underflow_ok(
-    root: Any,
-    row_det: Any,
-    u_det: Any,
-    column: Any,
-    mean: Any,
-    innovation: Any,
-    w_det: Any,
-    gain: Any,
-    u_max: Any,
-    rescale: Any,
-    w_exp: Any = None,
-    *,
-    xp: Any = None,
-    real_dtype: Any = None,
-    row_complex: bool | None = None,
-    w_complex: bool | None = None,
-) -> Any:
-    """Cold check for dense Potter when u/column has tiny entries or inputs are subnormal."""
-    if xp is None:
-        xp = backend_of(root)
-    ops = xp.kernels
-    stop = xp.stop_gradient
-    if real_dtype is None:
-        real_dtype = canonical_dtype(ops["real"](u_det))
-    if row_complex is None:
-        row_complex = array_dtype(row_det).kind == "c"
-    if w_complex is None:
-        w_complex = array_dtype(w_det).kind == "c"
-    info = np.finfo(real_dtype)
-    eps = float(info.eps)
-    tiny = float(info.tiny)
-    fmax = float(info.max)
-    scale = float(2.0 ** ((-info.minexp) // 2))
+@dataclass(frozen=True)
+class _RowUpdate:
+    """Detached values of one Potter update, as its underflow checks read them."""
 
-    where = ops["where"]
-    maximum = ops["maximum"]
-    comp_abs = ops["component_abs"]
-    all_fn = ops["all"]
-    max_fn = ops["max"]
-    isfinite = ops["isfinite"]
-    is_zero = ops["is_zero"]
-    any_subnormal = ops["any_subnormal"]
-    real = ops["real"]
-    imag = ops["imag"]
-    abs_fn = ops["abs"]
-    ldexp = ops["ldexp"]
-    matmul = ops["matmul"]
+    xp: Any
+    root: Any
+    row: Any
+    row_subnormal: Any
+    u_mag: Any
+    u_max: Any
+    rescale: Any
+    col_mag: Any
+    mean_mag: Any
+    innov_mag: Any
+    weight: Any
+    weight_exp: Any | None
+    weight_subnormal: Any
+    alpha2: Any
 
-    u_mag = comp_abs(u_det)
-    row_mag = comp_abs(row_det)
-    zero_s = ops["zeros"](like=u_mag, shape=(), dtype=real_dtype)
-    fmax_s = ops["ones"](like=u_mag, shape=(), dtype=real_dtype) * fmax
+    @property
+    def info(self) -> Any:
+        return np.finfo(canonical_dtype(self.u_mag))
 
-    innov_mag = comp_abs(stop(innovation))
-    innov_max = innov_mag if innov_mag.ndim == 0 else max_fn(innov_mag)
-    w_nz = (~is_zero(real(w_det)) | ~is_zero(imag(w_det))) if w_complex else ~is_zero(w_det)
-    active_obs = w_nz & (innov_max > 0)
-    alpha2_det = 1 + stop(gain)
-    col_mag = comp_abs(stop(column))
-    col_max = max_fn(col_mag)
-    mean_old_mag = comp_abs(stop(mean))
+    def scalar(self, value: float) -> Any:
+        """A constant array, which unlike a literal keeps its dtype in every product."""
+        return self.xp.kernels["ones"](like=self.u_mag, shape=(), dtype=self.u_mag.dtype) * value
 
-    # Any normal product a * b < tiny requires both a < 1 and b < 1, so scaling
-    # [tiny, 1) entries by scale = 2^(-minexp/2) gives (1/tiny) * |S|@|u| and
-    # (1/tiny) * |row|@|S| without underflow or overflow down to tiny².
-    s_abs = comp_abs(stop(root))
-    s_row_max = max_fn(s_abs, axis=1)
-    s_max = max_fn(s_row_max)
-    coord_scale = maximum(mean_old_mag, _rows(s_row_max, mean_old_mag))
 
-    # Per-channel bound on tiny * (w * |innov| / alpha²) without overflow or FTZ literals.
-    g_hi = maximum(w_det, innov_mag)
-    g_lo = where(w_det >= innov_mag, innov_mag, w_det)
-    tiny_g = ((tiny * g_hi) / alpha2_det) * g_lo
-    if w_exp is not None:
-        tiny_g = ldexp(tiny_g, w_exp)
-    tiny_g_fin = isfinite(tiny_g)
-    tiny_g_safe = where(tiny_g_fin, tiny_g, fmax_s)
-    sub_g = 0.5 * tiny_g
+def _flushed_step(update: _RowUpdate) -> Any:
+    """Bound tiny * w |innovation| / alpha² per channel.
 
-    mean_ch_max = max_fn(mean_old_mag, axis=0)
-    col_true_max = where(rescale, where(rescale, col_max, 0) * where(rescale, u_max, 0), col_max)
-    if w_exp is not None:
-        tiny_s = ops["ones"](like=u_mag, shape=(), dtype=real_dtype) * tiny
-        col_hi = col_true_max >= ldexp(tiny_s, -w_exp)
-        col_est = where(col_hi, ldexp(col_true_max, w_exp), col_true_max)
-        step_est_ch = (col_est * (w_det / alpha2_det)) * innov_mag
-        step_est_ch = where(col_hi, step_est_ch, ldexp(step_est_ch, w_exp))
+    This is how far the mean moves for a product just below the smallest normal
+    number. The order of the factors avoids overflow and flushed literals.
+    """
+    ops, w, innov = update.xp.kernels, update.weight, update.innov_mag
+    high = ops["maximum"](w, innov)
+    low = ops["where"](w >= innov, innov, w)
+    step = ((float(update.info.tiny) * high) / update.alpha2) * low
+    return step if update.weight_exp is None else ops["ldexp"](step, update.weight_exp)
+
+
+def _potter_underflow_risk(update: _RowUpdate, step: Any) -> Any:
+    """Whether `_potter_underflow_ok` could fail, from one reduction of the root.
+
+    An entry of u or the column below `tiny` is either a true zero or lost at most
+    n products, each below `tiny`. `_potter_underflow_ok` rejects a loss only when
+    it moves some mean by eps times the largest entry in that row of the root.
+    A lost entry of u moves row i by at most n² step max|S[i]|. A lost entry of the
+    column moves it by at most n step. The factor of 2 covers rounding.
+    """
+    ops = update.xp.kernels
+    all_fn, max_fn = ops["all"], ops["max"]
+    eps, tiny = float(update.info.eps), float(update.info.tiny)
+    n = update.u_mag.shape[0]
+    # Negated comparisons count a nonfinite bound as a risk.
+    u_risk = ~all_fn(update.u_mag >= tiny) & ~all_fn(2.0 * n * n * step < eps)
+    peak = step if step.ndim == 0 else max_fn(step)
+    lost = 2.0 * n * peak
+    row_peak = max_fn(ops["component_abs"](update.root), axis=1)
+    settled = (update.col_mag >= tiny) | (row_peak < tiny) | (eps * row_peak > lost)
+    column_risk = ~update.rescale & ~(lost < tiny) & ~all_fn(settled)
+    rescaled_risk = update.rescale & (max_fn(update.col_mag) < tiny)
+    return update.row_subnormal | update.weight_subnormal | u_risk | column_risk | rescaled_risk
+
+
+def _step_scales(update: _RowUpdate) -> tuple[Any, Any, Any]:
+    """The largest root entry, column entry before rescaling, and mean or root per channel."""
+    ops = update.xp.kernels
+    where, maximum, max_fn = ops["where"], ops["maximum"], ops["max"]
+    rescale, innov = update.rescale, update.innov_mag
+    s_max = max_fn(max_fn(ops["component_abs"](update.root), axis=1))
+    col_max = max_fn(update.col_mag)
+    col_true_max = where(
+        rescale, where(rescale, col_max, 0) * where(rescale, update.u_max, 0), col_max
+    )
+    ratio = update.weight / update.alpha2
+    if update.weight_exp is None:
+        moved = (col_true_max * ratio) * innov
     else:
-        step_est_ch = (col_true_max * (w_det / alpha2_det)) * innov_mag
-    global_scale = maximum(
-        maximum(mean_ch_max, where(isfinite(step_est_ch), step_est_ch, 0)),
-        s_max,
-    )
-    row_has_sub = (
-        (any_subnormal(real(row_det)) | any_subnormal(imag(row_det)))
-        if row_complex
-        else any_subnormal(row_det)
-    )
-    sub_row_est = (sub_g * s_max) * s_max
-    sub_row_lost = row_has_sub & ~all_fn(
-        ~((sub_row_est >= tiny) & (sub_row_est >= eps * global_scale))
-    )
-    if w_complex:
-        wr, wi = real(w_det), imag(w_det)
-        w_is_sub = (~is_zero(wr) & (abs_fn(wr) < tiny)) | (~is_zero(wi) & (abs_fn(wi) < tiny))
-    else:
-        w_is_sub = ~is_zero(w_det) & (abs_fn(w_det) < tiny)
-    sub_w_est = 0.5 * (((tiny * innov_mag) / alpha2_det) * col_true_max)
-    sub_w_lost = (
-        w_is_sub & (u_max > 0) & ~all_fn(~((sub_w_est >= tiny) & (sub_w_est >= eps * global_scale)))
+        w_exp, ldexp = update.weight_exp, ops["ldexp"]
+        high = col_true_max >= ldexp(update.scalar(float(update.info.tiny)), -w_exp)
+        moved = (where(high, ldexp(col_true_max, w_exp), col_true_max) * ratio) * innov
+        moved = where(high, moved, ldexp(moved, w_exp))
+    moved = where(ops["isfinite"](moved), moved, 0)
+    global_scale = maximum(maximum(max_fn(update.mean_mag, axis=0), moved), s_max)
+    return s_max, col_true_max, global_scale
+
+
+def _whole_column_lost(update: _RowUpdate, step: Any) -> Any:
+    """Whether a loss that scales the whole column would move a mean noticeably.
+
+    The causes are a flushed subnormal row entry, a flushed subnormal weight, and a
+    column that vanished although u was rescaled first.
+    """
+    all_fn = update.xp.kernels["all"]
+    eps, tiny = float(update.info.eps), float(update.info.tiny)
+    s_max, col_true_max, global_scale = _step_scales(update)
+
+    def matters(moved: Any) -> Any:
+        return ~all_fn(~((moved >= tiny) & (moved >= eps * global_scale)))
+
+    from_row = ((0.5 * step) * s_max) * s_max
+    from_weight = 0.5 * (((tiny * update.innov_mag) / update.alpha2) * col_true_max)
+    rescaled = update.rescale & (update.xp.kernels["max"](update.col_mag) < tiny) & matters(step)
+    return (
+        (update.row_subnormal & matters(from_row))
+        | (update.weight_subnormal & (update.u_max > 0) & matters(from_weight))
+        | rescaled
     )
 
-    s_up = where((s_abs >= tiny) & (s_abs < 1), s_abs, 0) * scale
-    row_norm_abs = where(row_mag >= tiny, row_mag, 0)
-    row_up = where((row_mag >= tiny) & (row_mag < 1), row_mag, 0) * scale
-    u_norm_abs = where(u_mag >= tiny, u_mag, 0)
-    u_up = where((u_mag >= tiny) & (u_mag < 1), u_mag, 0) * scale
 
-    abs_u = matmul(row_norm_abs, s_abs)
-    abs_u_up = matmul(row_up, s_up)
-    u_flushed_up = where((u_mag < tiny) & (abs_u < tiny), abs_u_up, 0)
-    u_peak = max_fn(u_flushed_up)
-    u_pos = u_peak > 0
-    u_unit = where(u_pos, u_flushed_up / where(u_pos, u_peak, 1), 0)
+def _flushed_product_lost(update: _RowUpdate, step: Any) -> Any:
+    """Whether products flushed in u = Sᴴ hᴴ or S u would move a mean noticeably.
 
-    abs_col_and_u = matmul(s_abs, ops["stack"](u_norm_abs, u_unit, axis=1))
-    abs_col = abs_col_and_u[:, 0]
-    u_lost_unit = abs_col_and_u[:, 1]
-    u_peak_g = where(
-        tiny_g_fin,
-        u_peak * tiny_g_safe,
-        where(u_pos, fmax_s, zero_s),
-    )
-    u_peak_g = where(isfinite(u_peak_g), u_peak_g, fmax_s)
-    u_lost_mean = _rows(u_lost_unit, mean_old_mag) * u_peak_g
+    Any normal product a * b < tiny requires a < 1 and b < 1. Scaling entries in
+    [tiny, 1) by 2^(-minexp / 2) gives |S| @ |u| / tiny and |row| @ |S| / tiny
+    without underflow or overflow down to tiny².
+    """
+    ops = update.xp.kernels
+    where, maximum, all_fn, max_fn = ops["where"], ops["maximum"], ops["all"], ops["max"]
+    isfinite, matmul = ops["isfinite"], ops["matmul"]
+    info = update.info
+    eps, tiny = float(info.eps), float(info.tiny)
+    raised = float(2.0 ** ((-info.minexp) // 2))
+    largest = update.scalar(float(info.max))
+    u_mag, col_mag, mean_mag = update.u_mag, update.col_mag, update.mean_mag
 
-    abs_col_up = matmul(s_up, u_up)
-    col_lost_mean = where(
-        tiny_g_fin,
-        _rows(abs_col_up, mean_old_mag) * tiny_g_safe,
-        where(_rows(abs_col_up, mean_old_mag) > 0, fmax_s, zero_s),
-    )
+    def raise_small(x: Any) -> Any:
+        return where((x >= tiny) & (x < 1), x, 0) * raised
 
-    col_flushed = ~rescale & ~all_fn(
-        ~(
-            _rows((col_mag < tiny) & (abs_col < tiny), mean_old_mag)
-            & (col_lost_mean >= tiny)
-            & (col_lost_mean >= eps * coord_scale)
-        )
-    )
-    u_flushed = ~all_fn(~((u_lost_mean >= tiny) & (u_lost_mean >= eps * coord_scale)))
-    rescaled_flushed = (
-        rescale & (col_max < tiny) & ~all_fn(~((tiny_g >= tiny) & (tiny_g >= eps * global_scale)))
-    )
-    return ~active_obs | (
-        ~sub_row_lost & ~sub_w_lost & ~col_flushed & ~u_flushed & ~rescaled_flushed
-    )
+    s_abs, row_mag = ops["component_abs"](update.root), ops["component_abs"](update.row)
+    s_up = raise_small(s_abs)
+    coord_scale = maximum(mean_mag, _rows(max_fn(s_abs, axis=1), mean_mag))
+    step_finite = isfinite(step)
+    step_safe = where(step_finite, step, largest)
+
+    def matters(moved: Any) -> Any:
+        return (moved >= tiny) & (moved >= eps * coord_scale)
+
+    # Entries of u that lost all their products, relative to the largest loss.
+    exact_u = matmul(where(row_mag >= tiny, row_mag, 0), s_abs)
+    u_lost = where((u_mag < tiny) & (exact_u < tiny), matmul(raise_small(row_mag), s_up), 0)
+    u_peak = max_fn(u_lost)
+    u_any = u_peak > 0
+    u_unit = where(u_any, u_lost / where(u_any, u_peak, 1), 0)
+    images = matmul(s_abs, ops["stack"](where(u_mag >= tiny, u_mag, 0), u_unit, axis=1))
+    exact_column, u_image = images[:, 0], images[:, 1]
+    none = ops["zeros"](like=u_mag, shape=(), dtype=u_mag.dtype)
+    peak_step = where(step_finite, u_peak * step_safe, where(u_any, largest, none))
+    peak_step = where(isfinite(peak_step), peak_step, largest)
+    u_flushed = ~all_fn(~matters(_rows(u_image, mean_mag) * peak_step))
+
+    column_lost = _rows(matmul(s_up, raise_small(u_mag)), mean_mag)
+    column_moved = where(step_finite, column_lost * step_safe, where(column_lost > 0, largest, 0))
+    flushed = _rows((col_mag < tiny) & (exact_column < tiny), mean_mag)
+    return u_flushed | (~update.rescale & ~all_fn(~(flushed & matters(column_moved))))
+
+
+def _potter_underflow_ok(update: _RowUpdate, step: Any) -> Any:
+    """Whether every underflow in a dense Potter update leaves the mean accurate.
+
+    This costs three products with the root. `_potter_underflow_risk` decides when it runs.
+    """
+    innov = update.innov_mag
+    innov_max = innov if innov.ndim == 0 else update.xp.kernels["max"](innov)
+    observed = _exact_nonzero(update.weight) & (innov_max > 0)
+    return ~observed | (~_whole_column_lost(update, step) & ~_flushed_product_lost(update, step))
+
+
+def _holds_if(xp: Any, needed: Any, check: Callable[[], Any]) -> Any:
+    """Evaluate a scalar check where it is needed, and accept elsewhere."""
+    accepted = k.ones((), dtype=np.bool_, like=needed)
+    if xp.is_concrete(needed):
+        # Eager JAX would compile a conditional again for each new closure.
+        return check() if needed else accepted
+    return xp.cond(needed, check, lambda: accepted)
 
 
 def potter_row(
@@ -417,7 +435,7 @@ def potter_row(
 
     # Rescale u only when it is tiny relative to row (small S), so that a normal
     # update multiplies the stored root by u itself.
-    u_det, row_det = stop_gradient(u), stop_gradient(row)
+    row_det = stop_gradient(row)
     u_mag = k.where(admissible, k.component_abs(image_det), 0)
     if prod(row.shape):
         u_max, row_max = k.max(u_mag), k.max(k.component_abs(row_det))
@@ -471,46 +489,36 @@ def potter_row(
         scaled = k.ldexp(scaled, half_exp)
     root_new = root - scaled[:, None] * k.conj(u_w)[None, :]
 
-    # Cold O(n²) flush/subnormal check runs only when some entry is < tiny or subnormal
-    # and is decoupled from the root/mean updates (which remain finite on underflow).
+    # Entries below `tiny` and subnormal inputs may hide an underflow. The checks are
+    # decoupled from the root and mean updates, which remain finite on underflow.
     if prod(row.shape) and prod(mean.shape):
         col_mag = k.component_abs(stop_gradient(column))
-        need_check = gate.ok & (
-            ~k.all((col_mag >= tiny) & (u_mag >= tiny))
-            | _any_subnormal(row_det)
-            | _is_subnormal(w_det)
-        )
-
+        row_subnormal, weight_subnormal = _any_subnormal(row_det), _is_subnormal(w_det)
+        small = ~k.all((col_mag >= tiny) & (u_mag >= tiny))
+        suspect = gate.ok & (small | row_subnormal | weight_subnormal)
         xp = backend_of(root)
-        u_real_dtype = canonical_dtype(k.real(u_det))
-        row_complex = array_dtype(row_det).kind == "c"
-        w_complex = array_dtype(w_det).kind == "c"
-
-        def check_underflow() -> Any:
-            return _potter_underflow_ok(
-                root,
-                row_det,
-                u_det,
-                column,
-                mean,
-                innovation,
-                w_det,
-                gain,
-                u_max,
-                rescale,
-                w_exp,
+        if not xp.is_concrete(suspect) or suspect:
+            update = _RowUpdate(
                 xp=xp,
-                real_dtype=u_real_dtype,
-                row_complex=row_complex,
-                w_complex=w_complex,
+                root=stop_gradient(root),
+                row=row_det,
+                row_subnormal=row_subnormal,
+                u_mag=u_mag,
+                u_max=u_max,
+                rescale=rescale,
+                col_mag=col_mag,
+                mean_mag=k.component_abs(stop_gradient(mean)),
+                innov_mag=k.component_abs(stop_gradient(innovation)),
+                weight=w_det,
+                weight_exp=w_exp,
+                weight_subnormal=weight_subnormal,
+                alpha2=1 + stop_gradient(gain),
             )
-
-        if not xp.is_concrete(need_check):
-            skipped = k.ones((), dtype=np.bool_, like=gate.ok)
-            gate = gate.require(xp.cond(need_check, check_underflow, lambda: skipped))
-        elif need_check:
-            # Eager JAX would compile a conditional again for each new closure.
-            gate = gate.require(check_underflow())
+            step = _flushed_step(update)
+            # A traced risk implies `suspect`. One conditional on it is cheaper on a
+            # GPU than two, since each waits for its predicate on the host.
+            at_risk = gate.ok & _potter_underflow_risk(update, step)
+            gate = gate.require(_holds_if(xp, at_risk, lambda: _potter_underflow_ok(update, step)))
 
     return root_new, mean_new, gate.status
 
