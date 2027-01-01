@@ -153,19 +153,14 @@ def _check_limits(
 
 
 def _check_hermitian_eager(
-    values: Any,
-    finite: Any,
+    padded: Any,
     lower_slots: tuple[int, ...],
     upper_slots: tuple[int, ...],
     diag_i_slots: tuple[int, ...],
     diag_j_slots: tuple[int, ...],
     n: int,
     dtype: np.dtype[Any],
-) -> Any:
-    safe_values = k.where(k.isfinite(values), values, 0)
-    padded = k.concatenate((safe_values, k.zeros((1,), dtype=dtype, like=safe_values)))
-    if not lower_slots:
-        return padded, finite
+) -> tuple[Any, Any]:
     lower = k.gather(padded, _indices(lower_slots, padded))
     upper = k.gather(padded, _indices(upper_slots, padded))
     diag_i = k.gather(padded, _indices(diag_i_slots, padded))
@@ -176,12 +171,8 @@ def _check_hermitian_eager(
     diag_scale = k.mul(k.sqrt(k.abs(diag_i)), k.sqrt(k.abs(diag_j)))
     local_scale = k.maximum(pair_scale, diag_scale)
     error = k.abs(k.sub(k.mul(lower, 0.5), k.mul(k.conj(upper), 0.5)))
-    holds = (
-        finite
-        & k.all(k.isfinite(local_scale))
-        & k.all(error <= k.mul(0.5 * structure_tolerance(n, dtype), local_scale))
-    )
-    return padded, holds
+    holds = k.all(error <= k.mul(0.5 * structure_tolerance(n, dtype), local_scale))
+    return k.all(k.isfinite(local_scale)), holds
 
 
 @dataclass(frozen=True)
@@ -380,13 +371,13 @@ class SparseFactorClosure:
         )
 
         finite = k.all(k.isfinite(values))
+        safe_values = k.where(finite, values, 0)
+        padded = k.concatenate((safe_values, k.zeros((1,), dtype=dtype, like=safe_values)))
         zero_status = k.zeros((), dtype=np.int32, like=values)
-        code = k.where(finite, zero_status, int(Status.UNRESOLVED))
 
         if self.kind in ("cholesky", "ldlt"):
-            padded, hermitian_holds = _check_hermitian_eager(
-                values,
-                finite,
+            finite_scale, hermitian_holds = _check_hermitian_eager(
+                padded,
                 self._herm_lower_slots,
                 self._herm_upper_slots,
                 self._herm_diag_i_slots,
@@ -394,7 +385,9 @@ class SparseFactorClosure:
                 n,
                 dtype,
             )
-            code = k.maximum(code, k.where(hermitian_holds, 0, int(Status.VIOLATED)))
+            # A failed comparison or pivot cannot refute a promise on unresolved data.
+            resolved = finite & finite_scale
+            padded = k.where(resolved & hermitian_holds, padded, 0)
             initial = k.gather(padded, _indices(self._lower_slots, padded))
             empty = k.zeros((0,), dtype=dtype, like=values)
             entries, _, holds = _sparse_eliminate(
@@ -408,7 +401,9 @@ class SparseFactorClosure:
                 **options,
             )
             failure = int(Status.VIOLATED) if self.kind == "cholesky" else int(Status.UNRESOLVED)
-            code = k.maximum(code, k.where(holds, 0, failure))
+            code = k.where(holds, zero_status, failure)
+            code = k.where(hermitian_holds, code, int(Status.VIOLATED))
+            code = k.where(resolved, code, int(Status.UNRESOLVED))
             code = k.astype(code, dtype=np.int32)
             masked_entries = k.where(k.eq(code, 0), entries, float("nan"))
             lower_factor = SparseTriangular(
@@ -434,8 +429,6 @@ class SparseFactorClosure:
                 form = basis @ diag(pivots) @ basis.H
                 verified = (("A", hermitian),)
         else:
-            safe_values = k.where(k.isfinite(values), values, 0)
-            padded = k.concatenate((safe_values, k.zeros((1,), dtype=dtype, like=safe_values)))
             lower_in = k.gather(padded, _indices(self._lower_slots, padded))
             upper_in = k.gather(padded, _indices(self._upper_slots, padded))
             lower_out, upper_out, valid = _sparse_eliminate(
@@ -448,7 +441,7 @@ class SparseFactorClosure:
                 depth=self._depth,
                 **options,
             )
-            code = k.maximum(code, k.where(valid, 0, int(Status.UNRESOLVED)))
+            code = k.where(finite & valid, zero_status, int(Status.UNRESOLVED))
             code = k.astype(code, dtype=np.int32)
             ok = k.eq(code, 0)
             lower_factor = SparseTriangular(

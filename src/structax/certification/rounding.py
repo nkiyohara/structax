@@ -82,7 +82,7 @@ def _split(a):
 
 
 def _two_prod(a, b):
-    """Dekker split. Refuse overflow even in the splitter.
+    """Apply Dekker splitting only within its safe range.
 
     `Structax.ErrorBounds.FloatingPoint.twoProd` recombines the four pieces.
     If either factor lies outside [2^-450, 2^450] in magnitude, the
@@ -90,12 +90,12 @@ def _two_prod(a, b):
     single-product uncertainty for those entries instead of trusting a tail.
     """
     p = a * b
-    ah, al = _split(a)
-    bh, bl = _split(b)
-    tail = al * bl - (((p - ah * bh) - al * bh) - ah * bl)
     safe = (
         (abs(a) >= 2.0**-450) & (abs(a) <= 2.0**450) & (abs(b) >= 2.0**-450) & (abs(b) <= 2.0**450)
     )
+    ah, al = _split(np.where(safe, a, 0.0))
+    bh, bl = _split(np.where(safe, b, 0.0))
+    tail = al * bl - (((p - ah * bh) - al * bh) - ah * bl)
     radius = np.where(safe, 0.0, up(up(2 * _U * abs(p)) + _ETA))
     return p, np.where(safe, tail, 0.0), radius
 

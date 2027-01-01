@@ -243,3 +243,12 @@ def test_linear_nested_pytree_inputs_and_outputs():
     expected = jnp.array([2.0, 4.0, 9.0])
     np.testing.assert_array_equal(stx.compute(operator @ vector, errors="raise"), expected)
     np.testing.assert_array_equal(stx.compute(operator.H @ jnp.ones(3), errors="raise"), [2, 2, 3])
+
+
+def test_asarray_numpy_reference():
+    from structax.backends import by_name
+
+    result = by_name("jax").asarray([1, 2], like=np.array([0.0]), dtype=np.float32)
+    assert isinstance(result, jax.Array)
+    assert result.dtype == np.float32
+    np.testing.assert_array_equal(result, [1, 2])

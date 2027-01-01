@@ -177,10 +177,11 @@ def test_two_prod_safe_range():
 
     lo, hi = 2.0**-450, 2.0**450
     a = np.array([np.nextafter(lo, 0.0), lo, hi, np.nextafter(hi, np.inf)])
-    x = np.ones_like(a)
+    x = np.full_like(a, 1.1)
     for left, right in ((a, x), (x, a)):
-        _, _, radius = _two_prod(left, right)
+        p, tail, radius = _two_prod(left, right)
         np.testing.assert_array_equal(radius > 0, [True, False, False, True])
+        assert np.all(abs(_q(left) * _q(right) - _q(p) - _q(tail)) <= _q(radius))
 
 
 @pytest.mark.parametrize("mode", MODES)
@@ -212,8 +213,11 @@ def test_columns_and_overflow(backend, mode):
 def test_eft_intermediate_overflow():
     with stx.use_backend("numpy"):
         big = np.finfo(float).max / 2
-        # Finite product, but the split itself overflows.
+        # A finite product can use the fallback even if splitting would overflow.
         q = stx.dense(np.array([[big]])) @ np.array([0.5])
+        assert stx.certify(q, _result(np.array([big / 2])), mode="eft").certified
+        # Overflow in the product itself still prevents certification.
+        q = stx.dense(np.array([[big]])) @ np.array([4.0])
         assert not stx.certify(q, _result(np.array([big / 2])), mode="eft").certified
         # All products are finite. Adding two of them overflows.
         q = stx.dense(np.full((1, 2), 2.0**512)) @ np.full(2, 2.0**511)
@@ -501,3 +505,13 @@ def test_declared_positive_sparse_minor(mode):
             )
             q = a @ np.ones(2)
             assert stx.certify(q, _result(np.full(2, 1 + 2 * off)), mode=mode).certified is valid
+
+
+@pytest.mark.parametrize("a,b", [(2.0**998, 1.0), (1.4e300, 1e-300), (1e-300, 1.4e300)])
+def test_eft_large_finite_product(a, b):
+    with stx.use_backend("numpy"), np.errstate(over="raise", invalid="raise"):
+        query = stx.apply(stx.dense(np.array([[a]])), np.array([b]))
+        result = _result(np.array([a * b]))
+        report = stx.certify(query, result, mode="eft")
+        assert report.certified
+        _check(report.columns[0].residual, [Fraction(a) * Fraction(b) - Fraction(a * b)])
