@@ -1203,7 +1203,9 @@ def test_named_contract_mutation(mutation):
 )
 def test_new_helper_mutating_contract_is_rejected(helper):
     before = MOVE.replace("**TOL", "rtol=TOL['rtol']").replace('"x", CASES', '"x", argvalues=CASES')
-    healthy = before + """
+    healthy = (
+        before
+        + """
 def helper(CASES):
     CASES.pop()
     TOL = {}
@@ -1211,6 +1213,7 @@ def helper(CASES):
     other = {}
     other['rtol'] = 1.
 """
+    )
     assert not list(compare("a.py", before, healthy))
     assert any(f.blocking for f in compare("a.py", before, before + helper))
 
