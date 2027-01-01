@@ -79,6 +79,33 @@ class ResultGates:
     reported: Value
     mask: Value
 
+    def site_groups(self, graph: Graph, known: Collection[Value]) -> tuple[list[Value], ...]:
+        """Read the prior, guard, reported status and mask with the same scope checks."""
+        columns = _shape(self.reported)
+
+        def leaves(v: Value) -> list[Value]:
+            if _starts_ok(graph, v, columns):
+                return []
+            require(
+                _shape(v) in ((), columns)
+                and v.dtype == np.dtype("int32")
+                and v.per_column == (bool(v.shape) or v is self.final),
+                "status joins preserving the scalar or per-column status scope",
+            )
+            if v in known:
+                return [v]
+            ins = graph.defs.get(v)
+            if not columns and ins is not None and ins.op == "max":
+                (scalar,) = graph.read(v, "max", 1)
+                require(scalar is self.final, "a reduction of the final scalar test")
+                return leaves(scalar)
+            lhs, rhs = graph.read(v, "maximum", 2)
+            require(bool(v.shape) == bool(lhs.shape or rhs.shape), "column-preserving joins")
+            return leaves(lhs) + leaves(rhs)
+
+        ports = ((self.prior,), self.guarded.guards, (self.reported,), (self.mask,))
+        return tuple([s for v in port for s in leaves(v)] for port in ports)
+
     def wires(
         self, graph: Graph, sites: dict[str, Value], joined: Mapping[Value, Value] | None = None
     ) -> str:
@@ -95,35 +122,13 @@ class ResultGates:
             and set(partners.values()) <= labels.keys(),
             "distinct status observations",
         )
-        columns = _shape(self.reported)
 
-        def leaves(v: Value) -> list[Value]:
-            if _starts_ok(graph, v, columns):
-                return []
-            require(
-                _shape(v) in ((), columns)
-                and v.dtype == np.dtype("int32")
-                and v.per_column == (bool(v.shape) or v is self.final),
-                "status joins preserving the observation scope",
-            )
-            if v in labels or v in partners:
-                return [v]
-            ins = graph.defs.get(v)
-            if not columns and ins is not None and ins.op == "max":
-                (scalar,) = graph.read(v, "max", 1)
-                require(scalar is self.final, "a reduction of the final scalar test")
-                return leaves(scalar)
-            lhs, rhs = graph.read(v, "maximum", 2)
-            require(bool(v.shape) == bool(lhs.shape or rhs.shape), "column-preserving joins")
-            return leaves(lhs) + leaves(rhs)
-
-        def port(statuses: tuple[Value, ...]) -> str:
-            found = [s for v in statuses for s in leaves(v)]
+        def port(found: list[Value]) -> str:
             read_together(found, partners)
             return "[" + ", ".join("." + labels[s] for s in found if s in labels) + "]"
 
-        ports = ((self.prior,), self.guarded.guards, (self.reported,), (self.mask,))
-        return "⟨" + ",\n    ".join(map(port, ports)) + "⟩"
+        groups = self.site_groups(graph, labels.keys() | partners.keys())
+        return "⟨" + ",\n    ".join(map(port, groups)) + "⟩"
 
 
 def result_gates(graph: Graph, record: Output, shape: tuple[int, ...], dtype) -> ResultGates:
