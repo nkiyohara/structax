@@ -29,7 +29,7 @@ from structax.generic.identities import (
     multiply_kronecker,
     woodbury,
 )
-from structax.operators import Block, Dense, Inverse, Kronecker, Product, Sum
+from structax.operators import Block, BlockDiagonal, Dense, Inverse, Kronecker, Product, Sum
 from structax.queries import Apply, DiagonalEntries, Norm
 from structax.rules import Rules, reduction
 
@@ -764,6 +764,7 @@ def test_lean_rejects_block_elimination_with_the_wrong_schur_sign(lean_library, 
             if not isinstance(result, Product) or len(result.factors) != 3:
                 continue
             left, diagonal, right = result.factors
+            assert isinstance(diagonal, BlockDiagonal)
             pivot, schur = diagonal.blocks
             if isinstance(schur, Sum):
                 schur = replace(schur, weights=(1, 1))
@@ -932,6 +933,7 @@ def test_lean_rejects_an_incorrect_rewrite_under_an_inverse(lean_library, tmp_pa
         for result in factor_out_kronecker.body(a):
             if isinstance(result, Kronecker):
                 selection, combined = result.factors
+                assert isinstance(combined, Sum)
                 weights = (2 * combined.weights[0], combined.weights[1])
                 result = replace(result, factors=(selection, replace(combined, weights=weights)))
             yield result
@@ -2070,3 +2072,159 @@ def test_action_pullbacks_require_the_adjoint_pairing(name):
     tangent = "Structax.Derivatives.apply"
     with pytest.raises(ValueError, match="differential"):
         lean().Obligation(replace(rule, proof=tangent), tangent)
+
+
+@pytest.mark.parametrize("option", ["linter.unusedVariables", "warningAsError"])
+def test_checked_source_cannot_mute_a_diagnostic(tmp_path, option, monkeypatch):
+    from types import SimpleNamespace
+
+    from structax.interop.lean import _checked
+
+    monkeypatch.setattr(_checked, "_check", lambda *args: None)
+    with stx.use_backend("numpy"):
+        query = stx.solve(stx.diag(np.array([3.0])), np.ones((1, 1)))
+        checked = lean().check(stx.plan(query), lean_root=LEAN)
+    assert "set_option" not in checked.source
+    muted = checked.source + f"\nset_option {option} false\nexample : True := trivial\n"
+    with pytest.raises(ValueError, match="warning policy"):
+        check_lean(SimpleNamespace(source=muted), tmp_path / "Muted.lean")
+
+
+@pytest.mark.parametrize("reverse_facts", [False, True])
+def test_check_preserves_the_selected_fact_derivation(reverse_facts, monkeypatch):
+    facts = (
+        structural_facts.identity_is_positive_definite,
+        structural_facts.positive_semidefinite_congruence,
+        structural_facts.positive_definite_sum,
+    )
+    rules = default_rules
+    if reverse_facts:
+        facts = tuple(reversed(facts))
+        rules = rules.without(*(fact.name for fact in facts)).extend(*facts)
+    plan = congruence_plan(rules)
+    assert tuple(rule for rule in plan.rules_used if rule.kind == "fact") == facts
+    assert plan.rules_used[-3:] == facts
+    legend = plan.explain().split("\nRules\n", 1)[1].splitlines()
+    assert [line.split("  ")[0] for line in legend[: len(plan.rules_used)]] == [
+        rule.name for rule in plan.rules_used
+    ]
+    assert all(fact.proof in lean().theorems() for fact in facts)
+    assert "conjugate_gradients" in {rule.name for rule in plan.rules_used}
+
+    def reject_inference(*args, **kwargs):
+        pytest.fail("checking repeated fact inference")
+
+    monkeypatch.setattr("structax.planner.report.infer", reject_inference)
+    with pytest.raises(stx.Unsupported, match="No checker covers outputs"):
+        lean().check(plan, lean_root=LEAN, require="exact")
+
+
+@pytest.mark.parametrize("keyword", ["theorem", "lemma"])
+def test_rule_lookup_is_local_to_the_selected_library(tmp_path, keyword):
+    from structax.operators import Diagonal
+    from structax.queries import Trace
+    from structax.rules import ask
+
+    name = "Structax.Algebra.traceDiagonal"
+
+    @reduction(DiagonalEntries, proof=name)
+    def read_diagonal(a: Diagonal):
+        return a.values
+
+    @reduction(Trace, proof=name)
+    def sum_diagonal(a: Diagonal):
+        return kernels.sum(ask(stx.diagonal(a)))
+
+    (tmp_path / "Structax.lean").write_text("import Structax.Algebra\n")
+    modules = tmp_path / "Structax"
+    modules.mkdir()
+    (modules / "Algebra.lean").write_text(
+        "/- /- nested -/\ntheorem Structax.Example.inComment : True := trivial\n-/\n"
+        f"{keyword} {name} : True := trivial\n"
+    )
+    outside = tmp_path / ".lake"
+    outside.mkdir()
+    (outside / "Dependency.lean").write_text("theorem Structax.Other.unrelated : True := trivial\n")
+    installed = lean().theorems()
+    assert "Structax.Closure.inv_diagonal" in installed
+    assert installed == lean().theorems(lean_root=LEAN)
+    assert lean().theorems(lean_root=tmp_path) == ({name} if keyword == "theorem" else set())
+    with stx.use_backend("numpy"):
+        plan = stx.plan(stx.trace(stx.diag(np.ones(2))), rules=Rules((sum_diagonal, read_diagonal)))
+        assert plan.rules_used == (sum_diagonal, read_diagonal)
+        assert {rule.proof for rule in plan.rules_used} == {name}
+        with pytest.raises(stx.Unsupported, match="No checker covers outputs"):
+            lean().check(plan, lean_root=tmp_path, require="exact")
+    assert lean().theorems() == installed
+
+
+def test_rule_citations_do_not_certify_a_fourier_program():
+    from structax.families.toeplitz import block_circulant
+    from structax.families.toeplitz.rules import square_blocks
+
+    h = np.zeros((3, 2, 2))
+    h[0] = [[5.0, 0.3], [0.3, 4.0]]
+    h[1] = [[0.2, 0.1], [-0.1, 0.15]]
+    h[2] = h[1].T
+    with stx.use_backend("numpy"):
+        a = block_circulant(h)
+        plan = stx.plan(
+            (stx.solve(a, np.ones(6)), stx.slogdet(a), stx.diagonal(stx.inv(a)), stx.eigvals(a)),
+            limits=stx.Limits(max_dense_entries=0),
+        )
+        for rule in plan.rules_used:
+            assert rule.law.domain is square_blocks
+            assert rule.law.theorem == rule.proof
+        assert (
+            {rule.proof for rule in plan.rules_used}
+            == {
+                "Structax.BlockToeplitz.fourier_solve",
+                "Structax.BlockToeplitz.fourier_det",
+                "Structax.BlockToeplitz.fourier_inverse_diagonal",
+                "Structax.BlockToeplitz.fourier_eigenvalues",
+            }
+            <= lean().theorems()
+        )
+        with pytest.raises(stx.Unsupported, match="No checker covers outputs"):
+            lean().check(plan, lean_root=LEAN, require="exact")
+
+
+def test_unsupported_trace_keeps_its_unitary_premise():
+    from structax.queries import Trace
+
+    @reduction(Trace, when=stx.properties.unitary, proof="Structax.Closure.trace_from_diagonal")
+    def promised_trace(a: Dense):
+        return kernels.sum(kernels.diagonal(a.matrix))
+
+    with stx.use_backend("numpy"):
+        query = stx.trace(stx.dense(np.eye(2), stx.properties.unitary))
+        plan = stx.plan(query, rules=Rules((promised_trace,)))
+        assert plan.relied_on == (("K", stx.properties.unitary),)
+        with pytest.raises(stx.Unsupported, match="No checker covers outputs"):
+            lean().check(plan, lean_root=LEAN, require="exact")
+
+
+@pytest.mark.slow
+def test_checked_action_does_not_certify_other_network_roots(lean_library):
+    a, b, w = np.arange(6.0).reshape(2, 3), np.arange(3.0), np.arange(2.0)
+    with stx.use_backend("numpy"):
+        action = stx.apply(stx.dense(a), b)
+        queries = {
+            "apply": action,
+            "network": {
+                "product": stx.einsum("ij,j->i", a, b),
+                "diagonal": stx.tensor_ops.TensorNetwork.from_diagonal(w),
+            },
+        }
+        mixed = stx.plan(queries)
+        (rewrite,) = mixed.rewrite_steps
+        assert rewrite.rule is tensor_network_rewrites.expose_diagonal_wires
+        assert rewrite.rule.proof == "Structax.Hypergraph.weighted_spider_fuse"
+        checked = lean().check(stx.plan(action), lean_root=LEAN, require="exact")
+        answer = mixed(queries)
+        np.testing.assert_array_equal(checked.results(action).value, a @ b)
+        np.testing.assert_array_equal(answer["apply"], a @ b)
+        np.testing.assert_array_equal(answer["network"]["product"], a @ b)
+        np.testing.assert_array_equal(answer["network"]["diagonal"], np.diag(w))
+        with pytest.raises(stx.Unsupported, match="flat tuple"):
+            lean().check(mixed, lean_root=LEAN, require="exact")

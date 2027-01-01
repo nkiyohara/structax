@@ -496,3 +496,254 @@ def test_active_checker_measurement_without_lean(monkeypatch, tmp_path):
         row(changed, case, 0, "checked")[field] = value
         with pytest.raises(ValueError, match=reason):
             script["validate"](changed)
+
+
+@pytest.mark.slow
+def test_execution_evidence_per_output(rows, tmp_path):
+    script["validate"](rows)
+    write(tmp_path, rows)
+    script["check"](tmp_path, rows)
+    for route in ("checked", "lean.plan"):
+        assert sum(r["route"] == route for r in rows) == 24
+    check_active_solve_evidence(rows)
+    for case, work, citation in (
+        ("pencil action", (0, 0), "Action"),
+        ("pencil solve", (2, 4), "Solve"),
+        ("equal pencil solve", (1, 3), "Solve"),
+    ):
+        pencil = row(rows, case, 0, "checked")
+        assert pencil["checker"] == f"CheckedKronecker{citation}" and pencil["accepted"]
+        assert pencil["runtime"]["status"] == [0, 0]
+        assert pencil["citation"] == [f"Structax.IR.KroneckerPencil.{citation}.sound"]
+        size = pencil["certificate"]
+        assert (size["factorizations"], size["substitutions"]) == work
+        # A product assumes nothing of a kernel. Both leave the array casts trusted.
+        assert bool(pencil["gaps"]["numerical_witnesses"]) == (citation == "Solve")
+        assert any("index casts" in item for item in pencil["gaps"]["trusted_lowering"])
+        # This route asks for a bound, which no exact contract supplies.
+        refused = row(rows, case, 0, "lean.plan")
+        assert not refused["accepted"] and "no error bound" in refused["gaps"]["open"]
+    for route in ("checked", "lean.plan"):
+        contraction, solve = (row(rows, "mixed", i, route) for i in range(2))
+        assert contraction["executed_binding"] == solve["executed_binding"]
+        for r in (contraction, solve):
+            assert r["accepted"] and r["runtime"]["status"] == [0, 0]
+            assert len(r["runtime"]["bounds"]) == 2
+            # Agreement and the error of returned numbers stay separate claims.
+            assert r["gaps"]["exact_arithmetic"] == ["Structax.IR.MixedTensorPlan.Plan.sound"]
+        assert contraction["premises"] == contraction["gaps"]["error_transfer"] == []
+        assert solve["gaps"]["error_transfer"] == ["Structax.IR.MixedTensorPlan.Query.transfer"]
+        assert len(solve["premises"]) == 3
+        assert solve["gaps"]["numerical_witnesses"] == solve["premises"]
+    contraction, solve = (row(rows, "mixed", i, "checked") for i in range(2))
+    assert contraction["checker"] == solve["checker"] == "CheckedMixedPlan"
+    first, second = contraction["certificate"], solve["certificate"]
+    for size in (first, second):
+        assert (size["factorizations"], size["substitutions"]) == (1, 1)
+        # The value, its finite test and one region for each block.
+        assert size["shared_uses"] == 4
+        # The 120 entries of the Kronecker product are never stored.
+        assert size["largest_array"] < 120 and size["rational_entries"] > 0
+    assert first["shared_instructions"] == second["shared_instructions"] > 0
+    assert first["output_instructions"] < second["output_instructions"]
+    block = row(rows, "block", 0, "checked")
+    assert block["checker"] == "CheckedBlockSolve" and block["accepted"]
+    assert block["runtime"]["status"] == [0, 0, 0]
+    assert block["citation"] == ["Structax.IR.Block.Lower.sound"]
+    assert block["certificate"]["factorizations"] == 2
+    assert block["certificate"]["substitutions"] == 5
+    assert block["gaps"]["numerical_witnesses"] == block["premises"]
+    assert any("lowering" in item for item in block["gaps"]["trusted_lowering"])
+    # The selector reports why it cannot cover this block solve.
+    selected = row(rows, "block", 0, "lean.plan")
+    assert not selected["accepted"] and not selected["generated"]
+    assert selected["gaps"]["open"] == (
+        "Unsupported (whole request): Output 0 has no checked diagonal solve contract. "
+        "Expected a plain NumPy diagonal solve"
+    )
+    for case in ("LU", "Cholesky", "Comparator LU", "Comparator Cholesky"):
+        solve, logdet = (row(rows, case, i, "checked") for i in range(2))
+        assert solve["executed_binding"] == logdet["executed_binding"]
+        assert solve["runtime"]["status"] == [0, 0, 0]
+        assert logdet["runtime"]["status"] == 0
+        for i, r in enumerate((solve, logdet)):
+            assert r["checker"] == "CheckedWoodburyPair" and r["accepted"]
+            assert r["caller_assumptions"] and r["premises"]
+            selected = row(rows, case, i, "lean.plan")
+            if not selected["accepted"]:
+                assert selected["reason"].startswith("Unsupported")
+    assert row(rows, "pivoted", 0, "checked")["runtime"]["status"] == [0, 2, 0]
+    for i in (0, 1):
+        selector = row(rows, "diagonal", i, "lean.plan")
+        assert selector["attempts"][-1] == "accepted"
+        assert selector["runtime"]["bounds"]
+        assert row(rows, "diagonal", i, "checked")["runtime"]["bounds"]
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "missing",
+        "duplicate",
+        "reuse",
+        "swap",
+        "aggregate",
+        "binding",
+        "column",
+        "bound",
+        "assumption",
+        "markdown",
+    ],
+)
+@pytest.mark.slow
+def test_refuse_altered_execution_evidence(rows, tmp_path, mutation):
+    changed = deepcopy(rows)
+    dedicated = row(changed, "LU", 0, "checked")
+    selected = row(changed, "LU", 0, "lean.plan")
+    if mutation == "missing":
+        changed.remove(selected)
+    elif mutation == "duplicate":
+        changed.append(selected)
+    elif mutation == "reuse":
+        selected.update(dedicated, route="lean.plan", checker="VerifiedPlan")
+    elif mutation == "swap":
+        a = row(changed, "diagonal", 0, "checked")
+        b = row(changed, "diagonal", 0, "lean.plan")
+        a["route"], b["route"] = b["route"], a["route"]
+    elif mutation == "aggregate":
+        selected["certified_roots"] = 2
+        with pytest.raises(ValueError, match="certified_roots"):
+            script["validate"](changed)
+    elif mutation == "binding":
+        dedicated["executed_binding"] = row(changed, "Cholesky", 0, "checked")["executed_binding"]
+    elif mutation == "column":
+        row(changed, "pivoted", 0, "checked")["runtime"]["status"][1] = 0
+    elif mutation == "bound":
+        row(changed, "diagonal", 1, "checked")["runtime"]["bounds"][0]["error"] = "0"
+    elif mutation == "assumption":
+        dedicated["caller_assumptions"] = []
+    if mutation in {"missing", "duplicate", "reuse", "swap"}:
+        with pytest.raises(ValueError):
+            script["validate"](changed)
+    # Even coordinated edits of both representations must fail.
+    write(tmp_path, changed)
+    if mutation == "markdown":
+        (tmp_path / "verification.md").write_text("All certified")
+    with pytest.raises(ValueError, match="differs from fresh"):
+        script["check"](tmp_path, rows)
+
+
+@pytest.mark.slow
+def test_require_measured_execution_baseline(rows):
+    def refuse(case, root, route, message, **changes):
+        changed = deepcopy(rows)
+        row(changed, case, root, route).update(changes)
+        with pytest.raises(ValueError, match=message):
+            script["validate"](changed)
+
+    refuse("LU", 1, "checked", "Lost ca243bb", accepted=False, generated=False, reason="gap")
+    refuse("diagonal", 0, "lean.plan", "Inconsistent proof", generated=False)
+    refuse("diagonal", 1, "checked", "Missing bound", runtime={"status": 0})
+    refuse("Cholesky", 0, "checked", "Unexpected runtime failure", runtime={"status": [0, 2, 0]})
+    refuse("update", 0, "checked", "Unexpected standalone", runtime={"status": [0, 3, 0]})
+    refuse("actions", 0, "lean.plan", "Wrong execution route", executed_binding="copied")
+    block = row(rows, "block", 0, "checked")
+    hidden = dict(block["gaps"], numerical_witnesses=[])
+    refuse("block", 0, "checked", "Inconsistent gaps", gaps=hidden)
+    shared = deepcopy(block["certificate"])
+    shared["substitutions"] = 10
+    refuse("block", 0, "checked", "share two factorizations", certificate=shared)
+    for changes, message in (
+        ({"factorizations": 1}, "Wrong factorizations of the pencil"),
+        ({"largest_array": 36}, "Formed the Kronecker pencil"),
+    ):
+        formed = dict(row(rows, "pencil solve", 0, "checked")["certificate"], **changes)
+        refuse("pencil solve", 0, "checked", message, certificate=formed)
+    size = row(rows, "mixed", 1, "checked")["certificate"]
+    for changes, message in (
+        ({"factorizations": 2}, "Wrong factorizations of the mixed plan"),
+        ({"shared_uses": 3}, "Wrong uses of the shared contraction"),
+        ({"rational_entries": 0}, "Wrong uses of the shared contraction"),
+        ({"largest_array": 120}, "Formed the Kronecker product"),
+    ):
+        refuse("mixed", 1, "checked", message, certificate=dict(size, **changes))
+    # Evidence for the contraction never stands for the solve of it.
+    contraction = row(rows, "mixed", 0, "checked")
+    solve = row(rows, "mixed", 1, "checked")
+    refuse("mixed", 1, "checked", "Wrong citation", citation=contraction["citation"])
+    refuse("mixed", 1, "checked", "Wrong fields for SolveErrors", runtime=contraction["runtime"])
+    refuse("mixed", 0, "checked", "Wrong fields for Enclosure", runtime=solve["runtime"])
+    refuse("mixed", 1, "lean.plan", "Missing bound", runtime={"status": [0, 0]})
+    diagnostic = deepcopy(contraction["runtime"])
+    diagnostic["bounds"][0]["tcb_tier"] = "Diagnostic"
+    refuse("mixed", 0, "checked", "diagnostic number", runtime=diagnostic)
+    crossed = deepcopy(solve["runtime"])
+    forward = crossed["bounds"][0]["forward"]
+    forward["lower"], forward["upper"] = "1", "1/2"
+    refuse("mixed", 1, "checked", "ordered, nonnegative", runtime=crossed)
+    # A timeout or checker error must never be counted as unsupported.
+    changed = deepcopy(rows)
+    row(changed, "LU", 1, "lean.plan").update(
+        accepted=False, generated=False, checker="lean.plan", reason="timeout"
+    )
+    with pytest.raises(ValueError, match="Unexpected selection failure"):
+        script["validate"](changed)
+
+
+@pytest.mark.slow
+def test_validate_execution_root_metadata(rows):
+    def refuse(message, route, **changes):
+        changed = deepcopy(rows)
+        row(changed, "diagonal", 1, route).update(changes)
+        with pytest.raises(ValueError, match=message):
+            script["validate"](changed)
+
+    product = row(rows, "diagonal", 1, "checked")
+    refuse("Wrong request", "checked", request=product["request"][::-1])
+    checked = row(rows, "diagonal", 0, "checked")
+    refuse("Wrong citation", "checked", citation=checked["citation"])
+    refuse("Wrong fields for ProductBound", "checked", runtime=checked["runtime"])
+    runtime = row(rows, "diagonal", 1, "checked")["runtime"]
+    refuse("runtime fields", "checked", runtime=dict(runtime, score=4))
+    refuse("evidence fields", "checked", attempts=["accepted"])
+    refuse("evidence fields", "lean.plan", certified_roots=2)
+
+
+@pytest.mark.slow
+def test_execution_guarantee_axes(rows):
+    for route in ("checked", "lean.plan"):
+        solve = row(rows, "diagonal", 0, route)
+        assert solve["requested_guarantee"] == "bound"
+        assert solve["bound_established"] and solve["execution_bound"]
+        assert solve["tcb_tier"] == "IndependentlyChecked"
+        assert solve["bound_direction"] == "upper"
+    swapped = deepcopy(rows)
+    row(swapped, "diagonal", 0, "checked")["runtime"]["bounds"].reverse()
+    with pytest.raises(ValueError, match="Wrong bound column"):
+        script["validate"](swapped)
+    for heuristic in ("solve_tolerance(n, dtype)", "c * n * eps"):
+        changed = deepcopy(rows)
+        bound = row(changed, "diagonal", 0, "checked")["runtime"]["bounds"][0]
+        bound["forward_squared"] = heuristic
+        with pytest.raises(ValueError, match="Fraction"):
+            script["validate"](changed)
+    action = row(rows, "actions", 0, "checked")
+    assert action["requested_guarantee"] == "exact"
+    assert action["exact_accepted"] and not action["bound_available"]
+    for field, value in {
+        "requested_guarantee": "exact",
+        "bound_established": False,
+        "bound_available": False,
+        "execution_bound": False,
+        "exact_accepted": False,
+        "assumptions": ["unchecked"],
+        "tcb_tier": "KernelReplayed",
+        "fp_profile": "IEEE proof",
+        "bound_direction": "lower",
+        "exactness": "solve_tolerance",
+        "probability": 0.99,
+    }.items():
+        changed = deepcopy(rows)
+        row(changed, "diagonal", 0, "checked")[field] = value
+        with pytest.raises(ValueError, match=field):
+            script["validate"](changed)
