@@ -1108,7 +1108,7 @@ RETIRED = [
 
 
 def test_top_level_all_is_the_curated_list():
-    assert len(TOP_LEVEL) == len(set(stx.__all__)) == 89
+    assert len(TOP_LEVEL) == len(set(stx.__all__)) == len(stx.__all__)
     assert stx.__all__ == TOP_LEVEL
     assert {
         (a, b)
@@ -1202,7 +1202,7 @@ def test_dir_lists_exactly_the_public_names():
 
 def test_import_structax_does_not_load_lazy_namespaces():
     lazy = tuple(name for name in CURATED if "." not in name)
-    assert len(lazy) == 19
+    assert set(lazy) == set(stx._NAMESPACES)
     source = (
         "import sys, structax\n"
         f"assert not any('structax.'+name in sys.modules for name in {lazy!r})"
