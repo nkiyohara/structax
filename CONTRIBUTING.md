@@ -146,11 +146,10 @@ end on one case, with its tests green, before adding rules on top of it.
 ## Lean proofs
 
 The [rule inventory](docs/concepts/rules-and-theorems.md) distinguishes
-theorem references from numerical proposals. `interop.lean.prove(plan)`
-uses the packaged index to emit source and identify gaps. Compile the
-source separately to check it. To inspect changed Lean sources directly, pass
-`lean_root=Path("lean")`. After editing the library, regenerate the index and
-check the source a plan emits.
+theorem references from numerical proposals. Use `lean.theorems()` for the
+packaged index or `lean.theorems(lean_root=Path("lean"))` for local declarations.
+Use `lean.check` or `lean.plan` to verify a supported program. After editing
+the library, regenerate the index and check the program proofs.
 
 ```sh
 cd lean
@@ -163,7 +162,7 @@ uv run --inexact pytest -m "" tests/architecture/test_lean.py
 Commit the regenerated index. CI repeats the build with `--check` and compares
 the source digest, toolchain, Mathlib revision, and public theorem declarations.
 It also runs `python3 scripts/check_distribution.py dist` after `uv build` in
-a clean checkout. This checks both archives and runs a proof example using
+a clean checkout. This checks both archives and checks the theorem index and missing verifier behavior using
 only the installed wheel and its dependencies.
 
 The library stays free of `sorry`, `admit` and new axioms. The
@@ -260,8 +259,6 @@ Write for people: short sentences, plain names, and no claim that something work
 
 - Extend `lean.check` and `lean.plan` to more queries. Keep each
   checker internal and test both the supported guarantee and its refusal cases.
-- Retire the offline coverage and gap audit in `lean.prove`
-  ([#138](https://github.com/nkiyohara/structax/issues/138)).
 - A proved translation from operators to Lean matrices, in place of the trusted one.
 - Nested matrix-function derivatives beyond a saved unitary eigenbasis.
 - GPU-native JAX `schur` and `hessenberg`, through platform-dependent kernels with no

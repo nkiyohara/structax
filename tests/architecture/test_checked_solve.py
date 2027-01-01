@@ -213,11 +213,12 @@ def test_dead_instruction_cannot_reach_the_checker(kind, mutation, require, monk
         lean.check(altered, lean_root=ROOT, require=require)
     with pytest.raises(Unsupported, match=DEAD):
         lean.check(altered, lean_root=ROOT)
-    # Nor is it exported as a checked execution contract, even with every bridge declared.
-    declared = frozenset(name for names in _checked._BRIDGES.values() for name in names)
-    obligations, gaps = _checked.bound_obligations(altered, declared)
-    assert not obligations
-    assert len(gaps) == 1 and DEAD in gaps[0].reason
+    # The emitter itself must refuse the program even when called directly.
+    targets = _checked.checked_targets(altered._layout, (0,))
+    with pytest.raises(Unsupported, match=DEAD) as failure:
+        _checked._proof(altered._layout, altered._program, targets)
+    assert DEAD in str(failure.value)
+    assert len(targets) == 1 and targets[0].output == 0
 
 
 @pytest.mark.parametrize("require", ["bound", "exact"])
@@ -233,9 +234,10 @@ def test_live_planned_program_still_reaches_the_checker(kind, require, monkeypat
     assert sources == [checked.source]
     assert checked.guarantees == (lean.Guarantee.BOUND,)
     assert established and all(established)
-    declared = frozenset(name for names in _checked._BRIDGES.values() for name in names)
-    obligations, gaps = _checked.bound_obligations(plan, declared)
-    assert len(obligations) == 1 and not gaps
+    targets = _checked.checked_targets(plan._layout, (0,))
+    proof = _checked._proof(plan._layout, plan._program, targets)
+    assert proof.source == checked.source
+    assert proof.source.count(f"Structax.IR.MBridge.{kind}_bounds") == 1
 
 
 def test_unsupported_scopes_cannot_get_a_checked_solve(planned):

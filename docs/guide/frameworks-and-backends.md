@@ -857,12 +857,11 @@ structured solve on one CPU core, with the commands to reproduce them.
 ## Lean
 
 `structax.interop.lean` relates plans to Lean 4 theorems. It needs no extra package,
-and ordinary planning and execution do not use it. It provides three kinds of
+and ordinary planning and execution do not use it. It provides two kinds of
 evidence, described in [verification paths](../concepts/lean-proofs.md#verification-paths).
 
 | Evidence | Entry points | Scope |
 |---|---|---|
-| Offline audit of a plan's proof obligations | `lean.prove(plan)` | Exports Lean source; compiling it checks the certificates |
 | Exact agreement of a frozen program with its query | `lean.check` and `lean.plan` with `require="exact"` | Woodbury solves and solve/logdet pairs, products and definite solves with two-term Kronecker pencils. Only `lean.check` covers dense actions and 2 × 2 block solves. |
 | Conditional error bounds evaluated at run time | `lean.check` and `lean.plan` with the default `require="bound"` | Diagonal solves and products, solves with a positive diagonal plus `low_rank(U)`, and a tensor contraction with its structured solve also have exact agreement. Dense or banded positive definite solves within the size limits have a bound alone. |
 

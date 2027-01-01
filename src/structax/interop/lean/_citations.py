@@ -1,4 +1,4 @@
-"""Semantic scope of offline references, independent of proof syntax and length."""
+"""Semantic scope of rule citations, independent of program verification."""
 
 from dataclasses import dataclass
 from typing import Literal
@@ -20,6 +20,16 @@ from ...functions.spectral.queries import (
 )
 from ...functions.subspaces import PrincipalAngles
 from ...rules.core import DIFFERENTIALS, Rule
+
+
+def _numerical(rule: Rule) -> bool:
+    """Compose the local contract with every producer, including nested fusions."""
+    return (
+        rule.guarantee in ("numerical", "stochastic")
+        or rule.kind == "preconditioner"
+        or any(_numerical(producer) for producer in rule.producers)
+    )
+
 
 _DEFINITIONAL = frozenset(
     {
@@ -180,7 +190,7 @@ def supports_differential(rule: Rule, theorem: str) -> bool:
 
 @dataclass(frozen=True)
 class Obligation:
-    """A reference and the scope of its claim. Instantiation is tracked separately."""
+    """A rule citation and the scope of its claim. A citation alone verifies no program."""
 
     rule: Rule
     theorem: str | None

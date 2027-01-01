@@ -32,50 +32,6 @@ def test_solve_and_product_implications(lean_library):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("dtype", [np.float32, np.float64])
-def test_returned_bits_bound_the_actual_error_after_reload(dtype, lean_library, tmp_path):
-    with stx.use_backend("numpy"):
-        d = np.array([-3, 3], dtype)
-        b = np.array([[1, 0, 2], [2, 0, 1]], dtype)
-        query = stx.solve(stx.diag(d), b)
-        path = tmp_path / "diagonal.json"
-        stx.serialization.save_plan(stx.plan(query), path)
-        restored = stx.serialization.load_plan(path)
-        (obligation,) = lean.prove(restored).coverage.bounds
-        checked = lean.check(restored, lean_root=ROOT)
-        assert checked.source == obligation.source
-        assert "theorem bounded : Bounds entry status" in checked.source
-        first = checked.run(query)
-        assert first.fingerprint == checked.fingerprint
-        (result,) = first.results
-        (columns,) = first.bounds
-        np.testing.assert_array_equal(result.status, [0, 0, 0])
-        assert columns[1].residual_squared == columns[1].forward_squared == 0
-        for j in (0, 2):
-            bound = columns[j]
-            assert (bound.factor_slots, bound.rhs_slot, bound.column) == ((0,), 1, j)
-            assert bound.inverse_norm == Fraction(1, 3)
-            # Equal absolute diagonal entries make this forward bound sharp.
-            error = sum(
-                (Fraction(float(result.value[i, j])) - Fraction(int(b[i, j]), int(d[i]))) ** 2
-                for i in range(2)
-            )
-            assert error > 0
-            assert bound.forward_squared == error
-            assert bound.residual_squared == 9 * error
-            assert 0 < bound.joint_backward < Fraction(1, 1000)
-
-        b[0, 0] = np.inf
-        with np.errstate(invalid="ignore"):
-            second = checked.run(query)
-        np.testing.assert_array_equal(second.results[0].status, [2, 0, 0])
-        assert second.bounds[0] == (None, columns[1], columns[2])
-        d[1] = 0
-        b[0, 0] = 1
-        assert checked.run(query).bounds == ((None, None, None),)
-
-
-@pytest.mark.slow
 def test_shared_bounds_require_identical_operands_and_output(lean_library, monkeypatch):
     with stx.use_backend("numpy"):
         d = np.array([3.0, 5.0])
@@ -199,35 +155,6 @@ def test_query_factors_and_guards_are_bound_independently(
         q = stx.solve(d @ e @ d, np.ones((1, 1)))
         with pytest.raises(_checked.ProofRejected, match=f"(?i){failure}"):
             lean.check(stx.plan(q), lean_root=ROOT)
-
-
-def test_bound_coverage_records_emission_and_per_root_gaps(monkeypatch):
-    def forbidden(*args, **kwargs):
-        pytest.fail("export must leave the Lean check and execution to the caller")
-
-    monkeypatch.setattr(_checked, "_check", forbidden)
-    monkeypatch.setattr(_checked, "run", forbidden)
-    with stx.use_backend("numpy"):
-        d = stx.diag(np.array([2.0, 5.0]))
-        b = np.ones((2, 3))
-        q = stx.solve(d, b)
-        plan = stx.plan((d @ b, q))
-        coverage = lean.prove(plan).coverage
-        (bound,) = coverage.bounds
-        (gap,) = coverage.bound_gaps
-        assert coverage.roots == 2 and bound.root == 1 and gap.root == 0
-        assert "no checked diagonal solve contract" in gap.reason
-        assert (bound.factor_slots, bound.rhs_slot, bound.columns) == ((0,), 1, 3)
-        assert "namespace Output1" in bound.source and "namespace Output0" not in bound.source
-        assert "theorem bounded : Bounds entry status" in bound.source
-        assert "set_option" not in bound.source
-        unchecked = lean.prove(stx.plan(q, verify_residuals=False)).coverage
-        assert unchecked.bounds == ()
-        assert "per-column solve diagnostics" in unchecked.bound_gaps[0].reason
-        randomized = stx.trace(d, method=stx.methods.Hutchinson(3), key=np.array(1))
-        stochastic = lean.prove(stx.plan(randomized)).coverage
-        assert stochastic.bounds == () and stochastic.numerical
-        assert stochastic.bound_gaps[0].root == 0
 
 
 @pytest.fixture

@@ -721,6 +721,7 @@ def emission_paths(sources):
                 "_check",
                 "_verified_replay",
                 "_ir_contract",
+                "_proof",
                 "_ssa_reader",
                 "_term_reader",
                 "status_reader",
@@ -745,6 +746,7 @@ def test_reviewed_emission_paths():
         ("_checked", "_CheckedProgram"),
         ("_checked", "_CheckedExecution._certify", "_verified_replay"),
         ("_checked", "_verified_replay", "_check"),
+        ("_checked", "_CheckedProgram.__init__", "_proof"),
         ("_checked", "_CheckedProgram.__init__", "_certify"),
         # Replays one instance and returns a KernelReplay. It accepts no program.
         ("_dyadic", "DyadicCertificate.replay", "_verified_replay"),
@@ -822,6 +824,8 @@ class OtherActions(CheckedActions):
     assert set(emission_paths(sources)) - expected == {("_extra", "issue", "_certify")}
     sources["_extra"] = "def issue(): return _verified_replay(source, root, deadline, bind)"
     assert set(emission_paths(sources)) - expected == {("_extra", "issue", "_verified_replay")}
+    sources["_extra"] = "def export(): return _proof(layout, program, targets)"
+    assert set(emission_paths(sources)) - expected == {("_extra", "export", "_proof")}
     # A second status lowering beside the shared one is a new emission path.
     sources["_extra"] = "def _signals(graph, lines): return status_reader(lines, lower)"
     assert set(emission_paths(sources)) - expected == {("_extra", "_signals", "status_reader")}

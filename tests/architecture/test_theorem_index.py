@@ -4,10 +4,8 @@ import json
 import runpy
 from pathlib import Path
 
-import numpy as np
 import pytest
 
-import structax as stx
 from structax.interop import lean
 from structax.interop.lean._index import _read_index
 
@@ -147,21 +145,6 @@ end Structax
         encoding="utf-8",
     )
     assert lean.theorems(lean_root=tmp_path) == {"Structax.visible"}
-
-
-def test_proof_lookup_respects_the_selected_library(tmp_path):
-    with stx.use_backend("numpy"):
-        operator = stx.diag(np.array([2.0, 4.0]), stx.positive_definite)
-        plan = stx.plan(stx.solve(operator, np.ones(2)))
-        installed = lean.prove(plan)
-        assert installed.full_plan and not installed.missing
-        assert lean.prove(plan, lean_root=ROOT / "lean").source == installed.source
-
-        (tmp_path / "Structax.lean").write_text("theorem Structax.Other : True := trivial\n")
-        custom = lean.prove(plan, lean_root=tmp_path)
-        assert custom.missing == ("solve_diagonal",)
-        assert not custom.full_plan
-        assert lean.prove(plan).source == installed.source
 
 
 def test_index_requires_a_public_theorem_in_the_right_module(tmp_path):
