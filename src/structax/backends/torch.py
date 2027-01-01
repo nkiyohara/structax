@@ -13,11 +13,12 @@ meets a tensor.
 import os
 from collections.abc import Callable
 from contextvars import ContextVar, Token
-from dataclasses import dataclass, is_dataclass
+from dataclasses import dataclass, field, is_dataclass
 from enum import Enum
 from functools import partial, wraps
 from math import isnan
 from operator import index as integer_index
+from threading import RLock
 from types import (
     BuiltinFunctionType,
     BuiltinMethodType,
@@ -191,28 +192,54 @@ _PERMANENT_OPAQUE_TYPES = (
     BuiltinMethodType,
 )
 
+
+@dataclass(eq=False, slots=True)
+class _OpaqueTable:
+    """The slots pinned for one lifetime, by object identity and by equality key."""
+
+    ids: dict[int, str] = field(default_factory=dict)
+    equal: dict[tuple[type, Any], str] = field(default_factory=dict)
+    slots: list[str] = field(default_factory=list)
+
+
 _opaque_box = SimpleNamespace()
-_opaque_ids: dict[int, str] = {}
-_opaque_eq: dict[tuple[type, Any], str] = {}
-_opaque_instance_slots: list[tuple[str, int, tuple[type, Any] | None]] = []
+_opaque_permanent = _OpaqueTable()
+_opaque_instances = _OpaqueTable()
 _opaque_counter = 0
+_OPAQUE_ATTEMPTS = 8
+# Guards every lookup, allocation and pruning of the tables above. It is reentrant
+# because hashing, comparing or finalizing a user's value can pin another one.
+_opaque_lock = RLock()
 
 
 def _prune_opaque_on_dynamo_reset() -> None:
-    """Drop non-permanent opaque slots once torch._dynamo.reset() discards compiled graphs."""
+    """Drop instance slots once `torch._dynamo.reset()` has discarded compiled graphs.
+
+    That reset is the explicit way to release opaque slots. Call it only while no
+    compiled frame that uses them is running. A running frame looks up static values
+    such as `Limits` by slot name and fails if another pin has pruned them.
+
+    The reset empties Dynamo's `warn_once_cache`, so a missing sentinel means a reset
+    happened since the last pin. If PyTorch stops providing that set, resets go
+    unnoticed and every slot stays alive.
+
+    Types, modules, enum members and callables keep their slots. Graphs from
+    `aot_compile` and frames already running outlive a reset and look up the methods
+    and closures they return by slot name.
+    """
+    global _opaque_instances
     from torch._dynamo import utils as dynamo_utils
 
-    if _OPAQUE_RESET_SENTINEL not in dynamo_utils.warn_once_cache:
-        if _opaque_instance_slots:
-            for old_slot, old_id, old_key in _opaque_instance_slots:
-                if hasattr(_opaque_box, old_slot):
-                    delattr(_opaque_box, old_slot)
-                if _opaque_ids.get(old_id) == old_slot:
-                    del _opaque_ids[old_id]
-                if old_key is not None and _opaque_eq.get(old_key) == old_slot:
-                    del _opaque_eq[old_key]
-            _opaque_instance_slots.clear()
-        dynamo_utils.warn_once_cache.add(_OPAQUE_RESET_SENTINEL)
+    seen = getattr(dynamo_utils, "warn_once_cache", None)
+    if not isinstance(seen, set) or _OPAQUE_RESET_SENTINEL in seen:
+        return
+    seen.add(_OPAQUE_RESET_SENTINEL)
+    # Replace the whole table first. Removing single entries would hash user values,
+    # and a hash that raises would leave the remaining slots untracked. Finalizers that
+    # run below may pin again, into the new table.
+    stale, _opaque_instances = _opaque_instances, _OpaqueTable()
+    for slot in stale.slots:
+        vars(_opaque_box).pop(slot, None)
 
 
 def _opaque_key(value: Any) -> Any:
@@ -245,31 +272,45 @@ def _opaque_key(value: Any) -> Any:
 
 def _pin_opaque_raw(value: Any) -> str:
     global _opaque_counter
-    _prune_opaque_on_dynamo_reset()
-    obj_id = id(value)
-    slot = _opaque_ids.get(obj_id)
-    if slot is not None and getattr(_opaque_box, slot, None) is value:
-        return slot
-    eq_key: tuple[type, Any] | None = None
-    try:
-        candidate = (type(value), _opaque_key(value))
-        slot = _opaque_eq.get(candidate)
-        eq_key = candidate
-    except TypeError:
-        slot = None
-    if slot is not None and hasattr(_opaque_box, slot):
-        return slot
-    permanent = isinstance(value, _PERMANENT_OPAQUE_TYPES)
-    prefix = "p" if permanent else "o"
-    slot = f"{prefix}{_opaque_counter}"
-    _opaque_counter += 1
-    setattr(_opaque_box, slot, value)
-    _opaque_ids[obj_id] = slot
-    if eq_key is not None:
-        _opaque_eq[eq_key] = slot
-    if not permanent:
-        _opaque_instance_slots.append((slot, obj_id, eq_key))
-    return slot
+    with _opaque_lock:
+        _prune_opaque_on_dynamo_reset()
+        permanent = isinstance(value, _PERMANENT_OPAQUE_TYPES)
+        obj_id = id(value)
+        # Hashing and comparing run user code, which can reset Dynamo and pin again.
+        # That replaces the instance table, so start over with the current one. Nothing
+        # is published until both steps have finished on the same table.
+        for _ in range(_OPAQUE_ATTEMPTS):
+            table = _opaque_permanent if permanent else _opaque_instances
+            slot = table.ids.get(obj_id)
+            if slot is not None and getattr(_opaque_box, slot, None) is value:
+                return slot
+            eq_key: tuple[type, Any] | None = None
+            try:
+                candidate = (type(value), _opaque_key(value))
+                slot = table.equal.get(candidate)
+                eq_key = candidate
+            except TypeError:
+                slot = None
+            if not permanent and table is not _opaque_instances:
+                continue
+            if slot is not None and hasattr(_opaque_box, slot):
+                return slot
+            slot = f"{'p' if permanent else 'o'}{_opaque_counter}"
+            _opaque_counter += 1
+            if eq_key is not None:
+                slot = table.equal.setdefault(eq_key, slot)
+                if not permanent and table is not _opaque_instances:
+                    continue
+                if hasattr(_opaque_box, slot):
+                    return slot  # User code pinned an equal value during the store.
+            table.slots.append(slot)
+            table.ids[obj_id] = slot
+            setattr(_opaque_box, slot, value)
+            return slot
+    raise RuntimeError(
+        f"Hashing or comparing a static {type(value).__name__} value keeps calling "
+        "torch._dynamo.reset()"
+    )
 
 
 @torch.compiler.assume_constant_result

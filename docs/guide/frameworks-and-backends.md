@@ -355,6 +355,14 @@ with its tensor fields as leaves, or build queries outside the compiled region
 and use `plan.compile()`. The decorated builder keeps no table of previous
 arguments. Its own defaults and closure still have their usual Python lifetime.
 
+Full-graph capture of a distribution or state-space call keeps static values such
+as `Limits` alive for the compiled graphs that refer to them. A long-running process
+that compiles many variants can call `torch._dynamo.reset()` to discard its compiled
+graphs. The next capture then releases those values. Reset only while no compiled
+function is running in any thread, because a running call still looks them up. Compile
+again after a reset, including functions from `aot_compile`. Functions, bound methods
+and the objects they belong to stay alive until the process exits.
+
 ### Solver loops and derivatives
 
 | Execution | Krylov iterations | Implicit roots and optimization |
