@@ -21,7 +21,6 @@ from ._online_noise import (
     _any_subnormal,
     _cast,
     _diagonal_values,
-    _exact_nonzero,
     _is_subnormal,
     _rows,
     _scalar_pair3,
@@ -376,10 +375,12 @@ def _potter_underflow_ok(update: _RowUpdate, step: Any) -> Any:
     """Whether every underflow in a dense Potter update leaves the mean accurate.
 
     This costs three products with the root. `_potter_underflow_risk` decides when it runs.
+    It runs inside a conditional, where Dynamo cannot trace the dispatch of `kernels`.
+    The checks therefore call the backend's routines directly.
     """
     innov = update.innov_mag
     innov_max = innov if innov.ndim == 0 else update.xp.kernels["max"](innov)
-    observed = _exact_nonzero(update.weight) & (innov_max > 0)
+    observed = ~update.xp.kernels["is_zero"](update.weight) & (innov_max > 0)
     return ~observed | (~_whole_column_lost(update, step) & ~_flushed_product_lost(update, step))
 
 
