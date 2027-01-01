@@ -1,9 +1,10 @@
 """Sparse assembly, direct factorizations, solves and inertia."""
 
 from collections import deque
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from functools import lru_cache
-from typing import Any, ClassVar
+from typing import Any, ClassVar, cast
 
 from .... import kernels as k
 from ....backends import canonical_dtype
@@ -286,13 +287,13 @@ def _sparse_around(leaf: StaticSparse, a: Operator) -> Operator | None:
 
 
 @rewrite(where=_can_assemble, proof="Structax.Sparse.assemble_structures")
-def assemble_sparse_sum(a: Sum | Block | BlockDiagonal) -> Operator:
+def assemble_sparse_sum(a: Sum | Block | BlockDiagonal) -> Iterator[Operator]:
     """Assemble weighted sums and block grids on their union of static supports."""
     yield _assembled(a)
 
 
 @rewrite(where=_can_assemble, proof="Structax.Sparse.assemble_product")
-def assemble_sparse_product(a: Product) -> Operator:
+def assemble_sparse_product(a: Product) -> Iterator[Operator]:
     """Accumulate each static product along its matching inner coordinates."""
     yield _assembled(a)
 
@@ -443,7 +444,7 @@ def sparse_ldlt(a: StaticSparse) -> Operator:
 )
 def sparse_ldlt_sqrt_factor(a: StaticSparse, forms: Any) -> Operator:
     """Use X diag(√D) as a root of X D Xᴴ when D is positive."""
-    basis, middle = factored_forms.congruent_product(forms[0])
+    basis, middle = cast(tuple[Operator, Diagonal], factored_forms.congruent_product(forms[0]))
     pivots = middle.values
     positive = pivots > 0
     _, resolved = _factor_values(a, working_precision(a))
@@ -563,7 +564,7 @@ def _substitution_pattern(rows, cols, n):
 )
 def solve_sparse_triangular(a: Inverse, vector: Array) -> Array:
     """Substitute once over the stored entries, in the factor's orientation."""
-    triangle = a.operand
+    triangle = cast(SparseTriangular, a.operand)
     n = triangle.shape[0]
     lower = triangle.lower != (triangle.orientation in ("transpose", "adjoint"))
     pattern_rows, pattern_cols = _pattern(triangle)
@@ -682,7 +683,7 @@ def inertia_from_congruence(a: Operator, forms: Any, atol: float) -> Array:
     """A congruence with an invertible basis preserves the signs of the spectrum."""
     if atol > 0:
         raise Unsupported("congruence preserves exact signs, not nonzero eigenvalue cutoffs")
-    basis, middle = factored_forms.congruence.parts(forms[0])
+    basis, middle = cast(tuple[Operator, Operator], factored_forms.congruence.parts(forms[0]))
     if (
         isinstance(middle, Identity)
         and _can_assemble(a)
@@ -779,7 +780,7 @@ _sparse_qr_form = factored_forms.FactoredForm(
 def sparse_qr(a: StaticSparse) -> Operator:
     """Factor a tall pattern or the adjoint of a wide one by sparse unitary rotations."""
     wide = a.shape[0] < a.shape[1]
-    design = a.H if wide else a
+    design = cast(StaticSparse, a.H) if wide else a
     analysis = analyze_sparse_qr(design)
     dtype = working_precision(design)
     values = k.astype(stored_values(design, dtype=dtype, check_finite=True), dtype=dtype)
