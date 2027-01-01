@@ -1231,3 +1231,32 @@ def test_changed_contract_mutation_in_existing_helper(original, changed):
     before = MOVE + "def setup():\n    " + original
     assert not list(compare("a.py", before, before + "\n    other.clear()"))
     assert any(f.blocking for f in compare("a.py", before, before.replace(original, changed)))
+
+
+@pytest.mark.parametrize(
+    "wrapper,name",
+    [("list", "FAILED_DISCRETIZATIONS"), ("sorted", "DEFECTS"), ("tuple", "TERMS")],
+)
+def test_wrapped_case_source_mutation(wrapper, name):
+    before = f"""{name} = {{'first': 1, 'second': 2}}
+@pytest.mark.parametrize("case", {wrapper}({name}))
+def test_action(case): assert case
+"""
+    after = before.replace("@pytest", f"{name}.clear()\n@pytest")
+    assert any(f.blocking for f in compare("a.py", before, after))
+    assert not list(compare("a.py", before, before + f"def helper({name}): {name}.clear()"))
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    ["TOL['f64']['rtol'] = 1.0", "TOL['f64'].update(rtol=1.0)", "CASES[0].clear()"],
+)
+def test_nested_contract_mutation(mutation):
+    before = """CASES = [[1, 2]]
+TOL = {'f64': {'rtol': 1e-8}}
+@pytest.mark.parametrize('x', CASES)
+def test_action(x): assert_allclose(x, ref, rtol=TOL['f64']['rtol'])
+"""
+    after = before + f"def setup(): {mutation}"
+    assert any(f.blocking for f in compare("a.py", before, after))
+    assert not list(compare("a.py", before, before + f"def setup(TOL, CASES): {mutation}"))

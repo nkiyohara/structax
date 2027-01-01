@@ -400,6 +400,8 @@ def obligations(scope, outer, render, local, visible, tolerance_dicts):
         if isinstance(node, ast.Global):
             result.globals.update(node.names)
         for target in mutation_targets(node):
+            while isinstance(target, ast.Subscript):
+                target = target.value
             if isinstance(target, ast.Name):
                 result.mutations.append((target.id, path, render(node)))
         for target, value in assignments(node):
@@ -502,8 +504,9 @@ def obligations(scope, outer, render, local, visible, tolerance_dicts):
                 source = node.args[1] if len(node.args) > 1 else options.get("argvalues")
                 if label is None or source is None:
                     continue
-                if isinstance(source, ast.Name):
-                    result.case_sources.add(source.id)
+                for part in ast.walk(source):
+                    if isinstance(part, ast.Name):
+                        result.case_sources.add(part.id)
                 values = resolve(source, outer)
                 if isinstance(values, (ast.List, ast.Tuple)):
                     for value in values.elts:
@@ -1132,6 +1135,7 @@ def inspect_trees(base, head):
     patterns = collection_patterns(head)
     old_files, new_files = collection_files(base), collection_files(head)
     destinations = defaultdict(list)
+    new_modules = {}
     deletions = []
     paths = git("diff", "--name-only", "--no-renames", "-z", base, head, "--")
     for path in sorted(filter(None, paths.decode().split("\0"))):
@@ -1150,7 +1154,10 @@ def inspect_trees(base, head):
         removed = move_signatures(old, old.keys() - new.keys())
         if collected_path(path, patterns, new_files):
             for name, signature in move_signatures(new, new.keys() - old.keys()).items():
-                destinations[fixture_scope(path, new_files), signature].append(f"{path}::{name}")
+                destinations[fixture_scope(path, new_files), signature].append((path, name))
+        if not before:
+            new_modules[path] = after
+            continue
         for finding in compare(path, before, after, *catalogs):
             if finding.reason != "removed test":
                 yield finding
@@ -1161,10 +1168,15 @@ def inspect_trees(base, head):
     for finding, signature in deletions:
         matches = destinations[fixture_scope(finding.path, old_files), signature]
         if matches:
-            target = matches.pop()
-            yield Finding(finding.path, finding.scope, f"moved test to {target}", False)
+            target, name = matches.pop()
+            # A byte-identical module move carries its existing mutations with it.
+            if target in new_modules and new_modules[target] == source(base, finding.path):
+                del new_modules[target]
+            yield Finding(finding.path, finding.scope, f"moved test to {target}::{name}", False)
         else:
             yield finding
+    for path, after in new_modules.items():
+        yield from compare(path, b"", after, *catalogs)
 
 
 def summary(title, findings):
