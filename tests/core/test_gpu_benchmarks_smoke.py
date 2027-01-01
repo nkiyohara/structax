@@ -250,7 +250,20 @@ def test_headline_timings_and_labels(bench):
     assert re.search(rf"(?<!\d){re.escape(unchecked)}", " ".join(section.split()))
 
 
-def _check_front_page_performance(section, times, firsts, errors, bench):
+def _first_call_paragraph(root):
+    """The paragraph of the guide that states the first-call latency of every workload."""
+    guide = (root / "docs/guide/benchmarks.md").read_text()
+    section = guide.split("#### Warm timing summary\n")[1].split("\n### ")[0]
+    (paragraph,) = (p for p in section.split("\n\n") if p.startswith("Median first-call latency"))
+    return paragraph
+
+
+def _check_front_page_performance(section, times, firsts, errors, bench, guide=None):
+    """Check a front page's performance section against the measurements.
+
+    `guide` is the paragraph that states the first-call latency, when `section` links to
+    it instead of stating it.
+    """
     header = (
         "| Workload | Structax default (ms) | Same method by hand (ms) "
         "| General alternative (ms) | JAX LOC |"
@@ -328,11 +341,12 @@ def _check_front_page_performance(section, times, firsts, errors, bench):
         firsts[c, "jax", 0, True] / 1000 for c in ("product", "sum", "stream", "grad")
     )
     filter_first = firsts["filter", "jax", 0, True] / 1000
-    assert "first-call latency" in prose
+    latency = prose if guide is None else " ".join(guide.split())
+    assert "first-call latency" in prose and "first-call latency" in latency
     assert re.search(
-        rf"(?<!\d){re.escape(f'{short_firsts[0]:.1f}–{short_firsts[-1]:.1f} s')}", prose
+        rf"(?<!\d){re.escape(f'{short_firsts[0]:.1f}–{short_firsts[-1]:.1f} s')}", latency
     )
-    assert re.search(rf"(?<!\d){re.escape(f'{filter_first:.1f} s')}", prose)
+    assert re.search(rf"(?<!\d){re.escape(f'{filter_first:.1f} s')}", latency)
     assert re.search(r"(?<!\d)1\.1 s\b", prose) and re.search(r"(?<!\d)35 s\b", prose)
 
 
@@ -399,7 +413,9 @@ def test_front_page_performance_tables(bench):
     times, firsts, errors = _load_rtx3090_measurements(root)
     for name in ("README.md", "docs/index.md"):
         section = (root / name).read_text().split("## Performance\n")[1].split("\n## ")[0]
-        _check_front_page_performance(section, times, firsts, errors, bench)
+        _check_front_page_performance(
+            section, times, firsts, errors, bench, guide=_first_call_paragraph(root)
+        )
 
 
 @pytest.mark.parametrize(
@@ -481,13 +497,20 @@ def test_front_page_performance_current_mutation_control(bench, original, corrup
     root = Path(bench.__file__).resolve().parents[1]
     times, firsts, errors = _load_rtx3090_measurements(root)
     section = (root / "README.md").read_text().split("## Performance\n")[1].split("\n## ")[0]
-    _check_front_page_performance(section, times, firsts, errors, bench)
+    guide = _first_call_paragraph(root)
+    _check_front_page_performance(section, times, firsts, errors, bench, guide=guide)
     target = "| not run (80 GB dense) |" if original == "| OOM (80 GB dense) |" else original
     if original.startswith("0.5–0.9%"):
         # The front pages state only the checked overhead; the guide states the other.
         target = original.split(", and ")[0]
-    assert target in section
+    # The guide states the first-call latency, and the front page everything else.
+    assert (target in section) != (target in guide)
     with pytest.raises(AssertionError):
         _check_front_page_performance(
-            section.replace(target, corrupted, 1), times, firsts, errors, bench
+            section.replace(target, corrupted, 1),
+            times,
+            firsts,
+            errors,
+            bench,
+            guide=guide.replace(target, corrupted, 1),
         )

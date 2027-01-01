@@ -1,17 +1,13 @@
 # ![](assets/icon-light.svg#only-light){ .hero-icon width="42" height="42" style="vertical-align:-0.24em" }![](assets/icon-dark.svg#only-dark){ .hero-icon width="42" height="42" style="vertical-align:-0.24em" } Structax
 
-Structax is structured linear algebra for JAX, PyTorch and NumPy. Write a linear operator
-from its structure and state the quantities you need: solves, log determinants, inverse
-diagonals, samples and exact derivatives. Structax plans them together while `jax.jit` or
-`torch.compile` traces, so the 80 GB dense problem below needs only small core factors:
-one $20 \times 20$ Cholesky for the queries, plus a $40 \times 40$ LU for `jax.grad`.
+Structax is structured linear algebra for JAX, PyTorch and NumPy. Describe a matrix from
+its structure and ask for solves, log determinants, inverse diagonals, samples and exact
+derivatives. Structax plans them together, so the 80 GB dense problem below reduces to
+small shared factors.
 
 ```sh
 pip install structax
 ```
-
-A solve, a log determinant, the precision diagonal $\operatorname{diag}(K^{-1})$ and a
-gradient for a $100{,}000 \times 100{,}000$ covariance matrix $K$:
 
 ```python
 import jax
@@ -52,25 +48,49 @@ n = 100,000  yᵀK⁻¹y = 69464.82  log|K| = 38688.98
 grad shapes: (100000,) (100000, 20)
 ```
 
-The dense matrix is never formed. Through the Woodbury identity and the matrix
-determinant lemma, a `gp_terms` call computes one $20 \times 20$ Cholesky factor and
-shares it across the three outputs. A `jax.grad` call computes the same factor once for
-the value and the gradient, plus a $40 \times 40$ LU for the derivative of the log
-determinant.
-For $U$ of size $n \times k$ the work is $O(n k^2 + k^3)$ and the storage $O(n k)$, rather
-than $O(n^3)$ and $O(n^2)$. The diagram shows a solve and a log determinant sharing one
-factor.
+The dense matrix is never formed: the three queries share one $20 \times 20$ Cholesky factor.
+A `jax.grad` call computes that factor once for the value and the gradient, plus a
+$40 \times 40$ LU for the derivative of the log determinant.
+[`stx.plan`](guide/planning-and-limits.md#reading-explain)
+shows the chosen rules before anything runs.
 
 ![Solve and log determinant sharing one core factorization](figures/plan-light.svg#only-light)
 ![Solve and log determinant sharing one core factorization](figures/plan-dark.svg#only-dark)
 
-A different structure for $K$ gives a different plan for the same queries;
-[Get started](getting-started.md#swap-the-structure) shows a Kronecker product and a
-block-tridiagonal matrix. To inspect a plan before execution, build it with
-[`plan = stx.plan(queries)`](guide/planning-and-limits.md#reading-explain) and call
-`plan.explain()`, `plan.cost()`, `plan.diagram()` or `plan.program()`. The same
-decorators work under `torch.compile` for PyTorch tensors, as
-[frameworks and backends](guide/frameworks-and-backends.md) shows.
+## What is Structax?
+
+![The layers of Structax between applications and the JAX, PyTorch and NumPy backends](figures/stack-light.svg#only-light)
+![The layers of Structax between applications and the JAX, PyTorch and NumPy backends](figures/stack-dark.svg#only-dark)
+
+| Layer | Role |
+|---|---|
+| [Operators and queries](guide/operators-and-queries.md) | Build a matrix from diagonal, low-rank, Kronecker, block-tridiagonal, sparse, Toeplitz and other parts, and state the quantities you need |
+| [Query planner](guide/planning-and-limits.md) | Choose algebraic rules for all queries together and share factors between them |
+| [Exact derivatives](guide/derivatives.md) | Differentiate the mathematical query in JAX and PyTorch, reusing its factors |
+| [Safety and verification](concepts/contracts.md) | Bound formed matrices with `stx.Limits`, check solves with `verify_residuals`, and optionally bound errors with `stx.certify` or check NumPy plans in Lean 4 |
+
+Structax suits matrices that are too large to form and whose structure is known. For a
+small or unstructured matrix, `jnp.linalg` or `numpy.linalg` is usually sufficient.
+Structax does not detect structure in a dense array;
+[`stx.api.suggest_structure`](getting-started.md#starting-from-a-dense-array)
+inspects one and suggests builders.
+
+## Examples
+
+<table class="showcase" markdown>
+<tr markdown>
+<td markdown>[![Random-feature GP fitted by L-BFGS on 10,000 points](figures/examples/gp-hypers-posterior-light.svg#only-light)![Random-feature GP fitted by L-BFGS on 10,000 points](figures/examples/gp-hypers-posterior-dark.svg#only-dark)Gaussian processes](examples/gp-hyperparameters.md)</td>
+<td markdown>[![Matérn-3/2 posterior from the state-space smoother](figures/examples/state-space-gp-posterior-light.svg#only-light)![Matérn-3/2 posterior from the state-space smoother](figures/examples/state-space-gp-posterior-dark.svg#only-dark)State-space GPs & Kalman smoothing](examples/state-space-gp.md)</td>
+<td markdown>[![Laplace predictive uncertainty of a trained tanh network](figures/examples/laplace-predictive-light.svg#only-light)![Laplace predictive uncertainty of a trained tanh network](figures/examples/laplace-predictive-dark.svg#only-dark)Neural network uncertainty](examples/laplace-uncertainty.md)</td>
+</tr>
+<tr markdown>
+<td markdown>[![Shortcuts carry heat across the grid at once](figures/examples/graphs-heat-light.svg#only-light)![Shortcuts carry heat across the grid at once](figures/examples/graphs-heat-dark.svg#only-dark)Diffusion on graphs](examples/graphs.md)</td>
+<td markdown>[![Matrix-free Gauss–Newton against Adam](figures/examples/second-order-loss-light.svg#only-light)![Matrix-free Gauss–Newton against Adam](figures/examples/second-order-loss-dark.svg#only-dark)Second-order training](examples/second-order-training.md)</td>
+<td markdown>[![The Bures–Wasserstein geodesic between two Gaussians](figures/examples/bures-geodesic-light.svg#only-light)![The Bures–Wasserstein geodesic between two Gaussians](figures/examples/bures-geodesic-dark.svg#only-dark)Optimal transport & geometry](examples/optimal-transport-bures.md)</td>
+</tr>
+</table>
+
+See [all 25 examples](examples/index.md), each a notebook that opens in Colab.
 
 ## Performance
 
@@ -99,44 +119,31 @@ alternatives, it was 2.0× faster than PCG + SLQ (with an exact log determinant 
 a 0.0394% SLQ error), 42.3× faster than a sequential scan on the Kalman filter and 3.7×
 faster than full rebuild on online updates.
 
-On the other three workloads, hand-written code without checks is faster (checked /
-unchecked / hand-written: 11.994 / 8.749 / 3.420 ms for the filter, 12.533 / 12.542 /
-5.034 ms for online updates and 3.922 / 3.623 / 2.085 ms for the GP gradient), while
-Structax retains per-step checks and status tracking.
-
-Median first-call latency, including planning and compilation, was 4.7 s on the filter
-and 1.5–4.3 s on the other four workloads. See
+Specialized hand-written code without checks is faster on the other three workloads; see
 [RTX 3090 benchmarks](guide/benchmarks.md#rtx-3090-benchmarks)
-for provenance, unchecked timings, PyTorch results and reproduction commands.
+for unchecked timings, first-call latency, PyTorch results and reproduction commands.
 
-## When to use it
+## Guarantees
 
-Structax is intended for matrices too large to form densely whose structure is known,
-for computing several quantities of one matrix (solves, log determinants, variances,
-draws), and for differentiating through them. For a small or unstructured dense matrix,
-or a single solve, `jnp.linalg` or `numpy.linalg` is usually sufficient.
+A query with no plan within `stx.Limits` raises `stx.PlanningError` before any
+computation, so Structax never forms a larger dense matrix silently, and it adds no jitter
+or truncation. Direct square solves check their backward error by default
+(`verify_residuals=True`), and every result has an explicit status. Backward error alone
+does not bound the forward error; [`stx.certify`](reference/certification.md)
+checks a returned solve or action with exact dyadic or vectorized floating-point error
+bounds. Optional experimental Lean 4 checkers verify supported NumPy plans, and ordinary
+execution needs no Lean. See
+[contracts](concepts/contracts.md),
+[residual checks](guide/results-and-failures.md#what-a-solve-checks)
+and [Lean proofs](concepts/lean-proofs.md).
 
-Operators compose from diagonal, low-rank, Kronecker, banded, block-tridiagonal, sparse,
-Toeplitz, hierarchical, state-space and tensor-network parts, and from sums, products,
-blocks and inverses of these. Structax does not detect structure in a dense array.
-[`stx.api.suggest_structure`](getting-started.md#starting-from-a-dense-array) inspects an
-existing array and suggests builders and promises to check.
+## Ecosystem
 
-## Limits and correctness
-
-By default a plan forms no matrix with more entries than the largest input array or the
-longest vector dimension of the query; requesting a dense result also allows space for
-that result. A query with no plan within the limits raises `stx.PlanningError` before
-any computation and lists options that fit.
-
-With the default `verify_residuals=True`, a direct square solve is checked by applying
-$K$ as written, as defined in
-[residual checks](guide/results-and-failures.md#what-a-solve-checks). Use
-[`stx.certify`](reference/certification.md) to check a returned solve or action with
-exact dyadic or vectorized floating-point bounds.
-
-Structax is in pre-1.0 development. APIs may change between minor versions; see the
-[migration guide](guide/migration.md).
+| Use with | Support |
+|---|---|
+| JAX, Flax, Equinox | `jit`, `vmap`, `jvp` and `grad`; on NVIDIA GPUs, `pip install "jax[cuda12]" structax` |
+| PyTorch, NumPy, SciPy, Lineax | Autograd and `torch.compile`, eager NumPy, SciPy sparse matrices and Lineax operators; see [frameworks and backends](guide/frameworks-and-backends.md) |
+| Domain modules | [Distributions](guide/distributions.md), [state space and control](guide/state-space-and-control.md), [curvature](guide/curvature.md) and [implicit differentiation](guide/derivatives.md) |
 
 ## Documentation
 
@@ -164,3 +171,6 @@ Structax is in pre-1.0 development. APIs may change between minor versions; see 
   experimental Lean 4 verification of supported programs.
 - [API reference](reference/index.md): the public names, page by page.
 - [llms.txt](llms.txt): a plain-text summary of this version for coding agents.
+
+Structax is pre-1.0, and APIs may change between minor versions; see the
+[migration guide](guide/migration.md).

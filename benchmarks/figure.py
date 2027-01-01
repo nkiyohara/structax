@@ -274,7 +274,7 @@ def goal_graph():
 def write_figures(root=FIGURES):
     """Write the goal graph and the light and dark variant of every source figure."""
     (root / "goal-graph.svg").write_text(goal_graph(), encoding="utf-8")
-    for name in ("goal-graph", "plan", "scaling"):
+    for name in ("goal-graph", "plan", "scaling", "stack"):
         source = (root / f"{name}.svg").read_text(encoding="utf-8")
         for scheme in ("light", "dark"):
             (root / f"{name}-{scheme}.svg").write_text(themed(source, scheme), encoding="utf-8")

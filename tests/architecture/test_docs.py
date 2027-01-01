@@ -95,7 +95,7 @@ def test_the_figures_are_current(monkeypatch):
 
     figures = DOCS / "figures"
     assert (figures / "goal-graph.svg").read_text(encoding="utf-8") == goal_graph()
-    for name in ("goal-graph", "plan", "scaling"):
+    for name in ("goal-graph", "plan", "scaling", "stack"):
         source = (figures / f"{name}.svg").read_text(encoding="utf-8")
         for scheme in ("light", "dark"):
             variant = (figures / f"{name}-{scheme}.svg").read_text(encoding="utf-8")

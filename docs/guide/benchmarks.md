@@ -205,6 +205,9 @@ instead of 6 for the sum. Both Structax product configurations beat PCG plus
 SLQ (2.0× faster by default), while computing an exact log determinant instead
 of SLQ's 0.0394% relative error.
 
+Median first-call latency, including planning and compilation, was 4.7 s on the filter
+and 1.5–4.3 s on the other four workloads (JAX CUDA, default checks).
+
 On the full-output Kalman filter (means, covariances and marginal log-likelihood),
 median first-call latency (tracing, planning, compilation, initialization and first run)
 on JAX was 4.7 s by default and 2.3 s with verification off, compared with 5.6 s for the
