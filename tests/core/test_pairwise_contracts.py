@@ -17,7 +17,6 @@ from support.arrays import assert_close, assert_ok_value, to_host_array
 
 import structax as stx
 from structax.distributions import Gaussian
-from structax.interop import lean
 from structax.operators import Guarded, guard_operator
 
 
@@ -609,42 +608,6 @@ def test_guarded_selected_inverse_uses_sparse_factors(backend):
     bad = plan.results(query(stx.Status.VIOLATED))
     assert np.all(to_host_array(bad.status) == stx.Status.VIOLATED)
     assert np.isnan(to_host_array(bad.value)).all()
-
-
-def test_unified_lean_certificates_distinguish_exact_and_numerical_roots():
-    root = Path(__file__).resolve().parents[2] / "lean"
-    with stx.use_backend("numpy"):
-        matrix = np.array([[2.0, 1.0], [3.0, 4.0]])
-        vector = np.array([3.0, 4.0])
-        diagonal = stx.diag(np.array([2.0, 5.0]))
-        queries = {
-            "structured": stx.apply(diagonal, vector),
-            "tensor": stx.einsum("ij,j->i", matrix, vector),
-        }
-        exact = lean.prove(stx.plan(queries), lean_root=root, derivative="forward")
-        queries["estimated"] = stx.trace(
-            stx.dense(matrix), method=stx.methods.Hutchinson(2), key=np.int64(7)
-        )
-        mixed = lean.prove(stx.plan(queries), lean_root=root)
-
-    assert exact.full_plan
-    assert tuple(c.path for c in exact.certificates) == ("structured", "tensor")
-    for certificate in exact.certificates:
-        assert f"theorem {certificate.declaration}" in exact.source
-        assert certificate.derivative_declaration
-        assert f"theorem {certificate.derivative_declaration}" in exact.source
-        assert all(step.rule.proof in exact.theorems for step in certificate.steps)
-    assert not mixed.full_plan
-    assert tuple(c.path for c in mixed.certificates) == ("structured", "tensor")
-    (gap,) = mixed.gaps
-    (numerical,) = mixed.numerical_specs
-    assert gap.path == "estimated"
-    assert numerical.methods == (stx.methods.Hutchinson,)
-    assert numerical.rule.name in gap.reason
-    assert gap.declaration is None
-    assert f"value certificate gap: {numerical.rule.name}" in mixed.source
-    assert numerical.supporting_theorem == "Structax.Estimators.trace_hutchinson"
-    assert f"#check @{numerical.supporting_theorem}" not in mixed.source
 
 
 @pytest.mark.parametrize("event_axis", [0, -1], ids=["columns", "rows"])

@@ -1,4 +1,4 @@
-"""Render matrix expressions and equality declarations in Lean."""
+"""Render matrix expressions and exact literals in Lean."""
 
 from functools import reduce
 
@@ -141,21 +141,3 @@ class _Matrices:
                 return f"(Matrix.map {matrix} star)"
             case "plain":
                 return matrix
-
-    def result(self, step):
-        inputs = len(self.variables)
-        rhs = self.read(step.result)
-        if len(self.variables) != inputs:
-            raise Unsupported("rewrite result uses arrays outside the source matrix interpretation")
-        return rhs
-
-
-def _theorem(name, variables, lhs, rhs, tactic, premises):
-    binders = "".join(f" ({name} : {type_})" for (_, type_), name in variables.items())
-    assumptions = "".join(f"\n    ({p.name} : {p.statement})" for p in premises)
-    return (
-        f"\ntheorem {name} {{𝕜 : Type}} [RCLike 𝕜]{binders}{assumptions} :\n"
-        f"    {lhs} =\n"
-        f"      {rhs} := by\n"
-        f"{tactic}"
-    )

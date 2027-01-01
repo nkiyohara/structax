@@ -27,68 +27,6 @@ def _exact(values):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("dtype", [np.float32, np.float64])
-def test_product_of_two_rounded_values_after_reload(dtype, lean_library, tmp_path):
-    with stx.use_backend("numpy"):
-        d, e = np.array([-3, 7], dtype), np.array([5, 9], dtype)
-        query = _inverse_product(d, e)
-        path = tmp_path / "product.json"
-        stx.serialization.save_plan(stx.plan(query), path)
-        plan = stx.serialization.load_plan(path)
-        (obligation,) = lean.prove(plan).coverage.bounds
-        assert isinstance(obligation, lean.ProductObligation)
-        assert obligation.factor_slots == (0, 1) and obligation.inverse == (True, True)
-        checked = lean.check(plan, lean_root=ROOT)
-        assert checked.source == obligation.source
-        assert checked.rational_entries == 5 * d.size
-        answer = checked.run(query)
-        ((bound,),) = answer.bounds
-        (result,) = answer.results
-        assert answer.fingerprint == checked.fingerprint
-        assert result.ok and result.value.dtype == dtype
-        np.testing.assert_array_equal(result.value, (1 / e) * (1 / d))
-        assert isinstance(bound, lean.ProductBound)
-        a, b = bound.operands
-        assert (a.index, b.index, bound.index) == obligation.instructions
-        assert [plan._program.body[i].op for i in obligation.instructions] == ["div", "div", "mul"]
-        assert (a.operands[0].index, b.operands[0].index) == (0, 1)
-        for operand, values in ((a, e), (b, d)):
-            assert operand.operation == "reciprocal"
-            exact = [1 / x for x in _exact(values)]
-            error = max(abs(x - y) for x, y in zip(exact, _exact(1 / values), strict=True))
-            assert operand.error == operand.local_error == error > 0
-            assert operand.norm_upper == max(map(abs, exact))
-        observed = _exact(result.value)
-        rounded = [x * y for x, y in zip(_exact(1 / d), _exact(1 / e), strict=True)]
-        exact = [1 / (x * y) for x, y in zip(_exact(d), _exact(e), strict=True)]
-        local = max(abs(x - y) for x, y in zip(observed, rounded, strict=True))
-        assert bound.local_error == local > 0
-        linear = a.error * b.norm_upper + a.norm_upper * b.error
-        assert bound.error - local - linear == a.error * b.error > 0
-        assert max(abs(x - y) for x, y in zip(observed, exact, strict=True)) <= bound.error
-        assert max(map(abs, exact)) <= bound.norm_upper
-
-        d[:] = [2, 4]
-        e[:] = [4, 8]
-        assert checked.run(query).bounds[0][0].error == 0
-        # An underflowed zero is finite. The exact product is still positive.
-        d[0] = e[0] = np.ldexp(1.0, np.finfo(dtype).maxexp - 2)
-        with np.errstate(under="ignore"):
-            tiny = checked.run(query)
-        assert tiny.results[0].value[0] == 0
-        true_error = 1 / Fraction(float(d[0])) ** 2
-        assert tiny.bounds[0][0].local_error == tiny.bounds[0][0].error == true_error > 0
-        e[0] = 4
-        for invalid in (0, np.nan, np.inf, np.nextafter(dtype(0), dtype(1))):
-            d[0] = invalid
-            with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
-                failed = checked.run(query)
-            assert failed.bounds == ((None,),)
-            assert failed.results[0].status == stx.Status.UNRESOLVED
-            assert np.isnan(failed.results[0].value).all()
-
-
-@pytest.mark.slow
 def test_mixed_outputs_share_observations_but_keep_every_edge(lean_library, monkeypatch):
     with stx.use_backend("numpy"):
         d, e = np.array([3.0, 7.0]), np.array([5.0, 9.0])
@@ -265,22 +203,6 @@ def test_unbound_product_is_refused_before_lean(monkeypatch, part):
         )
         with pytest.raises(stx.Unsupported):
             lean.check(changed, lean_root=ROOT)
-
-
-def test_product_gaps_and_correlated_probes_stay_explicit():
-    with stx.use_backend("numpy"):
-        q = _inverse_product(np.array([3.0]), np.array([5.0]))
-        disabled = stx.plan(q, verify_residuals=False)
-        coverage = lean.prove(disabled).coverage
-        assert not coverage.bounds and "runtime checks" in coverage.bound_gaps[0].reason
-        with pytest.raises(stx.Unsupported, match="runtime checks"):
-            lean.check(disabled, lean_root=ROOT)
-        x = stx.dense(np.eye(4))
-        trace = stx.trace(x, method=stx.methods.XTrace(4), key=np.array(0))
-        coverage = lean.prove(stx.plan(trace)).coverage
-        assert coverage.numerical and coverage.bounds == () and coverage.bound_gaps[0].root == 0
-        with pytest.raises(stx.Unsupported, match="Output 0"):
-            lean.plan(trace, lean_root=ROOT)
 
 
 @pytest.mark.slow

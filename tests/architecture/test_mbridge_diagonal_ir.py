@@ -90,21 +90,6 @@ def test_each_output_derives_its_specification_through_both_paths():
     assert "solve_bounds" not in product and "kernel" not in product
 
 
-def test_bound_export_requires_the_bridge_theorem():
-    plan = stx.plan(_pinned_queries())
-    declared = lean.theorems()
-    obligations, gaps = _checked.bound_obligations(plan, declared)
-    assert len(obligations) == 2 and not gaps
-    for kind, bridge in (
-        ("solve", "Structax.IR.MBridge.solve_bounds"),
-        ("product", "Structax.IR.MBridge.product_bounds"),
-    ):
-        obligations, gaps = _checked.bound_obligations(plan, declared - {bridge})
-        assert len(obligations) == 1
-        (gap,) = gaps
-        assert f"lacks the {kind} bound theorem" in gap.reason
-
-
 def _solve_plan():
     d = stx.diag(np.array([2.0, -4.0]))
     return stx.plan(stx.solve(d, np.array([[6.0, 2.0, 8.0], [4.0, 8.0, 16.0]])))

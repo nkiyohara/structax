@@ -106,7 +106,7 @@ def test_fourier_cluster_uses_laws_and_exposes_lean_citations():
         assert rule.law is not None
         assert rule.law.domain is square_blocks
 
-    # Verify offline Lean audit sees migrated Law theorems identically to plain string proofs.
+    # Every selected law must resolve in the installed theorem index.
     with use_backend("numpy"):
         h = np.zeros((3, 2, 2))
         h[0] = [[5.0, 0.3], [0.3, 4.0]]
@@ -117,14 +117,14 @@ def test_fourier_cluster_uses_laws_and_exposes_lean_citations():
             (stx.solve(a, np.ones(6)), stx.slogdet(a), stx.diagonal(stx.inv(a)), stx.eigvals(a)),
             limits=stx.Limits(max_dense_entries=0),
         )
-        proof = lean.prove(plan)
-        assert not proof.missing
+        citations = {rule.proof for rule in plan.rules_used}
+        assert citations <= declared
         assert {
             "Structax.BlockToeplitz.fourier_solve",
             "Structax.BlockToeplitz.fourier_det",
             "Structax.BlockToeplitz.fourier_inverse_diagonal",
             "Structax.BlockToeplitz.fourier_eigenvalues",
-        } <= set(proof.theorems)
+        } == citations
 
 
 def test_rectangular_block_circulant_and_toeplitz_refused_by_law_domain():

@@ -17,7 +17,6 @@ from typing import Any, ClassVar, TypeVar
 
 import numpy as np
 
-from ...api import Plan
 from ...backends import by_name
 from ...certification.guarantees import Claim, Guarantee, TcbTier, describe
 from ...errors import Unsupported
@@ -27,7 +26,6 @@ from ...ir.layout import InputLayout, InputSlot, input_slots
 from ...ir.program import Output, live
 from ...kernels import CORE
 from ...kernels.library import KernelRef, routine
-from ...planner.report import output_keys
 from ...planner.structure import separate_inputs
 from ...planner.verification import CheckerUnavailable, ProofRejected
 from ...queries import DiagonalEntries, Query
@@ -36,7 +34,6 @@ from ...serialization.plans import program_fingerprint
 from ._bounds import Diagonal, VerifiedRun, validate
 from ._diagonal import IMPORTS, SolveInputs, solve_slots, solve_source
 from ._kernel import _all_live
-from ._manifest import BoundObligation, CertificateGap, ProductObligation
 from ._observations import Observations, steps
 from ._product import ProductInputs, Step, product_slots, product_source
 
@@ -66,21 +63,6 @@ example : Structax.CheckedProduct.Bounds query program status :=
 example : Structax.TightDiagonalBounds.ProductBounds query program.read program.budget status :=
   by with_reducible exact tight
 """
-
-# A Lean tree must provide the frozen implication, its bridge and the row-wise bounds.
-_BRIDGES = {
-    "solve": (
-        "Structax.CheckedSolve.bounds_of_solve",
-        "Structax.IR.MBridge.solve_bounds",
-        "Structax.TightDiagonalBounds.of_solve",
-    ),
-    "product": (
-        "Structax.CheckedProduct.bounds_of_product",
-        "Structax.IR.MBridge.product_bounds",
-        "Structax.TightDiagonalBounds.of_product",
-    ),
-}
-
 
 _ALLOWED_AXIOMS = ("propext", "Classical.choice", "Quot.sound")
 
@@ -456,46 +438,6 @@ def _proof(layout: InputLayout, program: Program, targets: tuple[Target, ...]) -
         else:
             parts.append(checked)
     return _Proof("\n".join([*parts, _CONFIRM]), tuple(products))
-
-
-def bound_obligations(
-    plan: Plan, declared: frozenset[str]
-) -> tuple[tuple[BoundObligation | ProductObligation, ...], tuple[CertificateGap, ...]]:
-    """Export the checked execution contract separately from exact identities."""
-    layout, program = plan._layout, plan._program
-    paths = output_keys(layout.tree)
-    try:
-        if layout.backend != "numpy":
-            raise Unsupported("Checked bounds require the NumPy backend")
-        _bindings(program)
-    except Unsupported as error:
-        return (), tuple(CertificateGap(i, path, str(error)) for i, path in enumerate(paths))
-
-    obligations: list[BoundObligation | ProductObligation] = []
-    gaps = []
-    for i, path in enumerate(paths):
-        try:
-            (target,) = checked_targets(layout, (i,))
-            kind = "product" if isinstance(target.spec, ProductInputs) else "solve"
-            if not set(_BRIDGES[kind]) <= declared:
-                raise Unsupported(f"The Lean project lacks the {kind} bound theorem")
-            if kind == "product" and not plan._assembled.graph.verify_residuals:
-                raise Unsupported("Checked products require runtime checks")
-            proof = _proof(layout, program, (target,))
-        except Unsupported as error:
-            gaps.append(CertificateGap(i, path, str(error)))
-            continue
-        if isinstance(target.spec, SolveInputs):
-            rhs = target.inputs[target.spec.rhs.index]
-            columns = target.spec.rhs.shape[1]
-            obligations.append(BoundObligation(i, path, target.factors, rhs, columns, proof.source))
-        else:
-            ((_, root),) = proof.products
-            ids = tuple(sorted(s.index for s in steps((root,)) if s.operation != "input"))
-            obligations.append(
-                ProductObligation(i, path, target.factors, target.spec.inverse, ids, proof.source)
-            )
-    return tuple(obligations), tuple(gaps)
 
 
 @dataclass(frozen=True, slots=True, init=False, repr=False)

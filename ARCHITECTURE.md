@@ -419,14 +419,6 @@ columns. A numerical bound makes no claim about the producing program.
   the original matrix, never the shifted one. Beyond `MAX_ORDER` or `MAX_PRODUCTS` a
   separate checker of tier `Diagnostic` admits the query, so that every request refuses it.
 
-#### Offline audit
-
-* **`lean.prove(plan)`** exports source for offline coverage and gap auditing
-  by root. [#138](https://github.com/nkiyohara/structax/issues/138) tracks
-  retirement in v0.8.0. `Proof.check(lean_root)` compiles trusted source and returns
-  accepted theorem names by root. A successful audit neither binds an
-  executable nor establishes a numerical bound.
-
 #### Guarantees and evidence
 
 Each checked object's `guarantees` tuple follows its selected roots in query
@@ -481,7 +473,7 @@ a timeout and exhausted candidates. Never fall back to ordinary execution.
 | Conditional numerical bounds | Preserve the solve implications and observed product transfer. Keep repeated uses, cross terms, returned precision, original-system checks and failure isolation. Evidence for an intermediate never certifies a final output. For a definite solve, compare both sides with the exact error in both dtypes and storage formats, and refuse an asymmetric, singular or indefinite matrix, the residual of the shifted matrix and a system beyond the size limit. |
 
 Record one entry per requested public output and verification path. Keep
-internal values separate. Report references, exported obligations, Lean
+internal values separate. Report references, generated source, Lean
 acceptance, executable binding, caller premises, runtime evidence, arithmetic,
 error bounds and derivative scope independently. Publish unsupported cases
 with reasons. Preserve the successful
@@ -668,11 +660,11 @@ base case list. These checks still rely on the workflow definition and the
 accuracy of the producers' reports. Review changes to both.
 
 When the comparison base predates the verification cases, CI also compares
-test obligations against `ca243bb`. The Lean job runs the emitter pinned by Git blob
+test obligations against `LEAN_BASELINE`. The Lean job runs the emitter pinned by Git blob
 in `COMPARATOR_EMITTER`. When migrating the Python API, compare its output
 byte for byte with the previous emitter on its original library. Keep the
 independent `COMPARATOR` revision fixed. A fresh `comparator` runner checks the JUnit results with the case
-list at `ca243bb`. It uses the reviewed driver, challenges and Lake
+list at `LEAN_BASELINE`. It uses the reviewed driver, challenges and Lake
 configuration. Publication checks the current
 mandatory Lean cases in its own report before building. Keep all eight
 selection and Woodbury checks and the twelve malformed pairs, including their

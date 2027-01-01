@@ -10,11 +10,10 @@ complex matrices, contains no `sorry` or `admit`, and declares no axioms of its 
 its proofs rest only on the standard axioms that Mathlib uses. CI builds the library
 and checks for `sorry`, `admit` and `axiom` on every change.
 
-Ordinary planning and execution do not require Lean. The module
-`structax.interop.lean` provides three kinds of evidence about a plan, described in
-[verification paths](#verification-paths): an offline audit of the exported proof
-obligations, exact agreement of a frozen program with its query, and conditional error
-bounds evaluated at run time. Each has its own scope and trust assumptions.
+Ordinary planning and execution do not require Lean. The
+[verification paths](#verification-paths) in `structax.interop.lean` cover exact
+agreement of a frozen program with its query and conditional error bounds
+evaluated at run time. Each has its own scope and trust assumptions.
 
 !!! warning "Experimental interfaces"
 
@@ -44,7 +43,6 @@ alone. A real diagonal solve can have both.
 
 | Guarantee | Entry points | Established | Not established |
 |---|---|---|---|
-| Offline audit | `lean.prove(plan)` | Lean source for the supported exact steps of a plan: an end-to-end certificate for each supported query, its premises and the remaining gaps. A certificate is a proof once Lean compiles the source. | No program is executed or bound to an execution. Iterative, randomized and floating-point methods are listed as numerical specifications. |
 | Exact agreement of a frozen SSA program | `lean.check(plan, require="exact")`, and the exact part of `lean.check(plan)` and `lean.plan` | Before execution, Lean proves that the selected final program computes each requested output of the query in exact arithmetic, including its guard, status and failure mask. Each later call runs that frozen program. | Floating-point accuracy. The Woodbury, block, Kronecker pencil and mixed solves assume exact kernel equations for the factorizations and substitutions on successful columns. |
 | Conditional runtime error bounds | `Checked.run`, after `lean.check(plan)` or `lean.plan(query)` | Lean proves an implication from numerical tests to an error bound before execution. Each call evaluates the tests in exact rational arithmetic on the actual inputs and outputs, and returns a bound for each successful column or product. | Bounds for other operations. A bound applies only to the call that produced it. |
 
@@ -67,21 +65,16 @@ For a single vector `b` of shape `(n,)`, build the query with
 | Products and solves with [Kronecker pencils](#checking-a-kronecker-pencil) | `lean.check` and `lean.plan` | `require="exact"` |
 | [Dense actions](#checking-dense-actions-before-execution) and [2 × 2 block solves](#checking-a-block-solve) | `lean.check` | `require="exact"` |
 
-Evidence belongs to one requested output on one path. For example, in the
-[two reference Woodbury pairs](https://github.com/nkiyohara/structax/blob/ca243bb/tests/architecture/test_woodbury_ir.py),
-the dedicated checker accepted both outputs of each pair, the generic exporter emitted
-no complete output certificate for either pair, and automatic selection did not support
-these queries. [Selection](#selecting-a-woodbury-solve-and-logdet) has since gained
-support for them under `require="exact"`. These results describe different operations on
-the same inputs and are reported separately.
+Evidence belongs to one requested output on one path. For example, both
+`lean.check` and [selection](#selecting-a-woodbury-solve-and-logdet) cover the
+[two reference Woodbury pairs](https://github.com/nkiyohara/structax/blob/ca243bb/tests/architecture/test_woodbury_ir.py)
+under `require="exact"`. Asking for a numerical bound on the pair still fails.
 
 An explicit verification request succeeds only if every requested output meets every
 requested condition. An unsupported operation, a rejected proof, an unavailable
 verifier and a timeout have distinct outcomes. If no acceptable program is found,
-selection fails; ordinary execution remains available through a separate request.
-An ordinary plan can run with gaps reported by `prove`, and every answer carries its
-runtime status. Verified selection and checked execution do not substitute an
-unchecked answer.
+selection fails. You can still request an ordinary plan separately. Each
+answer carries its runtime status.
 
 The checked program is fixed for each execution. Save the ordinary plan, check it
 again after loading and evaluate data-dependent conditions afresh. The
@@ -100,15 +93,15 @@ of [a contraction and a solve of it](#checking-a-tensor-contraction-and-a-solve-
 | Column | Meaning |
 |---|---|
 | Case, Root, Output | The workload, the zero-based position of the public output and its operation |
-| Route | `lean.plan` (selection under the joint objective), `checked` (`lean.check` on an existing plan) or `lean.prove` (offline audit) |
-| Checker | The checker or exporter that produced the row |
+| Route | `lean.plan` (selection under the joint objective) or `checked` (`lean.check` on an existing plan) |
+| Checker | The checker that produced the row |
 | Generated, Accepted | Whether a complete proof was generated, and whether Lean accepted it |
 | Bound SSA | Whether the accepted proof is bound to the frozen program that was executed |
 | Status | The status of each column in that execution: 0 is `OK` and 2 is `UNRESOLVED` |
 | Error evidence or gap | The exact arithmetic contract and any rational error bound, or the reason for a gap |
-| `requested_guarantee` | The requirement set before checking. The offline audit has none. |
-| `exact_accepted`, `execution_bound` | Whether Lean accepted the proof and whether it applies to the frozen execution. An offline certificate has no execution binding. |
-| `bound_available`, `bound_established` | An available bound can be an offline obligation. Establishment requires a runtime bound for every column of that output in the sample. |
+| `requested_guarantee` | The requirement set before checking. |
+| `exact_accepted`, `execution_bound` | Whether Lean proved exact agreement and whether the program was bound to an execution. |
+| `bound_available`, `bound_established` | Availability describes the checked program. Establishment requires a runtime bound for every column of that output in the sample. |
 | `assumptions`, `tcb_tier`, `trust` | Caller promises and premises, the level of checking and the components trusted by the proof |
 | `fp_profile`, `bound_direction`, `exactness`, `probability` | The backend and dtype, which sides of the error are bounded, the arithmetic used and any probability claim |
 
@@ -134,9 +127,7 @@ The second command reruns every request and compares both files byte for byte. A
 proofs cover the forward computation only. An unsupported tuple request records its
 refusal on each requested root.
 
-For generic exports the script compiles complete certificates and audits their axioms.
-Plan references, open propositions and separately exported bound obligations do not
-establish a proof for a root. Only rows with a frozen execution report a status and
+Only rows with a frozen execution report a status and
 observations. Exact fractions are strings in the JSON. Residual diagnostics can vary
 with the numerical environment. A column can fail even when Lean accepted the program.
 JUnit tracks execution of the required tests separately.
@@ -159,151 +150,7 @@ The comparator check described in [statement comparison](#statement-comparison-w
 guards the generated statements against weakening, but not the correspondence between
 the Python execution and its Lean encoding.
 
-## Offline audit with `lean.prove`
-
-Use `lean.prove(plan)` for offline coverage and gap auditing. It exports Lean
-source for the exact steps without running Lean or executing the plan.
-Compiling the source establishes the certificates it contains. This audit
-cannot bind an executable or establish a bound on a call.
-[#138](https://github.com/nkiyohara/structax/issues/138) tracks its retirement.
-
-### A certificate for a plan
-
-`lean.prove(plan)` returns a `Proof`. For each query whose steps are all
-exact and have a symbolic meaning, it emits one theorem, a *plan certificate*, that
-states the value the recorded program computes and the value of the query as written,
-for the given shapes, and proves them equal. Queries it cannot certify are listed as gaps,
-each with its reason.
-
-```python
-import numpy as np
-
-import structax as stx
-from structax.interop import lean
-
-with stx.use_backend("numpy"):
-    D = stx.diag(np.array([2.0, 5.0]), stx.positive_definite)
-    A = np.array([[2.0, 1.0], [3.0, 4.0]])
-    y = np.array([3.0, 4.0])
-    queries = {
-        "solved": stx.inv(D) @ y,
-        "contracted": stx.einsum("ij,j->i", A, y),
-        "estimated": stx.trace(
-            stx.dense(A), method=stx.methods.Hutchinson(num_probes=2), key=np.int64(7)
-        ),
-    }
-    proof = lean.prove(stx.plan(queries))
-
-print(proof.full_plan)
-for certificate in proof.coverage.end_to_end:
-    print(certificate.path, certificate.declaration, [step.rule.name for step in certificate.steps])
-for spec in proof.numerical_specs:
-    print(spec.rule.name, [method.__name__ for method in spec.methods], spec.supporting_theorem)
-```
-
-```text
-False
-solved plan_certificate_0 ['solve_diagonal']
-contracted plan_certificate_1 ['contract_network']
-trace_hutchinson ['Hutchinson'] Structax.Estimators.trace_hutchinson
-```
-
-The solve and the contraction are certified: `plan_certificate_0` and
-`plan_certificate_1` are theorems in `proof.source`. The trace estimate is not, and
-`full_plan` is false because of it. Hutchinson's estimator is random, so no equality
-holds between its output and the trace; it is reported as a numerical specification
-instead, with the theorem that supports it, $\operatorname{tr} A = \mathbb E[z^{\mathsf H} A z]$.
-
-The diagonal solve generates a proposition for its input conditions and an
-equality under those conditions. Here is the start of the declaration.
-
-```text
-structure plan_certificate_0_Conditions {𝕜 : Type} [RCLike 𝕜] (x0 : Fin 2 → ℝ) (x1 : Fin 2 → ℝ) : Prop where
-    (nonzero_0 : ((x0 0) : 𝕜) ≠ (0 : 𝕜))
-    (nonzero_1 : ((x0 1) : 𝕜) ≠ (0 : 𝕜))
-
-variable {𝕜 : Type} [RCLike 𝕜] (x0 : Fin 2 → ℝ) (x1 : Fin 2 → ℝ)
-theorem plan_certificate_0 :
-    plan_certificate_0_Conditions (𝕜 := 𝕜) x0 x1 →
-```
-
-`x0` holds the diagonal and `x1` holds the right-hand side. Each `Premise`
-records a name, a Lean statement, its origin and the runtime evidence.
-A zero entry makes this solve return `UNRESOLVED`. Other plans may rely on
-properties supplied by the caller without checking them at run time.
-
-The conditions record the full domain of the selected plan. A particular
-equality can hold on a larger domain. For example, cancellation of a guarded
-divisor uses `conditions.nonzero_0` for the first entry. A property used only
-to select a plan can appear in the conditions without being used by the
-algebraic proof. When calling a generated conditional theorem from Lean,
-pass the conditions together, for example `⟨h0, h1⟩` for this solve.
-
-Save `proof.source` to a file and check it from the `lean/` directory.
-
-```text
-lake env lean -DwarningAsError=true Certificate.lean
-```
-
-The certificate is a proof only once Lean accepts the source. The tests
-compile the generated declarations with warnings promoted to errors.
-
-### Contents of a `Proof`
-
-| Field | Contents |
-|---|---|
-| `certificates` | One `Certificate` per certified query, with its declaration, its steps and its premises |
-| `coverage` | A `Coverage` that sorts the plan's rules: `end_to_end` (certified queries), `algebraic`, `definitional` and `delegations` (resolved rule references by role: `identity`, `definitional` and `delegation`), and `numerical` |
-| `gaps` | One `CertificateGap` per query that has no certificate, with the reason |
-| `numerical_specs` | One `NumericalSpec` per iterative, randomized or floating-point method: the rule, the methods and the theorem that supports it, if any |
-| `obligations` | Each exact rule of the plan with the theorem it cites |
-| `unvalidated` | The exact steps not instantiated for the given shapes |
-| `full_plan` | Whether every query of the plan is certified |
-| `trusted` | What the result still rests on |
-| `source` | The Lean source |
-
-With `derivative="forward"` or `"reverse"`, `prove` exports an algebraic
-comparison of the tangent or reverse scalar program against a formula
-derived independently from the query. Each supported certificate carries
-a `derivative_declaration`. The `proof.derivative` record separates the
-mode, active input slots, joint pricing mask, differentiated SSA, agreement
-declarations and differentiability theorem. An export still requires Lean
-acceptance.
-
-For the real vector action `stx.diag(d) @ b` on two independent slots
-with no promises, `proof.check_derivative(lean_root)` checks the program
-equalities and audits `Structax.Diagonal.action_derivative`. This
-`HasFDerivAt` theorem gives the coordinate map
-$(d_i,b_i) \mapsto d_i b_i$ the differential
-$d_i\,\delta b_i+b_i\,\delta d_i$ for all real inputs, including zeros.
-The correspondence assumes exact arithmetic on successful value paths
-and the Python translation of the operand layout and operations. There is
-no floating-point guarantee. A forward-only audit, other query classes
-and requests for second-order proofs cannot establish this claim and
-raise `Unsupported` when a differentiability proof is required.
-
-### Bound obligations
-
-`lean.prove(plan).coverage.bounds` lists emitted
-[`BoundObligation`](../reference/interop.md#structax.interop.lean.BoundObligation)
-records for solves and
-[`ProductObligation`](../reference/interop.md#structax.interop.lean.ProductObligation)
-records for diagonal products. Each includes original input slots, the output
-number and standalone Lean source. `coverage.bound_gaps` identifies other outputs and
-the reason each lacks a conditional guarantee. This partition is independent
-of `coverage.end_to_end`, which tracks exact equalities. Exporting source
-runs neither the checker nor the numerical tests. `lean.plan` checks the
-conditional theorem for the selected program. A call to `run` records the
-actual evidence for that invocation.
-
-### What an export proves
-
-| Category | Content |
-|---|---|
-| Proved once Lean accepts the source | Each Lean declaration under its own hypotheses, including any preservation premise. For each certified query, that the recorded exact program computes the value of the query for the given shapes under the premises. |
-| Assumed and checked at run time | The premises of a certificate, such as a nonzero pivot or a positive definite block. The promises made with `stx.assume` or a property argument, which the plan either verifies as a side effect of its own work or lists in `plan.relied_on`. |
-| Specified, not proved equal | Iterative, randomized and floating-point methods such as CG, Lanczos, SLQ and Hutchinson, listed in `numerical_specs`. Their answers carry a status from run-time checks, such as the residual of a solve (`verify_residuals=True`, the default) or a convergence test. No theorem states that the computed number equals the exact one. |
-| Trusted | The components named in `proof.trusted`: the translation from Python operator trees to Lean matrices, the meaning of each supported kernel, the indexing conventions of Kronecker products and block matrices, and the numerical kernels. |
+## Rule citations
 
 ### The theorem library
 
@@ -313,9 +160,8 @@ elaborated library during the build. The index records the Lean toolchain,
 the Mathlib revision and a digest of the sources and build configuration.
 
 To inspect a separate checkout, pass its Lean directory to
-`lean.theorems(lean_root=root)` or `lean.prove(plan, lean_root=root)`. These calls read
-the local theorem declarations. Compile the generated source against that
-checkout to check the proof.
+`lean.theorems(lean_root=root)`. This reads the local declarations without
+checking a program.
 
 ```python
 from structax.interop import lean
@@ -365,8 +211,7 @@ logabsdet_leaf     Structax.Closure.logabsdet_leaf
 |---|---|---|
 | Does a reference resolve? | 1065 of 1072 registered rules cite a declaration | A name check only. Source comments never enter this count. |
 | Does a theorem prove the specific rule under its advertised premises? | Review the statement and premises for that rule | No verified library-wide count is available. |
-| Is a selected step linked to an expression? | `proof.validations` and `proof.unvalidated` | The exporter records instantiated rewrites and remaining gaps. Compile the emitted goals to check them. |
-| How many outputs have complete exported certificates? | `proof.coverage.certified_roots` out of `proof.coverage.roots` | This plan and derivative mode only. Compilation and execution checks are separate. |
+| Which outputs are covered? | `checked.outputs` and `checked.guarantees` | The indices and guarantees are in query order. |
 | What did Lean accept? | Check the statement, hypotheses and permitted axioms in the selected Lean environment. | A caller promise such as positive definiteness of the full LU example remains a premise. |
 | Which computation ran? | Bind the accepted program, inputs, aliases, kernels, results, guards and masks. | Report each requested public output separately. Internal factors can serve several outputs. |
 | What numerical bound holds? | Inspect the conditional theorem and evidence for this execution and column. | A successful status alone gives no general rounding guarantee. |
@@ -383,7 +228,7 @@ They do not establish the soundness of that Python match.
 
 Two further rules reshape between the tensor and matrix coordinates.
 `Structax.TensorCut.row_major_reshape` proves the flat and paired indices round
-trip. The exporter classifies this as a coordinate definition. A recurrence
+trip. `Obligation.role` classifies this as a coordinate definition. A recurrence
 identity such as `Structax.RandNLA.ic0_entry` alone cannot establish the accuracy
 of incomplete Cholesky.
 
@@ -530,8 +375,7 @@ arrays of the same layout and sharing pattern. The result shape follows the quer
 The Python lowering, binding of kernels, and the actual numerical observations
 remain trusted. No floating-point accuracy bound follows from equality in
 exact arithmetic. The separate diagonal contracts below can provide such
-bounds after checking the returned values. The generic `lean.prove` exporter
-keeps its own coverage accounting.
+bounds after checking the returned values.
 
 ## Checking a Woodbury solve
 
@@ -591,8 +435,8 @@ norm calculation and failure sentinel. This translation and the numerical
 kernels remain trusted. Floating-point LU and substitution need not satisfy
 the exact equations. A successful runtime check gives the plan's ordinary
 diagnostics. It does not establish the exact premises, uniqueness or a
-floating-point error bound. This path checks an already selected plan and
-does not change `lean.prove` coverage. To let the planner look for a program that
+floating-point error bound. This path checks an already selected plan.
+To let the planner look for a program that
 passes, use [`lean.plan`](#selecting-a-woodbury-solve-and-logdet).
 
 ## Checking a Woodbury solve and logdet together
@@ -724,7 +568,7 @@ A solve divides by sums of two eigenvalues, one from each axis. It is `UNRESOLVE
 of these sums cancels to the rounding of its terms, or, for a pencil that is not
 definite, if one of its rows does. The second check multiplies each factor by three
 vectors. Lean reads the first check together with the test for a zero divisor, and the
-second together with the residual. Before Lean runs, the exporter matches both checks
+second together with the residual. Before Lean runs, the checker matches both checks
 exactly and requires that every guard and status that reads one check of a pair also
 reads the other.
 
@@ -961,7 +805,7 @@ It independently tests $\lVert D x-b\rVert_2 \leq
 \tau(\lVert D\rVert_2 \lVert x\rVert_2 + \lVert b\rVert_2)$ with the ordinary
 solve tolerance. A failed check returns `UNRESOLVED` and masks that column
 with NaNs. This extra runtime work and the offline Lean invocation are opt-in.
-Ordinary planning and `lean.prove` do not run a Lean process.
+Ordinary planning does not run a Lean process.
 
 ### Reading the bounds
 
@@ -1588,9 +1432,8 @@ definiteness of a full matrix that the program never factors.
 The contract assumes exact kernel equations for the factorization and substitutions,
 as in [checking an existing solve and logdet pair](#checking-a-woodbury-solve-and-logdet-together).
 It makes no claim about rounding or about the reverse pass, even when
-`optimize="joint"` includes that pass in the price. Selection is also separate from
-[`lean.prove`](#verification-paths), which exports obligations without accepting a
-program, and from [`lean.check`](#checking-an-existing-plan), which never replaces the
+`optimize="joint"` includes that pass in the price. To verify an existing plan, use
+[`lean.check`](#checking-an-existing-plan), which never replaces the
 plan it is given.
 
 ## Statement comparison with Comparator
@@ -1610,30 +1453,23 @@ with only `propext`, `Classical.choice` and `Quot.sound` permitted.
 |---|---|
 | Real diagonal solve with two right-hand sides | The selected equation, column status and conditional bound |
 | Diagonal of an inverse product sharing one input with the solve | Ordered factors, observed intermediates, status and conditional bound |
-| Product of two 2 by 2 matrices applied to a vector | The coordinate identity between the two contraction orders |
-| Matrix of size 20 by 20 applied to a vector | The symbolic equality with a witness supplied only by this check |
+| Product of two 2 by 2 matrices applied to a vector | Equality of the two contraction orders from the checked program |
+| Matrix of size 20 by 20 applied to a vector | Equality of the final register and the matrix applied to the input |
 | Both actions in one program | The general soundness theorem and the typed query, instructions and output checks for the selected plan |
 | Rank-two update with three RHS columns | The row permutation contract, composition across the core solve, the selected SSA and conditional premises |
 | Pivoted LU shared by solve and logdet | The two input factors, parity, log magnitudes and separate status paths |
 | Cholesky shared by solve and logdet | The transpose pair, two substitutions, doubled log diagonal and conditional promises |
 
 The first two examples contribute two declarations each. The general solve
-and product bound theorems and the two original matrix action checks bring
+and product bound theorems and the two matrix action checks bring
 the total to eight. The shared actions add `Structax.IR.sound` and `Typed.checked`.
 The update adds `Structax.IR.PivotedSolve.solve`, `Structax.IR.Woodbury.sound`
 and `Update.checked`. The two joint cases add
 `Structax.IR.Woodbury.Joint.logdet`, `Structax.IR.Woodbury.Joint.sound`,
 `LUPair.checked` and `GramPair.checked`.
-For the 20 by 20 action, the open equation from `lean.prove` still requires a
-witness. The separate proof from `lean.check` covers both outputs. The Python translator, input binding and floating-point kernel
-implementations still need separate validation.
-
-The coordinate and symbolic forms now share one interpreter for live SSA operands,
-shape checks, reductions and scalar operations. A scalar literal is interpreted
-at its recorded dtype. For instance, `0.1` stored as `float32` denotes
-`13421773 / 134217728`. Subsequent field arithmetic in these identities is exact.
-The finite renderer can also expand static gathers and mapped regions. The
-symbolic renderer reports a gap for an operation it cannot express.
+Both action theorems follow from `Typed.checked` for the same two-output program.
+The Python translator, input binding and floating-point kernel implementations
+still need separate validation.
 
 To reproduce the check, use a full Git checkout containing all reference commits
 and a Linux system with `elan` and a working `bubblewrap` sandbox. From the

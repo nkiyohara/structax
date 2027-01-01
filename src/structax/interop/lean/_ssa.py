@@ -12,8 +12,6 @@ from ._operations import T, Terms, interpret
 from ._tensor import (
     _broadcast,
     _diagonal,
-    _direction,
-    _dual,
     _einsum,
     _matmul,
     _number,
@@ -22,7 +20,6 @@ from ._tensor import (
     _shape,
     _sum_tensor,
     _Tensor,
-    _Term,
     _transpose,
     _unary,
 )
@@ -101,24 +98,6 @@ def _finite_nonzero(predicate, instructions):
     return x
 
 
-def _exact_divisor(tensor, nonzero):
-    # Exact field elements are finite. Express the remaining test in Lean and
-    # require its premise to have come independently from the query.
-    def entry(index):
-        value = tensor.at(index)
-        if not isinstance(value, _Scalar) or value.text not in nonzero:
-            raise Unsupported("the guarded divisor has no nonzero premise for this entry")
-        # On the open nonzero domain the branch has the input's derivative.
-        guarded = _Term(
-            f"(if {value.text} ≠ (0 : 𝕜) then {value.text} else 1)",
-            value.value.divisors | {value.text},
-            value.value.has_star,
-        )
-        return _Scalar(guarded, value.direction)
-
-    return _Tensor(tensor.shape, entry, tensor.complex)
-
-
 def _ssa_reader(body, bindings, lower, fallback=None):
     """Read each definition once, preserving operand identity across every lowering."""
     instructions = {}
@@ -155,15 +134,12 @@ def _term_reader(terms: Terms[T], body, bindings: Mapping[Value, Callable[[], T]
     return _ssa_reader(body, bindings, partial(interpret, terms), fallback)
 
 
-def _program_terms(body, bindings, fallback=None, *, nonzero=()):
-    return _term_reader(_Coordinates(nonzero), body, bindings, fallback)
+def _program_terms(body, bindings, fallback=None):
+    return _term_reader(_Coordinates(), body, bindings, fallback)
 
 
 class _Coordinates:
-    """Expand tensor entries and their directional coefficients lazily."""
-
-    def __init__(self, nonzero):
-        self.nonzero = nonzero
+    """Expand tensor entries lazily."""
 
     def literal(self, out, scalar):
         return _Tensor(_shape(out), lambda _: scalar, out.dtype.kind == "c")
@@ -204,47 +180,27 @@ class _Coordinates:
         return _sum_tensor(_scalars(x), axes, _shape(out), positions)
 
     def extension(self, ins, out, read, definitions):
-        divisor = _protected_divisor(ins, definitions)
-        if divisor is not None and divisor.dtype == out.dtype and _shape(divisor) == _shape(out):
-            return _exact_divisor(read(divisor), self.nonzero)
-        if ins.op in ("map", "directional"):
-            return _region(ins, out, read, self.nonzero)
+        if ins.op == "map":
+            return _map_region(ins, out, read)
         return _indexed(ins, out, read)
 
 
-def _region(ins, output, resolve, nonzero):
-    op, shape = ins.op, _shape(output)
-    if op == "map":
-        region, *mapped = ins.inputs
-        arrays = tuple(map(resolve, mapped))
-        result = _region_value(ins, output, region)
+def _map_region(ins, output, resolve):
+    shape = _shape(output)
+    region, *mapped = ins.inputs
+    arrays = tuple(map(resolve, mapped))
+    result = _region_value(ins, output, region)
 
-        @cache
-        def subarray(index):
-            bindings = {
-                v: lambda a=a: _Tensor(a.shape[1:], lambda i: a.at((index, *i)), a.complex)
-                for v, a in zip(region.params, arrays, strict=True)
-            }
-            read, _ = _program_terms(region.body, bindings, resolve, nonzero=nonzero)
-            return read(result)
+    @cache
+    def subarray(index):
+        bindings = {
+            v: lambda a=a: _Tensor(a.shape[1:], lambda i: a.at((index, *i)), a.complex)
+            for v, a in zip(region.params, arrays, strict=True)
+        }
+        read, _ = _program_terms(region.body, bindings, resolve)
+        return read(result)
 
-        return _Tensor(shape, lambda i: subarray(i[0]).at(i[1:]), output.dtype.kind == "c")
-
-    region, *arguments = ins.inputs
-    count = len(region.params)
-    points, tangents = arguments[:count], arguments[count:]
-    bindings = {v: partial(resolve, v) for v in region.captures}
-
-    def dual(point, tangent):
-        return _dual(resolve(point), resolve(tangent))
-
-    bindings.update(
-        (v, partial(dual, p, d)) for v, p, d in zip(region.params, points, tangents, strict=True)
-    )
-    read, _ = _program_terms(region.body, bindings, nonzero=nonzero)
-    value = read(_region_value(ins, output, region))
-
-    return _direction(value)
+    return _Tensor(shape, lambda i: subarray(i[0]).at(i[1:]), output.dtype.kind == "c")
 
 
 def _indexed(ins, output, resolve):
@@ -363,10 +319,3 @@ def _successful_value(record, instructions):
             if ok is not None and _static(ok, {"dtype": np.dtype("int32"), "value": 0}):
                 value = good
     return value
-
-
-def _value_term(record, resolve, instructions):
-    value = _successful_value(record, instructions)
-    if isinstance(value, tuple):
-        raise Unsupported("tuple-valued answers need a product certificate")
-    return _scalars(resolve(value))

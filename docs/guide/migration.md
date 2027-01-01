@@ -181,7 +181,7 @@ eigenvalue resolution before counting signs. Both flags default to false.
 Rule names no longer determine either policy. Rebuild saved plans after
 changing the declarations.
 
-### Rule guarantees and offline proof coverage
+### Rule guarantees and theorem citations
 
 `fusion`, `pullback`, `tangent` and `variation` now accept the optional keyword
 `guarantee=`. Declare `"numerical"` or `"stochastic"` when a rule takes its
@@ -191,12 +191,22 @@ forwards a choice to a subquery and no longer implies an approximation on
 its own. Review custom forwarding reductions that perform an iteration themselves.
 Rebuild saved plans after changing rule declarations.
 
-For offline Lean audits, inspect `Obligation.role` and `Obligation.upstream`.
-`Proof.coverage.delegations` lists references that require another obligation.
-Count these separately from `algebraic` and `definitional` references.
+For a rule citation, inspect `Obligation.role` and `Obligation.upstream`.
 New differential citations need a reviewed theorem domain for their query.
-For an out-of-tree citation without one, `lean.prove` reports an audit gap
-for the affected output and derivative mode.
+
+### Lean verification in v0.8.0
+
+The offline `lean.prove` API and its `Proof` records have been removed.
+Use `lean.check(plan, lean_root=root)` to verify an existing NumPy plan or
+`lean.plan(query, lean_root=root)` to search for a verified plan. Both need a
+built Lean project. They request a bound by default. Pass `require="exact"`
+for exact agreement under the stated premises.
+
+Inspect `checked.source` and `checked.guarantees` for the accepted forward
+program and `checked.run(query).bounds` for one call. Unsupported requests
+fail. There is no replacement for derivative certificates or partial exports.
+To inspect citations without Lean, use `plan.rules_used` and `lean.theorems()`.
+See [verification paths](../concepts/lean-proofs.md#verification-paths).
 
 ### Portable kernel captures
 

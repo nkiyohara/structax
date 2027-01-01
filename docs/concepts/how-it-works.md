@@ -251,7 +251,7 @@ The reports and checks of a plan are derived from this program.
 | `Plan.diagram()` | The instructions of the program, their costs and their checks |
 | `Plan.program()` | The same instructions as SSA text, for display |
 | Limits | A program that forms a matrix over `Limits.max_dense_entries`, or costs more than `Limits.max_flops`, is refused |
-| `interop.lean.prove` | Lean source for supported steps and the remaining proof obligations |
+| `interop.lean.check` | The frozen program and its query for a supported verification request |
 | `interop.lean.plan` | Opt-in [verified selection](lean-proofs.md#verification-paths) for supported diagonal and Woodbury outputs (experimental) |
 
 A plan depends only on the structure of the queries, so it is cached. Calling

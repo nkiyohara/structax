@@ -1,4 +1,4 @@
-"""Express open primal equalities only when both sides have a symbolic meaning."""
+"""Render symbolic SSA expressions for comparison with independent index equations."""
 
 from functools import partial
 
@@ -6,11 +6,9 @@ from ...errors import Unsupported
 from ...ir import Value
 from ...ir.layout import separate_storage
 from ...operators import Factored, Guarded
-from ...planner.goals import make_query
-from ...queries import Apply, DenseEntries, DiagonalEntries, LogAbsDet, LogDet, TensorEntries, Trace
 from ._matrix import _Matrices, _matrix
 from ._ssa import _successful_value, _term_reader
-from ._tensor import _binary, _broadcast, _is_complex, _Scalar, _shape, _unary
+from ._tensor import _binary, _broadcast, _Scalar, _shape, _unary
 
 
 def _symbolic_type(value):
@@ -77,32 +75,6 @@ class _SymbolicMatrices(_Matrices):
             if key not in self.opaque:
                 self.opaque[key] = (f"entries{len(self.opaque)}", str(exc))
             return self.opaque[key][0]
-
-    def query(self, query, value):
-        shape = None if isinstance(value, tuple) else _shape(value)
-        self.complex |= _is_complex(query.operator.dtype)
-        a = self.read(query.operator)
-        if isinstance(query, Apply) and isinstance(query.vector, Value):
-            vector = self.raw(query.vector)
-            if len(query.vector.shape) == len(shape or ()) in (1, 2):
-                op = "*ᵥ" if len(query.vector.shape) == 1 else "*"
-                if (int(query.operator.shape[0]), *_shape(query.vector)[1:]) == shape:
-                    return f"({a} {op} {vector})"
-        if isinstance(query, (TensorEntries, DenseEntries)) and shape == _shape(query.operator):
-            return a
-        if isinstance(query, Trace):
-            return f"(Matrix.trace {a})"
-        if (
-            isinstance(query, DiagonalEntries)
-            and query.offset == 0
-            and query.operator.shape[0] == query.operator.shape[1]
-        ):
-            return f"(Matrix.diag {a})"
-        if isinstance(query, LogDet):
-            return f"((Real.log (RCLike.re (Matrix.det {a}))) : 𝕜)"
-        if isinstance(query, LogAbsDet):
-            return f"((Real.log ‖Matrix.det {a}‖) : 𝕜)"
-        raise Unsupported(f"no symbolic query semantics for {type(query).__name__}")
 
     def program(self, program, record):
         bindings = {v: partial(self.raw, v) for v in program.inputs}
@@ -223,13 +195,3 @@ class _Expressions:
             if isinstance(operand, Value):
                 read(operand)
         raise Unsupported(f"no symbolic specification for SSA kernel {ins.op}")
-
-
-def _symbolic_obligation(plan, index, goal, arguments, reason):
-    matrices = _SymbolicMatrices()
-    query = make_query(goal, arguments)
-    declaration = f"plan_equality_obligation_{index}"
-    record = plan._program.results[index]
-    lhs = matrices.query(query, record.value)
-    rhs = matrices.program(plan._program, record)
-    return declaration, matrices.equation(declaration, lhs, rhs, reason)

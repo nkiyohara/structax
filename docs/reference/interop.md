@@ -20,7 +20,7 @@ Guide → [Frameworks and backends](../guide/frameworks-and-backends.md)
 | `scipy` | [`from_scipy_sparse`](#structax.interop.scipy.from_scipy_sparse)`(m)`, [`to_scipy_sparse`](#structax.interop.scipy.to_scipy_sparse)`(A)` | SciPy sparse arrays to and from operators without forming a dense matrix |
 | `scipy` | [`from_scipy_linear_operator`](#structax.interop.scipy.from_scipy_linear_operator), [`to_scipy_linear_operator`](#structax.interop.scipy.to_scipy_linear_operator) | `scipy.sparse.linalg.LinearOperator` to and from operators |
 | `lineax` | [`from_lineax`](#structax.interop.lineax.from_lineax), [`to_lineax`](#structax.interop.lineax.to_lineax) | Lineax operators to and from operators, with tags as promises |
-| `lean` | See [Lean](#lean) | Proof export, checked execution and selection under a proof requirement |
+| `lean` | See [Lean](#lean) | Theorem lookup, checked execution and selection under a proof requirement |
 
 ::: structax.interop
     options:
@@ -275,20 +275,14 @@ has one bound at `run.bounds[i][0]` for its whole diagonal. Check
 See [reading the bounds](../concepts/lean-proofs.md#reading-the-bounds)
 for the exact inequalities.
 
-### Offline coverage and gap auditing
+### Rule citations
 
-`lean.prove(plan)` exports Lean source and reports certificate coverage and
-gaps by output. `Proof.check(lean_root)` compiles that source. Neither step
-binds an executable or establishes an error bound for a call. Retirement of
-`lean.prove` is tracked in [#138](https://github.com/nkiyohara/structax/issues/138).
+Inspect `plan.rules_used` to see the references selected for a plan.
+A citation alone establishes no guarantee about the program.
 
 | Symbol | Role |
 |---|---|
-| [`prove`](#structax.interop.lean.prove)`(plan, lean_root=None)` | Lean source for the exact steps of a plan, with certificates, premises and gaps |
-| [`Proof`](#structax.interop.lean.Proof), [`Coverage`](#structax.interop.lean.Coverage) | The exported source and the classification of each step and output |
-| [`Certificate`](#structax.interop.lean.Certificate), [`CertificateStep`](#structax.interop.lean.CertificateStep), [`CertificateGap`](#structax.interop.lean.CertificateGap) | A certified query, one of its steps, or the reason a query has no certificate |
-| [`Obligation`](#structax.interop.lean.Obligation), [`NumericalSpec`](#structax.interop.lean.NumericalSpec), [`Premise`](#structax.interop.lean.Premise) | A cited theorem, a numerical method's specification, or a condition of a certificate |
-| [`BoundObligation`](#structax.interop.lean.BoundObligation), [`ProductObligation`](#structax.interop.lean.ProductObligation) | The exported conditional bound theorem for a solve or a diagonal product |
+| [`Obligation`](#structax.interop.lean.Obligation) | A rule citation, its role and any premise it requires |
 | [`theorems`](#structax.interop.lean.theorems)`(lean_root=root)` | The theorems of a Lean library |
 
 ### API details
@@ -299,11 +293,6 @@ binds an executable or establishes an error bound for a call. Retirement of
       show_root_toc_entry: false
       heading_level: 3
       members: false
-
-::: structax.interop.lean.prove
-    options:
-      heading_level: 3
-      show_root_full_path: false
 
 ::: structax.interop.lean.check
     options:
@@ -389,17 +378,7 @@ binds an executable or establishes an error bound for a call. Retirement of
       heading_level: 3
       show_root_full_path: false
 
-::: structax.interop.lean.ProductObligation
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
 ::: structax.interop.lean.ProductBound
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.interop.lean.BoundObligation
     options:
       heading_level: 3
       show_root_full_path: false
@@ -426,57 +405,7 @@ binds an executable or establishes an error bound for a call. Retirement of
       heading_level: 3
       show_root_full_path: false
 
-::: structax.interop.lean.Proof
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.interop.lean.Coverage
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.interop.lean.Certificate
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.interop.lean.CertificateStep
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.interop.lean.CertificateGap
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
 ::: structax.interop.lean.Obligation
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.interop.lean.NumericalSpec
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.interop.lean.Premise
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.interop.lean.Validation
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.interop.lean.UnvalidatedStep
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.interop.lean.Composition
     options:
       heading_level: 3
       show_root_full_path: false

@@ -17,7 +17,7 @@ env:
   # Pin the Python emitter separately so API migrations leave the challenge intact.
   COMPARATOR_EMITTER: 5370003d2fd504bbfcd5a5295824470b5c52fcf5
   # Keep the original execution requirements even when the PR base predates them.
-  LEAN_BASELINE: ca243bb16162fa1fbd478f66cc566301c556836f
+  LEAN_BASELINE: 290d286612fa8495e5123df65665b6307f04f0ba
   OPENBLAS_NUM_THREADS: "1"
   OMP_NUM_THREADS: "1"
   MKL_NUM_THREADS: "1"

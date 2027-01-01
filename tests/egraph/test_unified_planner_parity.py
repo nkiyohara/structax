@@ -1,7 +1,5 @@
 """Public planning contracts for tensor contractions and structured queries."""
 
-from pathlib import Path
-
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -686,31 +684,3 @@ def test_bare_einsum_derivative_cost_counts_work_beyond_the_primal(mixed_solve_i
 
     assert _value_flops(derivative) > _value_flops(primal)
     assert "backend-dependent" not in stx.explain(query, derivative=mode).lower()
-
-
-@pytest.fixture
-def mixed_lean_proofs(mixed_jax_precision):
-    from structax.interop import lean
-
-    library = Path(__file__).resolve().parents[2] / "lean"
-    d, u = jnp.arange(1.0, 7.0), jnp.arange(12.0).reshape(6, 2) / 12
-    operator = stx.diag(d, stx.positive_definite) + stx.low_rank(u)
-    solve = stx.solve(operator, jnp.ones(6))
-    contraction = stx.einsum("ij,j->i", u, jnp.array([1.0, 2.0]))
-    plans = stx.plan((solve, contraction)), stx.plan(solve)
-    assert all(type(plan) is stx.api.Plan for plan in plans)
-    return tuple(lean.prove(plan, lean_root=library) for plan in plans)
-
-
-def test_mixed_lean_export_retains_solve_theorem_references(mixed_lean_proofs):
-    mixed, standalone = mixed_lean_proofs
-    theorem = "Structax.Updates.woodbury"
-    assert theorem in mixed.theorems and theorem in standalone.theorems
-    assert theorem in {v.step.rule.proof for v in standalone.validations}
-    assert mixed.source.startswith("import Structax\n")
-    assert f"#check @{theorem}\n" in mixed.source
-
-
-def test_mixed_lean_export_instantiates_the_standalone_woodbury_equality(mixed_lean_proofs):
-    mixed, _ = mixed_lean_proofs
-    assert "Structax.Updates.woodbury" in {v.step.rule.proof for v in mixed.validations}

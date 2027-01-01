@@ -1,4 +1,4 @@
-"""Interpret exact query semantics as scalar expressions at tensor coordinates."""
+"""Render scalar expressions at tensor coordinates for the SSA decoder."""
 
 from dataclasses import dataclass
 from functools import cache, reduce
@@ -9,112 +9,41 @@ from typing import Callable
 
 import numpy as np
 
-from ...algebra import TensorNetwork
-from ...backends import array_dtype
 from ...errors import Unsupported
-from ...ir import Value
-from ...operators import (
-    Dense,
-    Diagonal,
-    Factored,
-    Guarded,
-    Identity,
-    Inverse,
-    Kronecker,
-    Product,
-    Sum,
-    Zero,
-)
-from ...operators.helpers import weight_dtype
-from ...properties import hermitian, implied
-from ...queries import (
-    Apply,
-    DenseEntries,
-    DiagonalEntries,
-    QuadraticForm,
-    TensorEntries,
-    Trace,
-    action_shape,
-)
 from ._matrix import _rational
 
 
 @dataclass(frozen=True, slots=True)
-class _Term:
-    """Keep the proof dependencies of a field expression through simplification."""
-
-    text: str
-    divisors: frozenset[str] = frozenset()
-    has_star: bool = False
-
-    def __str__(self):
-        return self.text
-
-    @classmethod
-    def combine(cls, text: str, *children: "_Term") -> "_Term":
-        divisors = frozenset(d for child in children for d in child.divisors)
-        return cls(text, divisors, any(child.has_star for child in children))
-
-
-_ZERO = _Term("0")
-_ONE = _Term("1")
-
-
-@dataclass(frozen=True, slots=True, init=False)
 class _Scalar:
-    value: _Term
-    direction: _Term
-
-    def __init__(self, value: str | _Term, direction: _Term = _ZERO):
-        object.__setattr__(self, "value", _Term(value) if isinstance(value, str) else value)
-        object.__setattr__(self, "direction", direction)
-
-    @property
-    def text(self) -> str:
-        return self.value.text
+    text: str
 
 
 def _binary(op, a, b):
-    def add(x, y):
-        return y if x == _ZERO else x if y == _ZERO else _Term.combine(f"({x} + {y})", x, y)
-
-    def mul(x, y):
-        if _ZERO in (x, y):
-            return _ZERO
-        return y if x == _ONE else x if y == _ONE else _Term.combine(f"({x} * {y})", x, y)
-
-    x, dx, y, dy = a.value, a.direction, b.value, b.direction
+    x, y = a.text, b.text
     if op == "add":
-        return _Scalar(add(x, y), add(dx, dy))
+        return b if x == "0" else a if y == "0" else _Scalar(f"({x} + {y})")
     if op == "sub":
         return _binary("add", a, _unary("neg", b))
     if op == "mul":
-        return _Scalar(mul(x, y), add(mul(dx, y), mul(x, dy)))
+        if "0" in (x, y):
+            return _Scalar("0")
+        return b if x == "1" else a if y == "1" else _Scalar(f"({x} * {y})")
     if op == "div":
-        numerator = _binary("sub", _Scalar(mul(dx, y)), _Scalar(mul(x, dy))).value
-        derivative = (
-            _ZERO
-            if numerator == _ZERO
-            else _Term.combine(f"({numerator} / ({y} ^ 2))", numerator, y)
-        )
-        return _Scalar(_Term.combine(f"({x} / {y})", x, y), derivative)
+        return _Scalar(f"({x} / {y})")
     raise Unsupported(f"no exact scalar operation {op}")
 
 
 def _unary(op, a):
-    def apply(x):
-        if x == _ZERO:
-            return x
-        if op == "real":
-            # Embed the real projection in the scalar field for the pairing.
-            return _Term(f"(({x} + star {x}) / 2)", x.divisors, True)
-        if op == "conj":
-            return _Term(f"(star {x})", x.divisors, True)
-        if op == "neg":
-            return _Term.combine(f"(-{x})", x)
-        raise Unsupported(f"no exact unary operation {op}")
-
-    return _Scalar(apply(a.value), apply(a.direction))
+    x = a.text
+    if x == "0":
+        return a
+    if op == "real":
+        return _Scalar(f"(({x} + star {x}) / 2)")
+    if op == "conj":
+        return _Scalar(f"(star {x})")
+    if op == "neg":
+        return _Scalar(f"(-{x})")
+    raise Unsupported(f"no exact unary operation {op}")
 
 
 def _number(x):
@@ -139,12 +68,6 @@ def _fold(op, terms):
 
 def _shape(value):
     return tuple(map(int, value.shape))
-
-
-def _is_complex(dtype):
-    return dtype == "complex" or (
-        dtype is not None and dtype != "real" and array_dtype(dtype).kind == "c"
-    )
 
 
 def _coordinates(shape):
@@ -186,22 +109,6 @@ class _Tensor:
         )
 
 
-def _dual(point, tangent):
-    return _Tensor(
-        point.shape, lambda i: _Scalar(point.at(i).value, tangent.at(i).value), point.complex
-    )
-
-
-def _direction(tensor):
-    def entry(index):
-        scalar = tensor.at(index)
-        if not isinstance(scalar, _Scalar):
-            raise Unsupported("directional results need scalar field entries")
-        return _Scalar(scalar.direction)
-
-    return _Tensor(tensor.shape, entry, tensor.complex)
-
-
 def _einsum(operands, labels, output, shape):
     sizes: dict[str, int] = {}
     for operand, names in zip(operands, labels, strict=True):
@@ -241,10 +148,6 @@ def _matmul(left, right):
         raise Unsupported("exact matmul needs a matrix and a matrix or vector")
     cols = "k" if len(right.shape) == 2 else ""
     return _einsum((left, right), ("ij", "j" + cols), "i" + cols, left.shape[:1] + right.shape[1:])
-
-
-def _conjugate(a):
-    return _Tensor(a.shape, lambda i: _unary("conj", a.at(i)), a.complex) if a.complex else a
 
 
 def _transpose(a, order):
@@ -290,142 +193,3 @@ def _sum_tensor(a, axes, shape, positions):
         return _fold("add", terms)
 
     return _Tensor(shape, entry, a.complex)
-
-
-def _matrix_entries(operator, resolve, nonzero):
-    shape = _shape(operator)
-    if isinstance(operator, TensorNetwork):
-        nrows = len(operator.output_ports)
-        network = _network_entries(operator, resolve, nonzero)
-        return _Tensor(
-            shape,
-            lambda i: network.at(
-                _unflatten(i[0], network.shape[:nrows]) + _unflatten(i[1], network.shape[nrows:])
-            ),
-            network.complex,
-        )
-    if isinstance(operator, Guarded):
-        return _matrix_entries(operator.operator, resolve, nonzero)
-    if isinstance(operator, Factored):
-        return _matrix_entries(operator.operator, resolve, nonzero)
-    if isinstance(operator, Dense):
-        a = resolve(operator.matrix)
-        if operator.orientation in ("transpose", "adjoint"):
-            a = _transpose(a, (1, 0))
-        return _conjugate(a) if operator.orientation in ("adjoint", "conjugate") else a
-    if isinstance(operator, (Diagonal, Identity, Zero)):
-        if isinstance(operator, Diagonal):
-            diag = resolve(operator.values)
-            if operator.orientation in ("adjoint", "conjugate"):
-                diag = _conjugate(diag)
-        else:
-            diag = _Tensor(
-                shape[:1],
-                lambda i: _Scalar("1" if isinstance(operator, Identity) else "0"),
-                _is_complex(operator.dtype),
-            )
-        return _Tensor(
-            shape, lambda i: diag.at(i[:1]) if i[0] == i[1] else _Scalar("0"), diag.complex
-        )
-    if isinstance(operator, Sum):
-        terms = tuple(_matrix_entries(a, resolve, nonzero) for a in operator.terms)
-
-        def weight(w):
-            if isinstance(w, Value):
-                return resolve(w)
-            scalar = _number(w)
-            return _Tensor((), lambda _: scalar, _is_complex(weight_dtype(w)))
-
-        weights = tuple(map(weight, operator.weights))
-        return reduce(
-            lambda a, b: _pointwise("add", shape, a, b),
-            (_pointwise("mul", shape, w, a) for w, a in zip(weights, terms, strict=True)),
-        )
-    if isinstance(operator, Product):
-        return reduce(_matmul, (_matrix_entries(a, resolve, nonzero) for a in operator.factors))
-    if isinstance(operator, Kronecker):
-        factors = tuple(_matrix_entries(a, resolve, nonzero) for a in operator.factors)
-        rows, cols = zip(*(a.shape for a in factors), strict=True)
-
-        def entry(i):
-            coordinates = zip(_unflatten(i[0], rows), _unflatten(i[1], cols), strict=True)
-            return _fold("mul", (a.at(p) for a, p in zip(factors, coordinates, strict=True)))
-
-        return _Tensor(shape, entry, any(a.complex for a in factors))
-    if isinstance(operator, Inverse) and isinstance(operator.operand, Diagonal):
-        entries = _matrix_entries(operator.operand, resolve, nonzero)
-        # State premises on the stored entries. A conjugated solve and its
-        # adjoint then rely on the same facts.
-        diagonal = operator.operand
-        stored = resolve(diagonal.values)
-        real = stored.complex and hermitian in implied(diagonal.properties)
-        for i in range(shape[0]):
-            nonzero(stored.at((i,)), real=real)
-        return _Tensor(
-            shape,
-            lambda i: _binary("div", _Scalar("1"), entries.at(i)) if i[0] == i[1] else _Scalar("0"),
-            entries.complex,
-        )
-    raise Unsupported(f"no exact matrix semantics for {type(operator).__name__}")
-
-
-def _network_entries(network, resolve, nonzero):
-    output = network.output_ports + network.input_ports
-    shape = tuple(network.wires[p].axis.size for p in output)
-    coefficient = _number(network.coefficient)
-    if coefficient.text == "0":
-        return _Tensor(shape, lambda _: coefficient, _is_complex(network.dtype))
-    operands, labels = [], []
-    for generator in network.generators:
-        value = generator.value
-        if isinstance(value, Value):
-            tensor = resolve(value)
-        else:
-            tensor = _matrix_entries(value, resolve, nonzero).reshape(
-                tuple(a.size for a in generator.signature.axes)
-            )
-        operands.append(_conjugate(tensor) if generator.conjugated else tensor)
-        labels.append(generator.ports)
-    for w, wire in enumerate(network.wires):
-        weight = wire.weight
-        tensor = (
-            _Tensor((wire.axis.size,), lambda _: _Scalar("1"))
-            if weight is None
-            else resolve(weight)
-        )
-        operands.append(_conjugate(tensor) if wire.conjugated else tensor)
-        labels.append((w,))
-    value = _einsum(operands, labels, output, shape)
-    weight = _Tensor((), lambda _: coefficient, _is_complex(weight_dtype(network.coefficient)))
-    return _pointwise("mul", shape, weight, value)
-
-
-def _query_entries(query, resolve, nonzero):
-    op = query.operator
-    if isinstance(query, TensorEntries) and isinstance(op, TensorNetwork):
-        return _network_entries(op, resolve, nonzero)
-    matrix = _matrix_entries(op, resolve, nonzero)
-    if isinstance(query, TensorEntries):
-        return matrix.reshape(tuple(map(int, op.tensor_shape)))
-    if isinstance(query, DenseEntries):
-        return matrix
-    if isinstance(query, DiagonalEntries):
-        return _diagonal(matrix, query.offset)
-    if isinstance(query, Trace):
-        diagonal = _diagonal(matrix, 0)
-        return _sum_tensor(diagonal, (0,), (), {})
-    if isinstance(query, (Apply, QuadraticForm)):
-        value = query.vector
-        if isinstance(value, TensorNetwork):
-            vector = _network_entries(value, resolve, nonzero)
-        else:
-            vector = resolve(value)
-        rows, columns = action_shape(op, value)
-        columns = tuple(map(int, columns))
-        vector = vector.reshape((matrix.shape[1], *columns))
-        action = _matmul(matrix, vector)
-        if isinstance(query, Apply):
-            return action.reshape(tuple(map(int, rows)) + columns)
-        labels = "ic" if columns else "i"
-        return _einsum((_conjugate(vector), action), (labels, labels), labels[1:], columns)
-    raise Unsupported(f"no exact query semantics for {type(query).__name__}")

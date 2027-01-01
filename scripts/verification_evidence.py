@@ -22,7 +22,7 @@ LIMIT = stx.Limits(max_dense_entries=4)
 BLOCK_LIMIT = stx.Limits(max_dense_entries=16)
 # Room for each factor of a Kronecker pencil and not for the coefficient.
 PENCIL_LIMITS = {"pencil action": 20, "pencil solve": 9, "equal pencil solve": 9}
-ROUTES = ("lean.plan", "checked", "lean.prove")
+ROUTES = ("lean.plan", "checked")
 
 # Independent minimum, including public output order. A new proof can close a gap.
 BASELINE = {
@@ -71,11 +71,10 @@ TRANSFERS = (
 )
 
 DIAGONAL_EVIDENCE = {
-    "solve": ("Structax.CheckedSolve.bounds_of_solve", lean.ColumnBounds, lean.BoundObligation),
+    "solve": ("Structax.CheckedSolve.bounds_of_solve", lean.ColumnBounds),
     "inverse product": (
         "Structax.CheckedProduct.bounds_of_product",
         lean.ProductBound,
-        lean.ProductObligation,
     ),
 }
 
@@ -87,7 +86,7 @@ def bound_evidence(case, output):
         return ("Structax.IR.Woodbury.sound", GRAM_TRANSFER), lean.SolveErrors
     if case in DEFINITE:
         return (DEFINITE[case],), lean.SolveErrors
-    citation, kind, _ = DIAGONAL_EVIDENCE[output]
+    citation, kind = DIAGONAL_EVIDENCE[output]
     return (citation,), kind
 
 
@@ -532,55 +531,16 @@ def selection(case):
         yield dict(row, attempts=[a.outcome for a in selected.report.attempts])
 
 
-def compile_export(proof):
-    """Check complete declarations only. Compiling a symbolic gap cannot certify it."""
-    return proof.check(LEAN)
-
-
-def export(plan, count):
-    proof = lean.prove(plan)
-    accepted = compile_export(proof)
-    complete = {c.root: c for c in proof.coverage.end_to_end}
-    if proof.coverage.roots != count:
-        raise ValueError("Wrong root count")
-    for i in range(count):
-        cert = complete.get(i)
-        gaps = [g for g in proof.gaps if g.root == i]
-        reason = [g.reason for g in gaps] + list(proof.missing)
-        if bool(cert) == bool(reason):
-            raise ValueError("Expected a certificate or a documented gap")
-        yield dict(
-            checker="lean.prove",
-            generated=bool(cert),
-            accepted=cert is not None and accepted.get(i) == cert.declaration,
-            declaration=cert.declaration if cert else None,
-            open_obligations=[g.declaration for g in gaps if g.declaration],
-            citation=sorted({s.rule.proof for s in cert.steps if s.rule.proof}) if cert else [],
-            plan_references=proof.referenced_theorems,
-            source_sha256=sha256(proof.source.encode()).hexdigest(),
-            executed_binding=None,
-            runtime=None,
-            trust=proof.trusted,
-            premises=[p.statement for p in cert.premises] if cert else [],
-            arithmetic="exact equality" if cert else None,
-            bound_export=[type(b).__name__ for b in proof.bounds if b.root == i],
-            reason="; ".join(reason) or None,
-        )
-
-
 def axes(case, route, record):
     """The benchmark fixes the request before checking, independently of acceptance."""
-    requested = None
-    if route != "lean.prove":
-        needs_bound = route == "lean.plan" or case in BOUND_REQUESTS
-        requested = lean.Guarantee.BOUND if needs_bound else lean.Guarantee.EXACT
+    needs_bound = route == "lean.plan" or case in BOUND_REQUESTS
     runtime = record["runtime"]
     bound = bool(runtime and runtime.get("bounds"))
     return dict(
-        requested_guarantee=requested,
-        exact_accepted=record["accepted"] and (route == "lean.prove" or case not in DEFINITE),
+        requested_guarantee=lean.Guarantee.BOUND if needs_bound else lean.Guarantee.EXACT,
+        exact_accepted=record["accepted"] and case not in DEFINITE,
         execution_bound=bool(record["executed_binding"]),
-        bound_available=bound or bool(record.get("bound_export")),
+        bound_available=bound,
         bound_established=bound and all(b is not None for b in runtime["bounds"]),
         assumptions=[*record["caller_assumptions"], *record["premises"]],
         tcb_tier="IndependentlyChecked" if record["accepted"] else "Diagnostic",
@@ -658,7 +618,6 @@ def measure():
             routes = {
                 "lean.plan": selection(case),
                 "checked": dedicated(plan, case),
-                "lean.prove": export(plan, len(outputs)),
             }
             for route, evidence in routes.items():
                 for i, (output, record) in enumerate(zip(outputs, evidence, strict=True)):
@@ -707,20 +666,11 @@ ROW_FIELDS = {
     "reason",
     "gaps",
 }
-EXPORT_FIELDS = {
-    "declaration",
-    "open_obligations",
-    "plan_references",
-    "bound_export",
-    "source_sha256",
-}
 
 
 def validate_fields(row):
     expected = ROW_FIELDS.copy()
-    if row["route"] == "lean.prove":
-        expected.update(EXPORT_FIELDS)
-    elif row["accepted"]:
+    if row["accepted"]:
         expected.add("source_sha256")
         if row["route"] == "checked":
             expected.add("certificate")
@@ -809,17 +759,10 @@ def validate(rows):
         expected.remove(key)
         if tuple(row["request"]) != requests[case]:
             raise ValueError(f"Wrong request {key}")
-        required = (
-            (route == "checked" and case != LARGE)
-            or case == "diagonal"
-            or (route == "lean.plan" and case in BOUNDED)
-            or (route == "lean.prove" and case == "actions" and i == 0)
-        )
+        required = (route == "checked" and case != LARGE) or case in BOUNDED
         accepted = row["accepted"]
         if route == "lean.plan":
             checker = "VerifiedPlan" if accepted else "lean.plan"
-        elif route == "lean.prove":
-            checker = "lean.prove"
         elif case == "diagonal":
             checker = "CheckedPlan"
         elif case == "actions":
@@ -840,7 +783,7 @@ def validate(rows):
             checker = "CheckedWoodburyPair" if len(BASELINE[case]) == 2 else "CheckedWoodburySolve"
         if row["checker"] != checker:
             raise ValueError(f"Wrong checker {key}")
-        if case == LARGE and route != "lean.prove":
+        if case == LARGE:
             reason = row["reason"] or ""
             if (
                 accepted
@@ -855,8 +798,7 @@ def validate(rows):
             raise ValueError(f"Inconsistent proof {key}")
         if not accepted and route == "lean.plan" and not row["reason"].startswith("Unsupported"):
             raise ValueError(f"Unexpected selection failure {key}")
-        executed = accepted and route != "lean.prove"
-        if bool(row["executed_binding"]) != executed or (row["runtime"] is not None) != executed:
+        if bool(row["executed_binding"]) != accepted or (row["runtime"] is not None) != accepted:
             raise ValueError(f"Wrong execution route {key}")
         validate_fields(row)
         if route == "checked" and accepted:
@@ -885,14 +827,7 @@ def validate(rows):
                 # The smallest coefficient here has 36 entries. No step may store it.
                 if size["largest_array"] > 32:
                     raise ValueError(f"Formed the Kronecker pencil {key}")
-        if route == "lean.prove":
-            if row["declaration"] != (f"plan_certificate_{i}" if accepted else None):
-                raise ValueError(f"Wrong root declaration {key}")
-            if case == "diagonal" and row["bound_export"] != [
-                DIAGONAL_EVIDENCE[row["output"]][2].__name__
-            ]:
-                raise ValueError(f"Wrong bound obligation {key}")
-        if executed:
+        if accepted:
             runtime = row["runtime"]
             if case in BOUNDED:
                 if not runtime.get("bounds"):
@@ -928,7 +863,7 @@ def validate(rows):
             raise ValueError(f"Missing trust for {key}")
         if row["gaps"] != gaps(row):
             raise ValueError(f"Inconsistent gaps {key}")
-        if executed and row["requested_guarantee"] == "bound" and not row["bound_established"]:
+        if accepted and row["requested_guarantee"] == "bound" and not row["bound_established"]:
             raise ValueError(f"Unfulfilled bound request for {key}")
     if expected:
         raise ValueError(f"Missing rows {sorted(expected)}")
@@ -953,7 +888,7 @@ def markdown(rows):
         "Generated and accepted refer to complete proofs. Binding identifies the frozen "
         "execution in JSON. Status 0 means OK and 2 means unresolved. An em dash means "
         "no applicable observation. A proof may cover the response to a failed column. "
-        "An offline bound obligation is available for audit only. Established means "
+        "Established means "
         "the runtime checker confirmed every column in this sample.",
         "",
         "Case | Root | Output | Route | Checker | Generated | Accepted | Bound SSA | "
@@ -1016,8 +951,6 @@ def markdown(rows):
             "the instructions, factorizations and substitutions it covers, the "
             "entries of the largest array the program stores, the instructions and uses "
             "shared with another output, and the numbers read again in exact arithmetic. "
-            "Generic plan references are scoped to the "
-            "whole export. A bound obligation alone supplies no runtime bound. "
             "Woodbury, block and Kronecker solves assume exact kernel equations on success. "
             "So does the agreement of the mixed solve, but not its error bound. "
             "Floating residuals give no rounding proof.",

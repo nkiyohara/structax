@@ -1,20 +1,12 @@
-"""Lean 4 evidence for a plan: what is proved, and what is checked at run time.
+"""Lean 4 evidence for a frozen forward program.
 
-Ordinary planning and execution do not use Lean. This module gives three kinds of
-evidence, each with its own scope.
+Ordinary planning and execution do not use Lean. `check` verifies an existing
+plan and `plan` selects one under the requested guarantee.
 
-1. Offline audit. `prove(plan)` exports Lean source for the supported exact steps of
-   a plan. Each exact rule cites a theorem of the Structax Lean library or of
-   Mathlib, and each root whose computation the exporter supports gets an end-to-end
-   certificate that the recorded computation equals the query. A certificate is a
-   proof once Lean compiles the source. No program is executed or bound to an
-   execution. `Proof.coverage` says which roots are certified and which steps rest on
-   a rule's theorem alone.
-2. Exact agreement of a frozen SSA program. `check` takes an existing plan and `plan`
-   selects one. With `require="exact"`, Lean proves before execution that the program
+1. Exact agreement. With `require="exact"`, Lean proves before execution that the program
    computes each requested output in exact arithmetic under the stated premises.
    Later calls run that frozen program.
-3. Conditional runtime error bounds. For diagonal solves and products, for a solve of a
+2. Conditional runtime error bounds. For diagonal solves and products, for a solve of a
    positive diagonal plus `low_rank(U)`, and for a tensor contraction with a structured
    solve of it, `Checked.run` evaluates, in exact rational arithmetic on the inputs and
    outputs of one call, the premises of an implication that Lean proved before execution.
@@ -22,14 +14,9 @@ evidence, each with its own scope.
    dense or banded positive definite matrix has such a bound too, in integer arithmetic
    and without exact agreement.
 
-`check` and `plan` require the third kind unless the caller passes `require="exact"`.
+`check` and `plan` require a bound unless the caller passes `require="exact"`.
 `Checked.guarantees` says what a checked program can establish, and `VerifiedRun.bounds`
-what one call did.
-
-The second and third kinds cover the forward result only. Numerical algorithms are
-not proved correct in floating point. Each one is listed in `Proof.numerical_specs`
-with its statement and literature reference, and its answer is guarded at run time by
-the residual and status checks that `Result.status` reports.
+what one call did. Neither contract proves floating-point rounding or derivatives.
 
 `Budget` derives norm, stability and error evidence for composite matrices from the
 evidence of their parts, and encloses the errors of a returned solution from both sides.
@@ -46,281 +33,23 @@ instance `DyadicCertificate.replay` has the Lean kernel evaluate it again, which
 are experimental. Their scope, signatures and formats may change.
 """
 
-import re
-import subprocess
-from dataclasses import dataclass, field
-from pathlib import Path
-from tempfile import TemporaryDirectory
-from typing import Literal
-
-from ...api import Plan
 from ...certification import budgets, enclosures, rationals
 from ...certification.budgets import Budget, NormBounds, SolveErrors, StabilityBounds
 from ...certification.dyadic import Dyadic
 from ...certification.enclosures import Enclosure, Verdict
 from ...certification.guarantees import Guarantee, TcbTier
-from ...errors import Unsupported
-from ...ir import format_program
-from ...methods import Method
-from ...operators import Diagonal
-from ...planner.differential import primal_query
-from ...planner.goals import Answer, concrete_method, uses_auto_method
-from ...planner.report import selected_steps
 from ...planner.verification import VerificationAttempt, VerificationError, VerificationReport
-from ...queries import Apply
-from ...rules import Rule
 from ._bounds import ColumnBounds, ProductBound, VerifiedRun
-from ._certificates import emit_certificates
-from ._checked import _audit
-from ._checked import bound_obligations as _bound_obligations
 from ._citations import _DEFINITIONAL as _DEFINITIONAL
 from ._citations import Obligation
+from ._citations import _numerical as _numerical
 from ._dispatch import Checked, check
 from ._dyadic import DyadicCertificate, KernelReplay
 from ._index import theorems
-from ._manifest import (
-    BoundObligation,
-    Certificate,
-    CertificateGap,
-    CertificateStep,
-    Composition,
-    Premise,
-    ProductObligation,
-    UnvalidatedStep,
-    Validation,
-)
 from ._planning import VerifiedPlan, plan
-from ._provenance import _numerical
-from ._rewrites import _rewrite_validations
-from ._templates import AUDIT_IMPORTS
 
 # Compatibility for readers of the original arithmetic modules.
 _budgets, _enclosures, _rationals = budgets, enclosures, rationals
-
-
-@dataclass(frozen=True)
-class NumericalSpec:
-    """A numerical algorithm. Its rule carries the statement and literature reference.
-
-    A supporting theorem can describe a recurrence, projection, or estimator.
-    Accuracy of the computed answer depends on the method's numerical specification.
-    Methods can be empty when a specialized rule takes its settings from query fields.
-    """
-
-    rule: Rule
-    methods: tuple[type[Method], ...]
-    supporting_theorem: str | None
-
-
-@dataclass(frozen=True)
-class Coverage:
-    """Evidence emitted by the exporter. Lean must compile the source to check it.
-
-    `end_to_end` identifies complete root certificates and their selected steps.
-    `algebraic`, `definitional` and `delegations` classify resolved rule references,
-    including those on certified roots. These are not proofs of rule implementations.
-    `validations` and `unvalidated` describe selected applications. `numerical`
-    identifies runtime specifications. Count complete roots against `roots`.
-
-    `bounds` and `bound_gaps` partition the forward outputs by availability
-    of a separate conditional error proof. These are emitted obligations.
-    Neither runtime evidence nor IEEE rounding guarantees follow from them.
-    """
-
-    end_to_end: tuple[Certificate, ...]
-    algebraic: tuple[Obligation, ...]
-    definitional: tuple[Obligation, ...]
-    numerical: tuple[NumericalSpec, ...]
-    validations: tuple[Validation, ...]
-    unvalidated: tuple[UnvalidatedStep, ...]
-    roots: int
-    bounds: tuple[BoundObligation | ProductObligation, ...] = ()
-    bound_gaps: tuple[CertificateGap, ...] = ()
-    delegations: tuple[Obligation, ...] = ()
-
-    @property
-    def certified_roots(self) -> int:
-        """Distinct roots with complete emitted certificates, pending Lean compilation."""
-        return len({certificate.root for certificate in self.end_to_end})
-
-
-@dataclass(frozen=True)
-class DerivativeAudit:
-    """Requested differential and algebraic obligations, before Lean acceptance."""
-
-    mode: str
-    active_slots: tuple[int, ...]
-    priced_slots: tuple[int, ...] | None
-    program: str | None
-    agreement: tuple[str, ...]
-    differentiability: str | None
-    premises: tuple[str, ...]
-
-
-def _derivative_audit(plan, mode, certificates):
-    engine = plan._forward if mode == "forward" else plan._reverse
-    agreement = tuple(c.derivative_declaration for c in certificates if c.derivative_declaration)
-    theorem = None
-    premises: tuple[str, ...] = ()
-    roots = plan._assembled.graph.roots
-    if len(roots) == 1 and agreement:
-        query = primal_query(*roots[0])
-        if (
-            isinstance(query, Apply)
-            and isinstance(query.operator, Diagonal)
-            and query.method is None
-            and not query.operator.properties
-            and query.operator.orientation == "plain"
-            and getattr(query.vector, "ndim", None) == 1
-            and len(engine.floating) == 2
-            and all(v.dtype.kind == "f" for v in plan._program.inputs)
-        ):
-            theorem = "Structax.Diagonal.action_derivative"
-            premises = (
-                "Independent real diagonal and vector coordinates of equal length",
-                "Successful value path in exact arithmetic",
-            )
-    return DerivativeAudit(
-        mode,
-        engine.floating,
-        plan.objective.mask,
-        format_program(plan._derivative_program(mode), show_checks=True) if agreement else None,
-        agreement,
-        theorem,
-        premises,
-    )
-
-
-@dataclass(frozen=True)
-class Proof:
-    """Lean source and its coverage. Compile the source to check the goals.
-
-    `obligations` records every selected exact rule, including rules sharing a theorem.
-    `referenced_theorems` (also `theorems`) lists their distinct resolved declarations.
-    `coverage` groups root certificates and rule evidence, and `missing` names exact
-    rules with unresolved references. A Lean `#check` exposes the general theorem type.
-    `validations` gives the separately instantiated goals and their premises.
-    `numerical_specs` records algorithms whose accuracy depends on a numerical specification.
-    `compositions` gives equalities from consecutive steps, including lifts through
-    inverse and any inverse normalization needed to reach the next expression.
-    `unvalidated` lists applications without emitted goals, and `trusted` records
-    assumptions outside those goals.
-    `certificates` compares exact query semantics to the recorded computations
-    on their successful value paths. `gaps` records unsupported roots or modes.
-    """
-
-    theorems: tuple[str, ...]
-    missing: tuple[str, ...]
-    source: str
-    validations: tuple[Validation, ...] = ()
-    unvalidated: tuple[UnvalidatedStep, ...] = ()
-    trusted: tuple[str, ...] = (
-        "Python translation of operator trees and sharing of symbolic array references",
-        "Exact matrix meanings of leaves, orientations, weighted sums, products and inverses",
-        "Row-major indexing of Kronecker products and consecutive indexing of block matrices",
-        "Selection indices interpreted as in-range finite indices",
-        "Coordinate semantics of supported SSA kernels and their differential formulas",
-        "Numerical kernels and runtime status checks",
-    )
-    compositions: tuple[Composition, ...] = ()
-    obligations: tuple[Obligation, ...] = ()
-    numerical_specs: tuple[NumericalSpec, ...] = ()
-    certificates: tuple[Certificate, ...] = ()
-    gaps: tuple[CertificateGap, ...] = ()
-    bounds: tuple[BoundObligation | ProductObligation, ...] = ()
-    bound_gaps: tuple[CertificateGap, ...] = ()
-    derivative: DerivativeAudit | None = None
-
-    # Retain the immutable export pair across dataclasses.replace. Declaration
-    # names alone are identical for different programs with the same roots.
-    _export: tuple[str, DerivativeAudit] | None = field(default=None, repr=False)
-
-    def check_derivative(self, lean_root: str | Path) -> DerivativeAudit:
-        """Require both program agreement and a real differentiability theorem."""
-        audit = self.derivative
-        if audit is None or not self.full_plan or audit.differentiability is None:
-            raise Unsupported("no differentiability proof for the requested program")
-        expected = tuple(c.declaration + "_" + audit.mode for c in self.certificates)
-        if (
-            not audit.program
-            or not expected
-            or audit.agreement != expected
-            or tuple(c.derivative_declaration for c in self.certificates) != expected
-        ):
-            raise ValueError("Missing derivative program agreement")
-        self.check(lean_root)
-        return audit
-
-    def check(self, lean_root: str | Path) -> dict[int, str]:
-        """Compile trusted source and audit complete root theorems in a built project.
-
-        Return the accepted declarations by root. Gaps remain gaps even if Lean
-        accepts the file. This offline audit never binds or runs a program.
-        """
-        # Reject repeats before indexing by root. Each export has its own Lean file.
-        if re.search(r"\bset_option\s+(?:linter\.|warningAsError\b)", self.source):
-            raise ValueError("Generated proofs must preserve the checker warning policy")
-        seen = set()
-        coverage = self.coverage
-        for cert in self.certificates:
-            if (
-                type(cert.root) is not int
-                or not 0 <= cert.root < coverage.roots
-                or cert.root in seen
-                or cert.declaration != f"plan_certificate_{cert.root}"
-            ):
-                raise ValueError(f"Invalid root declaration {cert.root}: {cert.declaration}")
-            seen.add(cert.root)
-        declarations = {c.root: c.declaration for c in coverage.end_to_end}
-        names = list(declarations.values())
-        if self.derivative is not None:
-            if self._export != (self.source, self.derivative):
-                raise ValueError("Derivative audit differs from the exported program")
-            names.extend(self.derivative.agreement)
-            if self.derivative.differentiability:
-                names.append(self.derivative.differentiability)
-        audit = _audit(*names) if names else ""
-        audit += '\nrun_cmd IO.println "export checked"\n'
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / "Export.lean"
-            path.write_text(self.source + audit, encoding="utf8")
-            result = subprocess.run(
-                ["lake", "env", "lean", "-DwarningAsError=true", str(path)],
-                cwd=lean_root,
-                stdout=subprocess.PIPE,
-                text=True,
-                timeout=120,
-            )
-            if result.returncode or not result.stdout.rstrip().endswith("export checked"):
-                raise ValueError(f"Lean export failed: {result.stdout}")
-        return declarations
-
-    @property
-    def referenced_theorems(self) -> tuple[str, ...]:
-        """Resolved exact rule references emitted as Lean `#check` declarations."""
-        return self.theorems
-
-    @property
-    def coverage(self) -> Coverage:
-        """Group certificates, resolved references by role and numerical specifications."""
-        open_roots = {g.root for g in self.gaps}
-        return Coverage(
-            tuple(c for c in self.certificates if not self.missing and c.root not in open_roots),
-            tuple(o for o in self.obligations if o.theorem and o.role == "identity"),
-            tuple(o for o in self.obligations if o.theorem and o.role == "definitional"),
-            self.numerical_specs,
-            self.validations,
-            self.unvalidated,
-            len(open_roots.union(c.root for c in self.certificates)),
-            self.bounds,
-            self.bound_gaps,
-            tuple(o for o in self.obligations if o.theorem and o.role == "delegation"),
-        )
-
-    @property
-    def full_plan(self) -> bool:
-        """Every root has a complete emitted certificate. Compile the source to check it."""
-        return bool(self.certificates) and not self.missing and not self.gaps
 
 
 # Direct imports checked in Lean alongside the Structax theorems in the axiom audit.
@@ -342,174 +71,21 @@ _MATHLIB_THEOREMS = frozenset(
 )
 
 
-def _coverage(plan, declared, candidates, assembled, rewrites):
-    # A joint producer has no method on its own goal. Projection edges carry
-    # the methods of the queries it actually answered, including for custom fusions.
-    methods: dict[Rule, dict[type[Method], None]] = {}
-    for step in candidates:
-        if (
-            step.rule is None
-            and not uses_auto_method(step.goal)
-            and (method := concrete_method(step))
-            and not method.exact
-        ):
-            for goal in step.needs:
-                producer = assembled.choice[goal].rule
-                if producer is not None and producer.groups is not None:
-                    methods.setdefault(producer, {})[method] = None
-        elif (
-            step.rule is not None
-            and _numerical(step.rule)
-            and isinstance(step.goal, Answer)
-            and step.goal.method is not None
-            and not uses_auto_method(step.goal)
-        ):
-            method = type(step.goal.method.structure.tree)
-            methods.setdefault(step.rule, {})[method] = None
-
-    obligations, numerical = [], []
-    rules = dict.fromkeys(plan.rules_used)
-    rules.update(dict.fromkeys(step.rule for step in rewrites))
-    for rule in rules:
-        theorem = rule.proof if rule.proof in declared else None
-        if rule in methods or _numerical(rule):
-            declared_methods = (rule.method,) if rule.method not in (None, Method) else ()
-            numerical.append(
-                NumericalSpec(rule, tuple(methods.get(rule, declared_methods)), theorem)
-            )
-        else:
-            obligations.append(Obligation(rule, theorem))
-    return tuple(obligations), tuple(numerical)
-
-
-def prove(
-    plan: Plan,
-    *,
-    lean_root: str | Path | None = None,
-    derivative: Literal["forward", "reverse"] | None = None,
-) -> Proof:
-    """Export exact equalities and numerical specifications for the selected plan.
-
-    By default the installed theorem index supplies the available declarations.
-    Pass `lean_root` to discover them in a specific source tree instead.
-    Neither path compiles the generated source.
-
-    With `derivative`, also compare the recorded tangent or reverse scalar
-    program to the derivative of the query at the same symbolic inputs.
-
-    This is the offline audit. Nothing is executed, and the exported source is not
-    bound to an execution of the plan. Its certificates are proofs once Lean compiles
-    the source.
-    """
-    if derivative in ("hvp", "hessian"):
-        raise Unsupported("second-order derivative proofs are unavailable")
-    if derivative not in (None, "forward", "reverse"):
-        raise ValueError('derivative must be "reverse", "forward", or None')
-    declared = theorems(lean_root=lean_root) | _MATHLIB_THEOREMS
-    assembled = plan._assembled
-    candidates = tuple(selected_steps(assembled))
-    rewrites = plan.rewrite_steps
-    obligations, numerical = _coverage(plan, declared, candidates, assembled, rewrites)
-    missing = tuple(o.rule.name for o in obligations if o.theorem is None)
-    source = AUDIT_IMPORTS
-    for spec in numerical:
-        methods = ", ".join(" ".join(method.__name__.splitlines()) for method in spec.methods)
-        source += f"-- Numerical specification for {' '.join(spec.rule.name.splitlines())}\n"
-        if methods:
-            source += f"-- Method: {methods}\n"
-        for detail in (spec.rule.statement, spec.rule.reference):
-            if detail:
-                source += f"-- {' '.join(detail.splitlines())}\n"
-    for name in missing:
-        source += f"-- Unresolved theorem for {' '.join(name.splitlines())}\n"
-    validations, goals, unvalidated, compositions = _rewrite_validations(
-        plan, candidates, rewrites, declared
-    )
-    rewrite_rules = {step.rule for step in rewrites}
-    unvalidated.extend(
-        UnvalidatedStep(o.rule, "no instantiated goal")
-        for o in obligations
-        if o.rule not in rewrite_rules
-    )
-    certificates, certificate_sources, gaps, differential_rules = emit_certificates(
-        plan, assembled, declared, numerical, derivative
-    )
-    covered = {obligation.rule for obligation in obligations}
-    obligations += tuple(Obligation(r, r.proof) for r in differential_rules if r not in covered)
-    uses: dict[str, dict[str, list[str]]] = {}
-    for obligation in obligations:
-        if obligation.theorem:
-            roles = uses.setdefault(obligation.theorem, {})
-            name = " ".join(obligation.rule.name.splitlines())
-            roles.setdefault(obligation.role, []).append(name)
-            if obligation.upstream:
-                source += f"-- Delegation for {name} requires {obligation.upstream}\n"
-    for theorem, roles in uses.items():
-        for role, names in roles.items():
-            label = "Algebraic" if role == "identity" else role.capitalize()
-            source += f"-- {label} obligation for {', '.join(names)}\n"
-        source += f"#check @{theorem}\n"
-    if goals or certificate_sources:
-        source += (
-            "\nopen scoped Matrix\n"
-            "\nsection\n" + "".join((*goals, *certificate_sources)) + "\nend\n"
-        )
-    audit = _derivative_audit(plan, derivative, certificates) if derivative else None
-    if audit is not None and audit.differentiability:
-        # Ask Lean to check the expected type too. A name alone could refer
-        # to a different statement in a caller-supplied library.
-        source += """
-example (d b : ℝ) :
-    HasFDerivAt (fun p : ℝ × ℝ => p.1 * p.2)
-      (d • ContinuousLinearMap.snd ℝ ℝ ℝ + b • ContinuousLinearMap.fst ℝ ℝ ℝ)
-      (d, b) := Structax.Diagonal.action_derivative d b
-"""
-    bounds, bound_gaps = _bound_obligations(plan, declared)
-    return Proof(
-        tuple(uses),
-        missing,
-        source,
-        tuple(validations),
-        tuple(unvalidated),
-        compositions=tuple(compositions),
-        obligations=obligations,
-        numerical_specs=numerical,
-        certificates=certificates,
-        gaps=gaps,
-        bounds=bounds,
-        bound_gaps=bound_gaps,
-        derivative=audit,
-        _export=(source, audit) if audit is not None else None,
-    )
-
-
 __all__ = [
-    "BoundObligation",
     "Budget",
-    "Certificate",
-    "CertificateGap",
-    "CertificateStep",
     "Checked",
     "ColumnBounds",
     "ProductBound",
-    "ProductObligation",
-    "Composition",
-    "Coverage",
     "Dyadic",
     "DyadicCertificate",
     "Enclosure",
     "Guarantee",
     "KernelReplay",
     "NormBounds",
-    "NumericalSpec",
     "Obligation",
-    "Premise",
-    "Proof",
     "SolveErrors",
     "StabilityBounds",
     "TcbTier",
-    "UnvalidatedStep",
-    "Validation",
     "Verdict",
     "VerificationAttempt",
     "VerificationError",
@@ -518,6 +94,5 @@ __all__ = [
     "VerifiedRun",
     "check",
     "plan",
-    "prove",
     "theorems",
 ]

@@ -814,23 +814,6 @@ def test_reload_rechecks_the_selected_program_and_false_claims(lean_library, tmp
 
 
 @pytest.mark.slow
-def test_selection_stays_apart_from_export_and_preselected_checks(lean_library):
-    queries = _pair()
-    rules = _rules([exact_solve, flipped], [exact_logdet])
-    plan = stx.plan(queries, limits=LIMIT, rules=rules)
-    assert "flipped" in {rule.name for rule in plan.rules_used}
-    # Checking the preselected program never looks for another one.
-    with pytest.raises(ProofRejected, match="Joint.check"):
-        _preselected(plan)
-    # The export describes that plan. It neither accepts nor replaces it.
-    proof = lean.prove(plan)
-    assert not proof.certificates and {gap.root for gap in proof.gaps} == {0, 1}
-    selected = _select(queries, rules=rules)
-    assert [a.outcome for a in selected.report.attempts] == ["rejected", "accepted"]
-    _agree(queries, selected.results(queries))
-
-
-@pytest.mark.slow
 def test_resource_limit_inside_lean_is_no_verdict(lean_library):
     statement = "theorem slow : (List.range 4000).length = 4000 := by decide"
     source = (
