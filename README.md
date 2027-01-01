@@ -151,27 +151,30 @@ n = 1,000,000, compared with 35 s for dense JAX at n = 16,000
   <img alt="Time per call against matrix size for Structax and dense JAX" src="https://nkiyohara.github.io/structax/latest/figures/scaling-light.svg">
 </picture>
 
-Warm timings on an NVIDIA GeForce RTX 3090 under `jax.jit`, in float64 with the default
-`verify_residuals=True`, are medians of five fresh processes. JAX LOC counts lines of
-code, Structax / hand-written.
+We timed commit `3c1d0ff6` on an NVIDIA GeForce RTX 3090 with JAX 0.12.1 and CUDA 12.
+Warm times are medians across five fresh processes using `jax.jit` and float64.
+Structax uses `verify_residuals=True`. JAX LOC compares the lines of calling code
+using Structax with those in the hand-written baseline.
 
 | Workload | Structax default (ms) | Same method by hand (ms) | General alternative (ms) | JAX LOC |
 |---|---:|---:|---:|---:|
-| Kronecker product + noise + rank 16, order 16,384 | 13.101 | 12.985 (Woodbury) | 25.645 (PCG + SLQ) | 3 / 12 |
-| Kronecker sum, order 16,384 | 12.382 | 12.325 (Two eigh) | not timed | 2 / 6 |
-| Four-state Kalman filter (means, covs, log-lik), 16,384 steps | 11.994 | 3.420 (Parallel scan) | 507.880 (Sequential scan) | 3 / 39 |
-| Online Gaussian, 128 updates in 256 dimensions | 12.533 | 5.034 (Potter update) | 46.935 (Full rebuild) | 6 / 11 |
-| Diagonal + rank-20 GP NLL + `jax.grad`, order 100,000 | 3.922 | 2.085 (Woodbury + AD) | not run (80 GB dense) | 9 / 11 |
+| Kronecker product + noise + rank 16, order 16,384 | 13.115 | 13.044 (Woodbury) | 25.965 (PCG + SLQ) | 3 / 12 |
+| Kronecker sum, order 16,384 | 12.446 | 12.332 (Two eigh) | not timed | 2 / 6 |
+| Four-state Kalman filter (means, covs, log-lik), 16,384 steps | 12.225 | 3.870 (Parallel scan) | 507.575 (Sequential scan) | 3 / 39 |
+| Online Gaussian, 128 updates in 256 dimensions | 12.910 | 5.132 (Potter update) | 46.859 (Full rebuild) | 6 / 11 |
+| Diagonal + rank-20 GP NLL + `jax.grad`, order 100,000 | 3.941 | 2.024 (Woodbury + AD) | not run (80 GB dense) | 9 / 11 |
 
 On the two Kronecker workloads, Structax took 0.5–0.9% longer than hand-written exact
-implementations with default residual checks (`verify_residuals=True`). Against general
-alternatives, it was 2.0× faster than PCG + SLQ (with an exact log determinant instead of
-a 0.0394% SLQ error), 42.3× faster than a sequential scan on the Kalman filter and 3.7×
-faster than full rebuild on online updates.
+implementations with default residual checks (`verify_residuals=True`). Structax was
+2.0× faster than PCG + SLQ (exact log determinant vs. 0.0394% SLQ error),
+41.5× faster than a sequential scan on the Kalman filter and 3.6× faster than full
+rebuild on online updates.
 
-Specialized hand-written code without checks is faster on the other three workloads; see
+The hand-written parallel scan, Potter update and GP gradient were faster than
+Structax. They omit its status checks. See the
 [RTX 3090 benchmarks](https://nkiyohara.github.io/structax/latest/guide/benchmarks/#rtx-3090-benchmarks)
-for unchecked timings, first-call latency, PyTorch results and reproduction commands.
+for timings without residual checks, first-call latency, legacy PyTorch results and
+reproduction commands.
 
 ## Guarantees
 

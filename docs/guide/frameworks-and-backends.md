@@ -851,8 +851,16 @@ CPU as described in [devices](#devices). Cholesky
 factorizations, Hermitian eigensolvers, Krylov iterations, sketches, transforms,
 sparse factorizations, parallel scans, sampling and derivatives run on the GPU.
 
-[Benchmarks](benchmarks.md) gives timings for five workloads on an RTX 3090 and for a
-structured solve on one CPU core, with the commands to reproduce them.
+The [RTX 3090 benchmarks](benchmarks.md#rtx-3090-benchmarks) cover five workloads
+at commit `3c1d0ff6` with JAX 0.12.1 and CUDA 12. For example, the 16,384-step filter
+took 12.225 ms with default checks under `jax.jit`, compared with 507.575 ms for a
+sequential scan and 3.870 ms for a hand-written parallel scan without checks.
+All three return means, covariances and the marginal log-likelihood.
+
+The CUDA results for PyTorch use legacy 2.14.1+cu126. Driver 535.183.01 reports
+CUDA 12.2, so compiled PyTorch >= 2.15 GPU benchmarks are deferred to v0.9 on a
+CUDA 13.2 host. See [PyTorch Inductor on CPU](benchmarks.md#pytorch-inductor-on-cpu)
+for timings on supported versions.
 
 ## Lean
 

@@ -503,8 +503,33 @@ def test_front_page_performance_current_mutation_control(bench, original, corrup
     if original.startswith("0.5–0.9%"):
         # The front pages state only the checked overhead; the guide states the other.
         target = original.split(", and ")[0]
+    # Apply the v0.7 misprints and swaps to the corresponding 3c1d0ff6 measurements.
+    stale = target
+    for old, new in (
+        ("13.101", "13.115"),
+        ("13.102", "13.116"),
+        ("3.922", "3.941"),
+        ("3.923", "3.942"),
+        ("3.420", "3.870"),
+        ("507.880", "507.575"),
+        ("12.325", "12.332"),
+        ("4.7 s", "4.8 s"),
+        ("2.2–2.3%", "1.5–2.4%"),
+    ):
+        target = target.replace(old, new)
+        corrupted = corrupted.replace(old, new)
     # The guide states the first-call latency, and the front page everything else.
     assert (target in section) != (target in guide)
+    if target != stale:
+        with pytest.raises(AssertionError):
+            _check_front_page_performance(
+                section.replace(target, stale, 1),
+                times,
+                firsts,
+                errors,
+                bench,
+                guide=guide.replace(target, stale, 1),
+            )
     with pytest.raises(AssertionError):
         _check_front_page_performance(
             section.replace(target, corrupted, 1),
