@@ -976,3 +976,69 @@ def test_zero_precision_slot_adds_no_rounding(backend):
     )
     assert state.status == stx.Status.OK
     assert_close(state.mean()[2], 0, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("m,y", [(0.75, 2.25), (0.75, 4.0), (-0.75, 4.0), (0.0, 2.25)])
+def test_subnormal_prior_mean_joins_the_sum(backend, dtype, m, y):
+    def a(x):
+        return backend.array(np.asarray(x, dtype=dtype))
+
+    tiny = float(np.finfo(dtype).tiny)
+
+    def run(m, y):
+        prior = Gaussian.from_covariance(stx.diag(a([1])), mean=m, limits=ROOMY)
+        state = prior.online(max_observations=1).condition(stx.dense(a([[1]])), y, noise=a([1]))
+        return state.mean(), state.status
+
+    # The second channel is large, and must not hide the first one.
+    for run_ in (run, jax.jit(run)) if backend.name == "jax" else (run,):
+        mean, status = run_(a([m * tiny]), a([y * tiny]))
+        assert status == stx.Status.OK
+        assert_close(mean, [(m + y) / 2 * tiny], rtol=1e-5, atol=0)
+        mean, status = run_(a([[m * tiny, 1]]), a([[y * tiny, 2]]))
+        assert status == stx.Status.OK
+        assert_close(mean, [[(m + y) / 2 * tiny, 1.5]], rtol=1e-5, atol=0)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("correlated", [False, True])
+def test_orthogonal_rows_cancel_exactly(backend, dtype, correlated):
+    def a(x):
+        return backend.array(np.asarray(x, dtype=dtype))
+
+    initial = Gaussian.from_covariance(
+        stx.diag(a(np.ones(2))), limits=stx.Limits(max_dense_entries=4)
+    ).online(max_observations=2)
+
+    def run(h, y):
+        noise = stx.dense(a(np.eye(2))) if correlated else 1.0
+        state = initial.condition(stx.dense(h), y, noise=noise)
+        fewer = state.remove(1)
+        return state.mean(), state.status, fewer.mean(), fewer.status
+
+    # A zero between normal terms is exact, both in the coupling and in the mean.
+    h, y = a([[1, 1], [1, -1]]), a([1, 1])
+    for run_ in (run, jax.jit(run)) if backend.name == "jax" else (run,):
+        mean, status, fewer, fewer_status = run_(h, y)
+        assert status == fewer_status == stx.Status.OK
+        assert_close(mean, [2 / 3, 0], rtol=1e-5, atol=1e-6)
+        assert_close(fewer, [1 / 3, 1 / 3], rtol=1e-5, atol=0)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_omitted_subnormal_mix_row(backend, dtype):
+    def a(x):
+        return backend.array(np.asarray(x, dtype=dtype))
+
+    h = np.finfo(dtype).tiny / 2
+    initial = Gaussian.from_covariance(
+        stx.diag(a(np.ones(2))), limits=stx.Limits(max_dense_entries=4)
+    ).online(max_observations=2)
+    rows = stx.dense(a([[h, h], [0.5, 0.5]])) @ stx.selection(backend.array(np.array([0, 0])), 2)
+    state = initial.condition(rows, a([0, 1]), noise_precision=a([0, 1]))
+    assert state.status == stx.Status.OK
+    assert_close(state.mean(), [0.5, 0], rtol=1e-5, atol=0)
+    # The same row still matters once it has a precision.
+    state = initial.condition(rows, a([1e10, 1]), noise_precision=a([1, 1]))
+    assert state.status == stx.Status.UNRESOLVED

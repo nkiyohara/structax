@@ -128,16 +128,17 @@ def _scaled(x: Any, exponent: Any) -> Any:
 
     The derivative is that of `ldexp`, at every entry.
     """
-    moved = k.ldexp(x, exponent)
     info = np.finfo(canonical_dtype(x))
-
-    def restore(part: Any, whole: Any) -> Any:
-        exact = k.ldexp(_subnormal_units(whole), exponent + info.minexp - info.nmant)
-        return k.where(_is_subnormal(whole), exact - stop_gradient(part), 0)
-
-    if array_dtype(x).kind != "c":
-        return moved + restore(moved, x)
-    return moved + k.complex(restore(k.real(moved), k.real(x)), restore(k.imag(moved), k.imag(x)))
+    parts = (k.real(x), k.imag(x)) if array_dtype(x).kind == "c" else (x,)
+    moved = []
+    for part in parts:
+        units = _subnormal_units(part)
+        # JAX 0.10 gives an arbitrary result for a subnormal number. Hand over a zero in
+        # its place, which still carries the derivative, and add the exact value.
+        normal = k.where(units == 0, part, part - stop_gradient(part))
+        exact = k.ldexp(units, exponent + info.minexp - info.nmant)
+        moved.append(k.ldexp(normal, exponent) + exact)
+    return k.complex(*moved) if len(moved) == 2 else moved[0]
 
 
 def mask_nonfinite(gate: Gate, x: Any) -> tuple[Any, Gate]:

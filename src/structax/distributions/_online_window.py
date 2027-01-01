@@ -152,11 +152,11 @@ def _matrix(values):
     return values[:, None] if values.ndim == 1 else values
 
 
-def _restore_mix(local, mix, design, gate):
+def _restore_mix(local, mix, design, used, gate):
     """Put back subnormal entries of a mix that the sum over its selection flushed.
 
     An entry that no other one is added to keeps its bits. A sum can only be resolved
-    if the normal entries in it hide the subnormal ones.
+    if the normal entries in it hide the subnormal ones, or if the row is not `used`.
     """
     n = design.shape[1]
     indices, _ = checked_index_data(local.selection.indices, n)
@@ -170,7 +170,7 @@ def _restore_mix(local, mix, design, gate):
     subnormal = k.astype(_is_subnormal(mix), dtype=info.dtype)
     touched = k.transpose(k.scatter_add(k.transpose(subnormal), indices, n=n)) > 0
     hidden = k.component_abs(stop_gradient(design)) >= float(info.tiny / info.eps**2)
-    gate = gate.require(k.all(~touched | single[None, :] | hidden))
+    gate = gate.require(k.all(~touched | single[None, :] | hidden | ~used[:, None]))
     return k.where(faint & gate.ok, source, design), gate
 
 
@@ -229,7 +229,7 @@ def _block(state, observation, y, noise, noise_precision, gate, hold):
     )
     design, gate = rows.design, rows.gate
     if local is not None and local.columns is not None:
-        design, gate = _restore_mix(local, mixes[0], design, gate)
+        design, gate = _restore_mix(local, mixes[0], design, _exact_nonzero(rows.weight), gate)
     tiny = float(np.finfo(array_dtype(rows.weight)).tiny)
     weight = rows.weight
     # Only a power of two leaves the weight, which then lies in [1, 4], or
@@ -381,10 +381,10 @@ def _fit(high, low, info, bound):
     """The power of two to divide by so that magnitudes fit, or zero if they do.
 
     The result is at most `2^bound` and at least `2^-bound` in its largest entry.
-    Within that, the smallest entry becomes normal where there is room.
+    Within that, the smallest entry and its digits become normal where there is room.
     """
     down = k.maximum(high - bound, 0)
-    short = k.maximum(k.maximum(info.minexp + 1 - low, -bound - high), 0)
+    short = k.maximum(k.maximum(info.minexp + 2 * info.nmant - low, -bound - high), 0)
     room = k.maximum(bound - high, 0)
     up = -k.maximum(-short, -room)
     return k.where(high > _ABSENT // 2, down - up, 0)
@@ -543,6 +543,35 @@ def _innovate(window, side, basis, deviation, shift, whitened, gate):
     return _Innovation(values, own, unit, lost), gate
 
 
+def _risky_products(window, shift, whitened, projection):
+    """Pairs of whitened slots with a term in `rows @ projectionᴴ` that can underflow.
+
+    Both factors above half the range, with room for the digits that whitening can
+    cancel, have a normal product.
+    """
+    info = np.finfo(array_dtype(window.spread))
+    limit = info.minexp // 2 + info.nmant
+    linked, scale = whitened.linked, whitened.scale
+    spread = _floor_exp(window.spread)
+    real = array_dtype(window.spread)
+    present = _exact_nonzero(window.design)
+    entry = _exponent(window.design) - shift[:, None]
+    drop = k.max(k.where(linked, scale[:, None] - whitened.source[None, :], _ABSENT), axis=0)
+    entry = entry - drop[:, None]
+    small = (entry + spread // 2 < limit) | (entry - k.maximum(-spread, 0) < info.minexp)
+
+    def mixed(mask):
+        return k.astype(linked, dtype=real) @ k.astype(mask, dtype=real)
+
+    held, small = mixed(present), mixed(present & small)
+    reached, faint = held, small
+    if not isinstance(window.covariance, Diagonal):
+        normal = _normal(projection)
+        reached = held + k.astype(normal, dtype=real)
+        faint = small + k.astype(normal & (_floor_exp(projection) < limit), dtype=real)
+    return (small @ k.transpose(reached)) + (held @ k.transpose(faint)) > 0
+
+
 def _mean_resolved(window, shift, whitened, action, dual_exp, lost, coupled, mean):
     """Whether underflow on the way to the mean has left its digits alone.
 
@@ -616,10 +645,8 @@ def _rebuild(state, window: Window, gate: Gate, storage: Storage):
     # derivative at zero precision. E on both sides keeps the pivots in order.
     # The reference solves with detached weights. Its mean and projected covariance
     # allow exact likelihood reweighting, even at zero precision.
-    # Underflow in G, whose terms have a factor of at most `2^peak`, grows with E.
-    peak = k.maximum(_extent(_floor_exp(rows) + 1, _normal(rows), axis=1)[0], 0)
     both = scale[:, None] + scale[None, :]
-    gram_lost = k.maximum(k.maximum(peak[:, None], peak[None, :]) + 1 + both, 0) + info.minexp
+    gram_exp = k.where(_normal(gram), _floor_exp(gram), _ABSENT)
     gram, gate = gate.check_finite(k.ldexp(gram, both))
     scaled, gate = gate.check_finite(k.ldexp(projection, scale[:, None]))
     # Powers of two bring the pivots near one, so that elimination keeps the order
@@ -671,13 +698,23 @@ def _rebuild(state, window: Window, gate: Gate, storage: Storage):
         parts.append((group, unit, lifted, growth - onto))
 
     def posterior_mean(values):
-        mean = window.location
+        prior = _matrix(window.location)
+        highest = k.where(_exact_nonzero(prior), _exponent(prior), _ABSENT)
+        changes = []
         for group, unit, lifted, rest in parts:
             part = k.where(group[:, None], values, 0)
             part = k.ldexp(part, (scale + innovation.unit - unit)[:, None])
-            change = k.ldexp(_adjoint(lifted) @ part, rest[:, None])
-            mean = mean + (change[:, 0] if mean.ndim == 1 else change)
-        return mean
+            change = _adjoint(lifted) @ part
+            size = k.where(_normal(change), _floor_exp(change) + rest[:, None], _ABSENT)
+            highest = k.maximum(highest, size)
+            changes.append((change, rest[:, None]))
+        # Terms that are subnormal can have a normal sum, so add those further up.
+        up = k.where(highest < info.minexp + 2 * info.nmant, 3 * info.nmant, 0)
+        mean = _scaled(prior, up)
+        for change, rest in changes:
+            mean = mean + k.ldexp(change, rest + up)
+        mean = k.ldexp(mean, -up)
+        return mean[:, 0] if window.location.ndim == 1 else mean
 
     location, gate = gate.check_finite(posterior_mean(dual))
     reference_mean, gate = gate.check_finite(posterior_mean(reference_dual))
@@ -722,23 +759,26 @@ def _rebuild(state, window: Window, gate: Gate, storage: Storage):
     sunk = _normal(error) & (fixed > 0)[:, None] & (error_exp - pivot[:, None] < info.minexp)
     sunk = k.max(k.where(sunk, error_exp + 1, _ABSENT), axis=1)
     lost = k.maximum(lost, sunk + innovation.unit + scale - pivot)
-    # Find the slots that share a coordinate from the design, as their products may be zero.
-    real = array_dtype(variance)
-    held = k.astype(_exact_nonzero(window.design), dtype=real)
-    held = k.astype(whitened.linked, dtype=real) @ held
-    reached = held + k.astype(_exact_nonzero(action), dtype=real)
-    touching = (held @ k.transpose(reached)) > 0
-    gram_exp = k.where(_normal(gram), _floor_exp(gram), _ABSENT)
-    faint = touching & (gram_exp < gram_lost + info.nmant)
+    # Underflow in G, whose terms have a factor of at most `2^peak`, grows with E. A zero
+    # that normal terms cancel to is exact, so look for terms that can underflow.
+    peak = k.maximum(_extent(_floor_exp(rows) + 1, _normal(rows), axis=1)[0], 0)
+    gram_lost = k.maximum(k.maximum(peak[:, None], peak[None, :]) + 1 + both, 0) + info.minexp
+    risky = _risky_products(window, shift, whitened, projection)
+    gram_exp = gram_exp + both
+    faint = (risky & (gram_exp < gram_lost + info.nmant)) | (
+        (gram_exp > _ABSENT // 2) & (gram_exp < info.minexp)
+    )
     coupled = k.max(k.where(faint, gram_lost + (dual_high - scale)[None, :], _ABSENT), axis=1)
     # A normal entry can still meet a dual so small that their product is lost.
     _, dual_low = _extent(dual_exp, present & occupied[:, None], axis=1)
     product = gram_exp + (dual_low - scale)[None, :] - innovation.unit
-    drowned = touching & (product < info.minexp) & (dual_high > _ABSENT // 2)[None, :]
-    drowned = ~k.all(~drowned, axis=1)
+    drowned = (gram_exp > _ABSENT // 2) & (product < info.minexp)
+    drowned = ~k.all(~(drowned & (dual_high > _ABSENT // 2)[None, :]), axis=1)
     lost = k.maximum(
         lost, k.where(drowned, info.minexp + 1 + innovation.unit + scale - pivot, _ABSENT)
     )
+    # Nothing is lost from a dual that a zero weight makes zero.
+    lost, coupled = (k.where(fixed > 0, bound, _ABSENT) for bound in (lost, coupled))
     gate = gate.require(
         _mean_resolved(
             window,
