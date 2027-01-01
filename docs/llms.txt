@@ -168,7 +168,8 @@ decorated function has the same `.plan(...)` method. Custom rules are passed wit
 - [Curvature](https://nkiyohara.github.io/structax/dev/guide/curvature/): K-FAC, Gauss-Newton and Fisher operators
 - [Frameworks and backends](https://nkiyohara.github.io/structax/dev/guide/frameworks-and-backends/): PyTorch, Flax, Equinox, SciPy, Lineax
 - [Benchmarks](https://nkiyohara.github.io/structax/dev/guide/benchmarks/): CPU scaling and RTX 3090 timings
-- [Migrating to v0.7.0](https://nkiyohara.github.io/structax/dev/guide/migration/): required changes, new features and the v0.6.0 renames
+- [Updating factors](https://nkiyohara.github.io/structax/dev/guide/updating-factors/): sliding windows and one sparse analysis for many matrices
+- [Migration](https://nkiyohara.github.io/structax/dev/guide/migration/): the changes that each release requires, newest first
 - [Contracts](https://nkiyohara.github.io/structax/dev/concepts/contracts/): what a plan and a status guarantee
 
 ## Examples

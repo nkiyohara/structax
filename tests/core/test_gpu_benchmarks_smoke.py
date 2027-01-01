@@ -242,19 +242,58 @@ def test_headline_timings_and_labels(bench):
         assert len(rows) == 1 and rows[0].endswith("| " + " | ".join(cells) + " |")
         matched += 1
     assert matched == 5
-    # The guide alone states the unchecked Kronecker overhead.
-    kron_off = sorted(
-        100 * (times[c, "jax", 0, False] / times[c, "jax", 1, None] - 1) for c in ("product", "sum")
+    # The guide states the Kronecker overhead with and without residual checks.
+    summary = section.split("Median first-call latency")[0]
+    assert _overheads(summary) == {v: _overhead_range(times, v) for v in (True, False)}
+
+
+def _tables(text):
+    """Every Markdown table in `text`, as a list of rows keyed by column heading."""
+    tables, lines = [], []
+    for line in [*text.splitlines(), ""]:
+        if line.startswith("|"):
+            lines.append([cell.strip() for cell in line.strip().strip("|").split("|")])
+        elif lines:
+            head, _, *body = lines
+            assert len(set(head)) == len(head) and {len(row) for row in body} == {len(head)}
+            tables.append([dict(zip(head, row, strict=True)) for row in body])
+            lines = []
+    return tables
+
+
+def _overheads(text):
+    """Each `a–b% longer` claim, keyed by the `verify_residuals` value that follows it."""
+    claim = r"(\d[\d.]*–\d[\d.]*)% longer(?:(?!% longer).)*?`verify_residuals=(True|False)`"
+    prose = " ".join(text.split())
+    found = re.findall(claim, prose)
+    assert len(found) == prose.count("% longer") == len(dict(map(reversed, found)))
+    return {verify == "True": span for span, verify in found}
+
+
+def _speedups(text):
+    """Each `N× faster than X` claim, keyed by the implementation it names."""
+    prose = " ".join(text.split())
+    claim = r"(\d[\d.]*)× faster than (?:an? |the )?(PCG \+ SLQ|sequential scan|full rebuild)\b"
+    found = re.findall(claim, prose)
+    assert len(found) == prose.count("× faster") == len({name for _, name in found})
+    return {name: ratio for ratio, name in found}
+
+
+def _overhead_range(times, verify):
+    """The smallest and largest Kronecker overhead over the exact baseline, in percent."""
+    low, high = sorted(
+        100 * (times[c, "jax", 0, verify] / times[c, "jax", 1, None] - 1)
+        for c in ("product", "sum")
     )
-    unchecked = f"{kron_off[0]:.1f}–{kron_off[1]:.1f}% longer with `verify_residuals=False`"
-    assert re.search(rf"(?<!\d){re.escape(unchecked)}", " ".join(section.split()))
+    digits = ".0f" if high >= 10 else ".1f"
+    return f"{low:{digits}}–{high:{digits}}"
 
 
 def _first_call_paragraph(root):
     """The paragraph of the guide that states the first-call latency of every workload."""
     guide = (root / "docs/guide/benchmarks.md").read_text()
     section = guide.split("#### Warm timing summary\n")[1].split("\n### ")[0]
-    (paragraph,) = (p for p in section.split("\n\n") if p.startswith("Median first-call latency"))
+    (paragraph,) = (p for p in section.split("\n\n") if "first-call latency" in p)
     return paragraph
 
 
@@ -311,42 +350,32 @@ def _check_front_page_performance(section, times, firsts, errors, bench, guide=N
     assert matched == 5
 
     prose = " ".join(section.split())
-    kron_default = sorted(
-        100 * (times[c, "jax", 0, True] / times[c, "jax", 1, None] - 1) for c in ("product", "sum")
-    )
-    kd_fmt = ".0f" if kron_default[1] >= 10 else ".1f"
-    kd_range = f"{kron_default[0]:{kd_fmt}}–{kron_default[1]:{kd_fmt}}%"
-    assert re.search(
-        rf"On the two Kronecker workloads, Structax took "
-        rf"(?<!\d){re.escape(kd_range)} longer "
-        rf"than hand-written exact implementations with default residual checks "
-        rf"\(`verify_residuals=True`\)",
-        prose,
-    )
+    overheads = _overheads(section)
+    assert True in overheads
+    assert overheads == {verify: _overhead_range(times, verify) for verify in overheads}
 
-    pcg_speedup = times["product", "jax", 2, None] / times["product", "jax", 0, True]
-    slq_err_pct = 100 * errors["product", "jax", 2, None][1]
-    filter_speedup = times["filter", "jax", 1, None] / times["filter", "jax", 0, True]
-    stream_speedup = times["stream", "jax", 2, None] / times["stream", "jax", 0, True]
-    assert re.search(rf"(?<!\d){re.escape(f'{pcg_speedup:.1f}× faster')} than PCG \+ SLQ", prose)
-    assert re.search(rf"(?<!\d){re.escape(f'{slq_err_pct:.4f}% SLQ error')}", prose)
-    assert re.search(
-        rf"(?<!\d){re.escape(f'{filter_speedup:.1f}× faster')} than a sequential scan", prose
-    )
-    assert re.search(
-        rf"(?<!\d){re.escape(f'{stream_speedup:.1f}× faster')} than full rebuild", prose
-    )
+    speedups = _speedups(section)
+    assert len(speedups) == 3
+    for name, case, index in (
+        ("PCG + SLQ", "product", 2),
+        ("sequential scan", "filter", 1),
+        ("full rebuild", "stream", 2),
+    ):
+        ratio = times[case, "jax", index, None] / times[case, "jax", 0, True]
+        assert speedups[name] == f"{ratio:.1f}"
+    slq_error = 100 * errors["product", "jax", 2, None][1]
+    assert re.findall(r"(\d[\d.]*)% SLQ error", prose) == [f"{slq_error:.4f}"]
 
-    short_firsts = sorted(
-        firsts[c, "jax", 0, True] / 1000 for c in ("product", "sum", "stream", "grad")
-    )
+    short = sorted(firsts[c, "jax", 0, True] / 1000 for c in ("product", "sum", "stream", "grad"))
     filter_first = firsts["filter", "jax", 0, True] / 1000
-    latency = prose if guide is None else " ".join(guide.split())
-    assert "first-call latency" in prose and "first-call latency" in latency
-    assert re.search(
-        rf"(?<!\d){re.escape(f'{short_firsts[0]:.1f}–{short_firsts[-1]:.1f} s')}", latency
+    (latency,) = (
+        part
+        for part in (section if guide is None else guide).split("\n\n")
+        if "first-call latency" in part
     )
-    assert re.search(rf"(?<!\d){re.escape(f'{filter_first:.1f} s')}", latency)
+    assert "first-call latency" in prose and "first-call latency" in latency
+    assert re.findall(r"(\d[\d.]*–\d[\d.]*) s\b", latency) == [f"{short[0]:.1f}–{short[-1]:.1f}"]
+    assert re.findall(r"(?<![\d.–])(\d[\d.]*) s\b", latency) == [f"{filter_first:.1f}"]
     assert re.search(r"(?<!\d)1\.1 s\b", prose) and re.search(r"(?<!\d)35 s\b", prose)
 
 
@@ -459,83 +488,249 @@ def test_front_page_performance_mutation_control(bench, original, corrupted):
         )
 
 
-@pytest.mark.parametrize(
-    ("original", "corrupted"),
-    [
-        ("| 13.101 |", "| 13.102 |"),
-        ("| 3.922 |", "| 3.923 |"),
-        (
-            "| 3.420 (Parallel scan) | 507.880 (Sequential scan) |",
-            "| 507.880 (Sequential scan) | 3.420 (Parallel scan) |",
-        ),
-        (
-            "| 3.420 (Parallel scan) | 507.880 (Sequential scan) |",
-            "| 3.420 (Sequential scan) | 507.880 (Parallel scan) |",
-        ),
-        (
-            "| Workload | Structax default (ms) | Same method by hand (ms) "
-            "| General alternative (ms) | JAX LOC |",
-            "| Workload | Same method by hand (ms) | Structax default (ms) "
-            "| General alternative (ms) | JAX LOC |",
-        ),
-        ("| not timed |", "| 12.325 (Two eigh) |"),
-        ("| OOM (80 GB dense) |", "| not timed |"),
-        ("| not run (80 GB dense) |", "| OOM (80 GB dense) |"),
-        ("4.7 s", "14.7 s"),
-        ("2.0× faster", "12.0× faster"),
-        (
-            "0.5–0.9% longer than hand-written exact\n"
-            "implementations with default residual checks (`verify_residuals=True`), and "
-            "2.2–2.3%\nlonger with `verify_residuals=False`",
-            "2.2–2.3% longer than hand-written exact\n"
-            "implementations with default residual checks (`verify_residuals=True`), and "
-            "0.5–0.9%\nlonger with `verify_residuals=False`",
-        ),
-    ],
-)
-def test_front_page_performance_current_mutation_control(bench, original, corrupted):
+def _bump(number):
+    """Change the last digit of a printed number."""
+    return number[:-1] + str((int(number[-1]) + 1) % 10)
+
+
+def _each_number_changed(text, pattern):
+    """Copies of `text`, each with one number inside one match of `pattern` changed."""
+    for match in re.finditer(pattern, text, flags=re.M | re.S):
+        for number in re.finditer(r"\d+(?:\.\d+)?", match[0]):
+            start, stop = match.start() + number.start(), match.start() + number.end()
+            yield text[:start] + _bump(number[0]) + text[stop:]
+
+
+def _swapped(text, first, second):
+    assert text.count(first) == text.count(second) == 1
+    return text.replace(first, "\0").replace(second, first).replace("\0", second)
+
+
+@pytest.mark.parametrize("page", ["README.md", "docs/index.md"])
+def test_front_page_performance_rejects_every_changed_number(bench, page):
     root = Path(bench.__file__).resolve().parents[1]
-    times, firsts, errors = _load_rtx3090_measurements(root)
-    section = (root / "README.md").read_text().split("## Performance\n")[1].split("\n## ")[0]
+    measured = _load_rtx3090_measurements(root)
+    section = (root / page).read_text().split("## Performance\n")[1].split("\n## ")[0]
     guide = _first_call_paragraph(root)
-    _check_front_page_performance(section, times, firsts, errors, bench, guide=guide)
-    target = "| not run (80 GB dense) |" if original == "| OOM (80 GB dense) |" else original
-    if original.startswith("0.5–0.9%"):
-        # The front pages state only the checked overhead; the guide states the other.
-        target = original.split(", and ")[0]
-    # Apply the v0.7 misprints and swaps to the corresponding 3c1d0ff6 measurements.
-    stale = target
-    for old, new in (
-        ("13.101", "13.115"),
-        ("13.102", "13.116"),
-        ("3.922", "3.941"),
-        ("3.923", "3.942"),
-        ("3.420", "3.870"),
-        ("507.880", "507.575"),
-        ("12.325", "12.332"),
-        ("4.7 s", "4.8 s"),
-        ("2.2–2.3%", "1.5–2.4%"),
-    ):
-        target = target.replace(old, new)
-        corrupted = corrupted.replace(old, new)
-    # The guide states the first-call latency, and the front page everything else.
-    assert (target in section) != (target in guide)
-    if target != stale:
+    _check_front_page_performance(section, *measured, bench, guide=guide)
+    cells = r"(?<=\|) [^|\n]*\|[^|\n]*\|[^|\n]*\|[^|\n]*\|$"  # every column after the workload
+    wrong = [
+        *_each_number_changed(section, cells),
+        *_each_number_changed(section, r"\d[\d.]*–\d[\d.]*(?=% longer)"),
+        *_each_number_changed(section, r"\d[\d.]*(?=×\s+faster)"),
+        *_each_number_changed(section, r"\d[\d.]*(?=%\s+SLQ\s+error)"),
+        *_each_number_changed(section, r"1\.1 s(?= at)|35 s(?= for)"),
+    ]
+    # Five defaults, five baselines, three alternatives, one dense size and ten line counts,
+    # then two overheads, three speedups, one error and two CPU times.
+    assert len(wrong) == 24 + 8
+    for text in wrong:
         with pytest.raises(AssertionError):
-            _check_front_page_performance(
-                section.replace(target, stale, 1),
-                times,
-                firsts,
-                errors,
-                bench,
-                guide=guide.replace(target, stale, 1),
-            )
-    with pytest.raises(AssertionError):
-        _check_front_page_performance(
-            section.replace(target, corrupted, 1),
-            times,
-            firsts,
-            errors,
-            bench,
-            guide=guide.replace(target, corrupted, 1),
-        )
+            _check_front_page_performance(text, *measured, bench, guide=guide)
+    latencies = list(_each_number_changed(guide, r"\d[\d.]*(?:–\d[\d.]*)?(?= s\b)"))
+    assert len(latencies) == 3
+    for text in latencies:
+        with pytest.raises(AssertionError):
+            _check_front_page_performance(section, *measured, bench, guide=text)
+
+
+@pytest.mark.parametrize("page", ["README.md", "docs/index.md"])
+def test_front_page_performance_rejects_swapped_labels(bench, page):
+    root = Path(bench.__file__).resolve().parents[1]
+    measured = _load_rtx3090_measurements(root)
+    times = measured[0]
+    section = (root / page).read_text().split("## Performance\n")[1].split("\n## ")[0]
+    guide = _first_call_paragraph(root)
+    _check_front_page_performance(section, *measured, bench, guide=guide)
+    parallel, sequential = (f"{times['filter', 'jax', i, None]:.3f}" for i in (2, 1))
+    eigh = f"{times['sum', 'jax', 1, None]:.3f} (Two eigh)"
+    checked, unchecked = (_overhead_range(times, verify) for verify in (True, False))
+    wrong = [
+        _swapped(section, f"{parallel} (Parallel scan)", f"{sequential} (Sequential scan)"),
+        _swapped(section, "(Parallel scan)", "(Sequential scan)"),
+        _swapped(section, "Structax default (ms)", "Same method by hand (ms)"),
+        _swapped(section, "| not timed |", "| not run (80 GB dense) |"),
+        section.replace("| not timed |", f"| {eigh} |"),
+        section.replace("| not run (80 GB dense) |", "| not timed |"),
+        section.replace("| not run (80 GB dense) |", "| OOM (80 GB dense) |"),
+        section.replace(f"{checked}% longer", f"{unchecked}% longer"),
+        section.replace("(`verify_residuals=True`)", "(`verify_residuals=False`)"),
+        section.replace("faster than full\nrebuild", "faster than a sequential scan"),
+    ]
+    for text in wrong:
+        assert text != section
+        with pytest.raises(AssertionError):
+            _check_front_page_performance(text, *measured, bench, guide=guide)
+    for stale in (guide.replace("first-call", "warm"), f"{guide}\n\n{guide}"):
+        with pytest.raises((AssertionError, ValueError)):
+            _check_front_page_performance(section, *measured, bench, guide=stale)
+
+
+METHODS = {
+    "product": ("Structax", "Woodbury", "PCG + SLQ"),
+    "sum": ("Structax", "eigh"),
+    "filter": ("Structax", "Sequential", "Parallel"),
+    "stream": ("Structax", "Root update", "Rebuild"),
+    "grad": ("Structax", "Woodbury + AD"),
+}
+
+
+def _printed_error(error):
+    return f"{error:.2e}".replace("e-0", "e-") if error else "0"
+
+
+def _guide_sources(bench):
+    root = Path(bench.__file__).resolve().parents[1]
+    raw = (root / "benchmarks/results/rtx3090.jsonl").read_text()
+    guide = (root / "docs/guide/benchmarks.md").read_text()
+    return guide, [json.loads(line) for line in raw.splitlines()]
+
+
+def _check_guide_tables(guide, rows):
+    """The guide's RTX 3090 tables restate every measured field, in the recorded order."""
+    _, section = guide.split("## RTX 3090 benchmarks\n")
+    results = {}
+    for mode, heading in (
+        ("jax", "#### JAX CUDA with `jax.jit`\n"),
+        ("eager", "#### PyTorch CUDA eager (legacy)\n"),
+    ):
+        tables = _tables(section.split(heading)[1].split("\n###")[0])
+        expected = [
+            {
+                "Workload": row["case"],
+                "Method": METHODS[row["case"]][row["index"]],
+                "Verify": "n/a"
+                if row["verify_residuals"] is None
+                else str(row["verify_residuals"]),
+                "Warm ms": f"{row['warm_ms']:.3f}",
+                "First ms": f"{row['first_ms']:.1f}",
+                "Peak MiB": f"{row['peak_mib']:.3f}",
+                "Relative error": ", ".join(map(_printed_error, row["errors"])),
+                "JAX LOC": str(row["loc"]),
+            }
+            for row in rows
+            if row["mode"] == mode
+        ]
+        assert len(expected) == 18 and tables[0] == expected
+        results[mode] = tables
+    # A legacy capture that fails has no warm time, only the time to the failure.
+    failures = [row for row in rows if row["mode"] == "inductor"]
+    assert len(failures) == 5 and not any("warm_ms" in row for row in failures)
+    (attempts,) = results["eager"][1:]
+    assert [(row["Structax call"], row["Median time to failure (ms)"]) for row in attempts] == [
+        (row["case"], f"{row['attempted_ms']:.1f}") for row in failures
+    ]
+    for stated, row in zip(attempts, failures, strict=True):
+        cause = re.match(r"`(?:\w+\.)*(\w+)`", stated["Capture failure"])[1]
+        assert cause in row["failure"]
+
+    warm = {
+        (row["case"], row["mode"], row["verify_residuals"]): row["warm_ms"]
+        for row in rows
+        if row["mode"] != "inductor" and row["index"] == 0
+    }
+    _, checks = section.split("### What residual verification checks\n")
+    (ratios,) = _tables(checks.split("\n### ")[0])
+    assert [list(row.values())[1:] for row in ratios] == [
+        [f"{warm[case, mode, True] / warm[case, mode, False]:.3f}×" for mode in ("jax", "eager")]
+        for case in METHODS
+    ]
+
+
+def test_guide_tables_restate_every_measurement(bench):
+    guide, rows = _guide_sources(bench)
+    _check_guide_tables(guide, rows)
+    for row in [row for row in rows if row["mode"] != "inductor"]:
+        for key in ("warm_ms", "first_ms", "peak_mib", "errors", "loc"):
+            value = row[key]
+            row[key] = [1.5 * max(value, default=0) + 1.0] if key == "errors" else value + 1
+            with pytest.raises(AssertionError):
+                _check_guide_tables(guide, rows)
+            row[key] = value
+    for row in [row for row in rows if row["mode"] == "inductor"]:
+        for key, other in (("attempted_ms", row["attempted_ms"] + 1), ("failure", "out of memory")):
+            value, row[key] = row[key], other
+            with pytest.raises(AssertionError):
+                _check_guide_tables(guide, rows)
+            row[key] = value
+    for ratio in re.findall(r"\d\.\d{3}×", guide):
+        with pytest.raises(AssertionError):
+            _check_guide_tables(guide.replace(f" {ratio}", f" {_bump(ratio[:-1])}×"), rows)
+    _check_guide_tables(guide, rows)
+
+
+def _check_disclosures(guide, rows):
+    """The guide names the exact revision, hardware and versions, and no private host."""
+    _, section = guide.split("## RTX 3090 benchmarks\n")
+    setup, _ = section.split("### How the calls were timed\n")
+    setup = " ".join(setup.split())
+    (commit,) = {row["commit"] for row in rows}
+    (gpu,) = {row["gpu"] for row in rows}
+    (structax,) = {row["structax_version"] for row in rows}
+    versions = {
+        mode: {row["version"] for row in rows if (row["mode"] == "jax") == (mode == "jax")}
+        for mode in ("jax", "torch")
+    }
+    (jax_version,), (torch_version,) = versions["jax"], versions["torch"]
+    assert set(re.findall(r"\b[0-9a-f]{40}\b", section)) == {commit}
+    assert gpu in setup
+    assert re.findall(r"Structax (\d+\.\d+\.\d+)", setup) == [structax]
+    assert re.findall(r"JAX (\d+\.\d+\.\d+)", setup) == [jax_version]
+    assert re.findall(r"PyTorch (\d+\.\d+\.\d+\+\w+)", setup) == [torch_version]
+    # These PyTorch timings predate the supported minimum, and every heading says so.
+    (minimum,) = re.findall(r"supported minimum of (\d+\.\d+)", setup)
+    assert tuple(map(int, torch_version.split(".")[:2])) < tuple(map(int, minimum.split(".")))
+    labels = re.findall(r"(?:^#+ |\| )(PyTorch CUDA[^|\n]*)", section, flags=re.M)
+    assert len(labels) == 3 and all("legacy" in label for label in labels)
+    assert f"torch=={torch_version}" in section
+    assert not re.search(r"nvidia\d|\.ac\.uk|/vol/|/home/", guide)
+
+
+def test_guide_disclosures(bench):
+    guide, rows = _guide_sources(bench)
+    _check_disclosures(guide, rows)
+    commit, torch_version = rows[0]["commit"], rows[-1]["version"]
+    for original, changed in (
+        (commit, commit[:-1] + "0"),
+        ("NVIDIA GeForce\nRTX 3090", "NVIDIA GeForce\nRTX 4090"),
+        ("reports Structax 0.7.0", "reports Structax 0.8.0"),
+        ("used\nJAX 0.12.1", "used\nJAX 0.13.0"),
+        (f"PyTorch {torch_version}", "PyTorch 2.15.0+cu126"),
+        ("supported minimum of 2.15", "supported minimum of 2.14"),
+        ("PyTorch CUDA eager (legacy)", "PyTorch CUDA eager"),
+        ("PyTorch CUDA (legacy eager)", "PyTorch CUDA (eager)"),
+        ("on the benchmark host", "on `nvidia5`"),
+    ):
+        assert original in guide
+        with pytest.raises(AssertionError):
+            _check_disclosures(guide.replace(original, changed, 1), rows)
+
+
+def _shared_front_page_text(page):
+    """The introduction and the performance section, without the markup of one renderer."""
+    intro = page.split("Structax is structured linear algebra", 1)[1].split("\n## ")[0]
+    performance = page.split("## Performance\n")[1].split("\n## ")[0]
+    text = re.sub(
+        r"<picture>.*?</picture>|!\[[^\]]*\]\([^)]*\)", "", intro + performance, flags=re.S
+    )
+    text = re.sub(r"\]\([^)]*\)", "]", text)
+    text = text.replace("{,}", ",").replace(r"\times", "×").replace("$", "")
+    return " ".join(text.split())
+
+
+def test_front_pages_agree(bench):
+    root = Path(bench.__file__).resolve().parents[1]
+    readme, home = ((root / name).read_text() for name in ("README.md", "docs/index.md"))
+    assert _shared_front_page_text(readme) == _shared_front_page_text(home)
+    guide = (root / "docs/guide/benchmarks.md").read_text()
+    (summary,) = _tables(guide.split("#### Warm timing summary\n")[1].split("\n### ")[0])
+    (table,) = _tables(readme.split("## Performance\n")[1].split("\n## ")[0])
+    assert [row["Workload"] for row in table] == [row["Problem"] for row in summary]
+    for original, changed in (
+        ("20 Cholesky factor", "21 Cholesky factor"),
+        ("order 16,384", "order 8,192"),
+        ("They omit its status checks.", ""),
+    ):
+        assert original in _shared_front_page_text(readme)
+        changed_page = home.replace(original, changed).replace("\\times 20$", "\\times 21$")
+        assert _shared_front_page_text(readme) != _shared_front_page_text(changed_page)

@@ -56,8 +56,8 @@ JAX 0.12.1 and CUDA runtime 12.9, pinned in `benchmarks/gpu-jax-cu12.txt`.
 !!! note "The PyTorch CUDA results use a legacy version"
 
     The eager timings and capture attempts use PyTorch 2.14.1+cu126, below the
-    supported minimum of 2.15. Driver 535.183.01 on `nvidia5` reports a maximum
-    CUDA version of 12.2. The PyTorch >= 2.15 wheels require CUDA 13.2, so we
+    supported minimum of 2.15. Driver 535.183.01 on the benchmark host reports a
+    maximum CUDA version of 12.2. The PyTorch >= 2.15 wheels require CUDA 13.2, so we
     deferred compiled PyTorch GPU benchmarks to v0.9 on a CUDA 13.2 host. See the
     [CPU benchmarks](#pytorch-inductor-on-cpu) for supported PyTorch versions.
 
@@ -196,8 +196,8 @@ each). JAX LOC gives Structax / baseline.
 | Diagonal + rank-20 GP NLL + `jax.grad`, order 100,000 | Woodbury + AD | 3.941 / 3.603 / 2.024 | 41.678 / 34.556 / 4.408 | 9 / 11 |
 
 On the two Kronecker workloads, Structax took 0.5–0.9% longer than the exact
-hand-written JAX implementations by default and 1.5–2.4% longer with
-`verify_residuals=False`. The product took 3 lines of calling code vs. 12 for
+hand-written JAX implementations with `verify_residuals=True` (the default) and
+1.5–2.4% longer with `verify_residuals=False`. The product took 3 lines of calling code vs. 12 for
 Woodbury, and the sum took 2 vs. 6. With default checks, the product was
 2.0× faster than PCG + SLQ and computed the log determinant directly. SLQ had
 0.0394% relative error.

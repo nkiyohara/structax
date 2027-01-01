@@ -476,7 +476,8 @@ $$
 from a factor $F$ of $A$. It solves with the saved root and factors only the $k \times k$
 Schur complement $D - B^{\mathsf H} A^{-1} B$, which takes $O(n^2 k + k^3)$ work.
 `stx.factor_updates.delete_cholesky(F, indices)` removes rows and columns and updates
-only the part of the factor that follows the first deleted index.
+only the part of the factor that follows the first deleted index. For both calls in one
+compiled loop, see [a sliding window](updating-factors.md#a-sliding-window).
 
 Here a kernel matrix gains two points and then loses the oldest one:
 

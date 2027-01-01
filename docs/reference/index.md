@@ -36,9 +36,13 @@ entries, 80 GB in float64, and the plan does not form it.
 
 Structax exports 89 names at the root, including 19 lazy namespaces. Use
 `stx.diag` and `stx.solve` directly. Choose a solver with `stx.methods.CG()`
-or a matrix function with `stx.linalg.sqrtm`. See the
-[v0.7.0 migration guide](../guide/migration.md), the
-[v0.6.0 migration table](../guide/migration.md#migration-table) and the
+or a matrix function with `stx.linalg.sqrtm`.
+
+To upgrade, read the page of each release you pass through:
+[v0.8.0](../guide/migration/v0.8.0.md), [v0.7.0](../guide/migration/v0.7.0.md) and
+[v0.6.0](../guide/migration/v0.6.0.md), whose
+[migration table](../guide/migration/v0.6.0.md#migration-table) lists the renamed
+functions. The [migration index](../guide/migration.md) also states the
 [pre-1.0 API policy](../guide/migration.md#public-api-before-10).
 
 ## Core

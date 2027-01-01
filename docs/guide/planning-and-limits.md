@@ -782,7 +782,8 @@ A sparse factorization first chooses an ordering and finds the filled pattern, w
 depend on the sparsity pattern alone.
 [`stx.sparsity.sparse_factor_closure`](../reference/structures.md) runs that analysis
 once. Each call to `closure.factor` then factors new numbers on the same pattern and
-keeps none of the earlier ones.
+keeps none of the earlier ones. For a likelihood fit through one closure, see
+[one sparse analysis for many matrices](updating-factors.md#one-sparse-analysis-for-many-matrices).
 
 The matrix here is $sI + L$ for the Laplacian $L$ of a path with $n$ nodes and three
 shifts $s > 0$. It is strictly diagonally dominant with a positive diagonal, so it is
