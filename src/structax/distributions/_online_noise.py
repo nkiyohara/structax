@@ -34,6 +34,20 @@ def _cast(value: Any, like: Any) -> Any:
     return k.astype(value, dtype=like_dtype)
 
 
+def _per_row(value: Any, rows: int, like: Any) -> Any:
+    """Repeat a scalar or diagonal for each row, in the array library of `like`.
+
+    Selecting entries copies their bits. A product with ones would turn a subnormal
+    precision into zero where the processor flushes it, before any check could see it.
+    """
+    if isinstance(value, (np.ndarray, np.generic)) and value.dtype.kind in "fc":
+        dtype = array_dtype(like) if value.dtype.kind == array_dtype(like).kind else value.dtype
+        value = k.constant(like, value=value, dtype=dtype)
+    if not hasattr(value, "shape") or array_dtype(value).kind not in "fc":
+        return value * k.ones((rows,), like=like, dtype=like.dtype)
+    return k.where(k.ones((rows,), like=like, dtype=np.bool_), value, 0)
+
+
 def _diagonal_values(operator: Any, like: Any) -> Any:
     entries = _cast(operator.values, like)
     return k.conj(entries) if operator.orientation in ("adjoint", "conjugate") else entries
@@ -576,7 +590,7 @@ def prepare_whitener(
         fmax = float(real_info.max)
         if 0 <= literal <= fmax:
             rounded = float(real_dtype.type(literal))
-            if noise is None and (rounded >= tiny or (semidefinite and rounded == 0)):
+            if noise is None and (rounded > 0 or (semidefinite and rounded == 0)):
                 w = k.broadcast_to(k.constant(like, value=rounded, dtype=real_dtype), shape=(rows,))
                 return DiagonalWhitener(w), gate
             if noise is not None and tiny <= rounded <= hi_thresh:
@@ -586,7 +600,7 @@ def prepare_whitener(
                         k.constant(like, value=inv_w, dtype=real_dtype), shape=(rows,)
                     )
                     return DiagonalWhitener(w), gate
-    value = value * k.ones((rows,), like=like, dtype=like.dtype)
+    value = _per_row(value, rows, like)
     value, code = _checked_entries(value, semidefinite=semidefinite)
     gate = gate.merge(code)
     w = k.real(_cast(value, like))

@@ -36,6 +36,11 @@ from ._online_update import Buffer, Slot, Storage
 _ABSENT = -(1 << 20)
 """An exponent below that of any number, for entries that are zero."""
 
+_FAINT_BITS = 4
+"""Slack of the exponent bounds for subnormal inputs, whose own exponents are unknown.
+
+At most `2^_FAINT_BITS` times the smallest normal number can go missing unnoticed."""
+
 
 @dataclass(frozen=True, eq=False)
 class Window(PyTreeNode):
@@ -46,9 +51,14 @@ class Window(PyTreeNode):
     positive weights and a residual update for zero precision derivatives.
 
     Slot k observes `2^exponent[k] * design[k]` with target
-    `2^exponent[k] * targets[k]`. Dividing a row by its noise deviation can leave
-    the range of the dtype, so the power of two stays apart. `residual` holds
-    `D C_post` for the rows D of `_standardize`.
+    `2^exponent[k] * targets[k]` at precision `weight[k]`. Dividing a row by its
+    noise deviation can leave the range of the dtype, so the power of two stays
+    apart. The row and the target are the bits that the caller passed, so a
+    subnormal entry still shows where the processor reads it as zero. `residual`
+    holds `D C_post` for the rows D of `_standardize`.
+
+    Slots that were observed together under correlated noise share a positive
+    `group`. Their correlation can have a derivative even where it is zero.
     """
 
     covariance: Operator
@@ -58,6 +68,7 @@ class Window(PyTreeNode):
     targets: Any
     weight: Any
     exponent: Any
+    group: Any
     correlation: Any
     active: Any
     root: Any
@@ -83,6 +94,7 @@ def _storage(size: int, shape: tuple[int, ...], mix: tuple[int, ...] | None = No
             Slot({"targets": Buffer((size, *shape[1:]))}, copies=3),
             Slot({"weight": Buffer((size,))}, copies=2),
             Slot({"exponent": Buffer((size,))}, copies=2),
+            Slot({"group": Buffer((size,))}, copies=2),
             Slot({"capacitance": Buffer((size, size), formed=True)}, copies=6),
             Slot({"mean": Buffer(shape)}, copies=3),
             Slot({"variance": Buffer((n,))}, copies=2),
@@ -116,6 +128,7 @@ def initialize(cls, prior, size):
         k.zeros((size, *shape[1:]), dtype=dtype, like=location),
         k.zeros((size,), dtype=spread.dtype, like=location),
         k.zeros((size,), dtype=np.int32, like=location),
+        k.zeros((size,), dtype=np.int32, like=location),
         eye_like(size, location),
         k.zeros((size,), dtype=np.bool_, like=location),
         design,
@@ -135,38 +148,6 @@ def initialize(cls, prior, size):
         prior.verify_residuals,
         prior._rules,
     )
-
-
-def _inputs_resolved(window, rows, exponent):
-    """Whether subnormal inputs, which a processor may read as zero, are negligible.
-
-    Bound what each one adds to the standardized mean and precision. This is the
-    last place to look, because the scaled copies in the window may hold zero.
-    """
-    design, observed, weight = map(stop_gradient, (rows.design, rows.observed, rows.weight))
-    info = np.finfo(array_dtype(window.spread))
-    deviation = _floor_exp(window.spread) // 2 + 1
-    entry = _floor_exp(design) + 1
-    present = _exact_nonzero(design)
-    reach = k.max(k.where(present, entry + deviation, _ABSENT), axis=1)
-    lost_reach = k.max(k.where(_is_subnormal(design), info.minexp + deviation, _ABSENT), axis=1)
-    target = k.where(_exact_nonzero(observed), _floor_exp(observed) + 1, _ABSENT)
-    location = k.where(_exact_nonzero(window.location), _floor_exp(window.location) + 1, _ABSENT)
-    if observed.ndim == 2:
-        target, location = k.max(target, axis=1), k.max(location, axis=1)
-    predicted = k.max(k.where(present, entry + location, _ABSENT), axis=1)
-    amplitude = k.maximum(reach, k.maximum(target, predicted)) + 2 * exponent
-    lost_target = ~k.all(~_is_subnormal(_matrix(observed)), axis=1)
-    # A subnormal variance has failed already, so this reads a precision.
-    lost_weight = _is_subnormal(weight)
-    error = k.maximum(
-        lost_reach + amplitude,
-        k.maximum(
-            k.where(lost_target, reach + 2 * exponent + info.minexp, _ABSENT),
-            k.where(lost_weight, reach + amplitude + info.minexp, _ABSENT),
-        ),
-    )
-    return k.all((error < -info.nmant) | ~_exact_nonzero(weight))
 
 
 def _matrix(values):
@@ -201,12 +182,12 @@ def _block(state, observation, y, noise, noise_precision, gate, hold):
         inverse, gate = gate.check_finite(inverse, fallback=eye)
         peak = k.max(k.component_abs(stop_gradient(inverse)), axis=1)
         peak, gate = gate.check(peak, k.all(peak > 0), fallback=1)
-        unit = inverse / peak[:, None]
+        exponent = -_floor_exp(peak)
+        unit = k.ldexp(inverse, exponent[:, None])
         correlation = unit @ _adjoint(unit)
         whitener = DiagonalWhitener(k.ones((m,), dtype=peak.dtype, like=like))
-        scale = 1 / peak
     else:
-        scale = None
+        exponent = None
 
     rows = prepare_dense_rows(
         observation,
@@ -219,31 +200,31 @@ def _block(state, observation, y, noise, noise_precision, gate, hold):
         hold,
     )
     gate = rows.gate
-    weight = k.ones((m,), dtype=rows.weight.dtype, like=like)
+    tiny = float(np.finfo(array_dtype(rows.weight)).tiny)
+    weight = rows.weight
+    # Only a power of two leaves the weight, which then lies in [1, 4]. The rows keep
+    # their entries, which the mantissa could push out of range.
     if variance:
         # The reciprocal VJP squares the inverse scale. Mask subnormal
         # variances first, even when recover will send a zero cotangent.
-        tiny = float(np.finfo(array_dtype(rows.weight)).tiny)
-        safe, gate = gate.check(rows.weight, k.all(rows.weight >= tiny), fallback=1)
-        # An even power of two brings the variance to [1/4, 1). Its root then
-        # has a normal derivative, and no normal entry of the row underflows.
-        half = _floor_exp(safe) // 2 + 1
-        scale, exponent = 1 / k.sqrt(k.ldexp(safe, -2 * half)), -half
-    else:
-        if scale is None:
-            # Normalizing a subnormal precision would overflow 1 / reference
-            # in forward AD. Keep it in the linear weight, just like zero.
-            tiny = float(np.finfo(array_dtype(rows.weight)).tiny)
-            reference = stop_gradient(k.where(rows.weight >= tiny, rows.weight, 1))
-            weight = rows.weight / reference
-            scale = k.sqrt(reference)
-        scale, gate = gate.check_finite(scale, fallback=1)
-        exponent = _floor_exp(scale)
-        scale = k.ldexp(scale, -exponent)
-    gate = gate.require(_inputs_resolved(state._factor, rows, exponent))
-    design, gate = gate.check_finite(rows.design * scale[:, None])
-    targets, gate = gate.check_finite(rows.observed * _rows(scale, rows.observed))
-    return design, targets, weight, k.astype(exponent, dtype=np.int32), correlation, gate
+        safe, gate = gate.check(weight, k.all(weight >= tiny), fallback=1)
+        half = _floor_exp(safe) // 2
+        exponent = -k.where(stop_gradient(k.ldexp(safe, -2 * half)) > 1, half + 1, half)
+        weight = 1 / k.ldexp(safe, 2 * exponent)
+    elif exponent is None:
+        # A subnormal precision keeps its bits for `_input_errors`, just like zero.
+        normal = stop_gradient(weight) >= tiny
+        exponent = k.where(normal, _floor_exp(weight) // 2, 0)
+        weight = k.where(normal, k.ldexp(weight, -2 * exponent), weight)
+    weight, gate = gate.check_finite(weight, fallback=1)
+    return (
+        rows.design,
+        rows.observed,
+        weight,
+        k.astype(exponent, dtype=np.int32),
+        correlation,
+        gate,
+    )
 
 
 def condition(state, observation, y, noise, noise_precision):
@@ -279,22 +260,29 @@ def condition(state, observation, y, noise, noise_precision):
     )
     # A partial permutation inserts the block into the lowest free slots.
     insert = free & (rank <= m) & gate.ok
-    mapping = insert[:, None] & (rank[:, None] == k.arange(free, n=m)[None, :] + 1)
+    source = k.where(insert, rank - 1, 0)
+    mapping = insert[:, None] & (source[:, None] == k.arange(free, n=m)[None, :])
     scatter = k.astype(mapping, dtype=design.dtype)
     block = scatter @ correlation @ _adjoint(scatter)
+    group = 0
+    if is_correlated(noise if noise is not None else noise_precision):
+        # A free slot leaves at least one of the labels 1, ..., size without a group.
+        labels = k.arange(free, n=size) + 1
+        taken = ~k.all(window.group[:, None] != labels[None, :], axis=0)
+        group = k.max(k.where(taken, 0, labels))
+
+    def placed(new, old):
+        # Indexing copies subnormal entries, which a product may flush.
+        new = k.gather(new, source)
+        return k.where(insert[:, None] if new.ndim == 2 else insert, new, old)
+
     candidate = replace(
         window,
-        design=k.where(insert[:, None], scatter @ design, window.design),
-        targets=k.where(_rows(insert, targets), scatter @ targets, window.targets),
-        weight=k.where(insert, k.real(scatter) @ weight, window.weight),
-        exponent=k.astype(
-            k.where(
-                insert,
-                k.max(k.where(mapping, exponent[None, :], _ABSENT), axis=1),
-                window.exponent,
-            ),
-            dtype=np.int32,
-        ),
+        design=placed(design, window.design),
+        targets=placed(targets, window.targets),
+        weight=placed(weight, window.weight),
+        exponent=placed(exponent, window.exponent),
+        group=k.astype(k.where(insert, group, window.group), dtype=np.int32),
         correlation=k.where(insert[:, None] & insert[None, :], block, window.correlation),
         active=window.active | insert,
     )
@@ -337,6 +325,7 @@ def remove(state, index):
         targets=k.where(_rows(keep, window.targets), window.targets, 0),
         weight=k.where(keep, window.weight, 0),
         exponent=k.where(keep, window.exponent, 0),
+        group=k.where(keep, window.group, 0),
         correlation=k.where(
             keep[:, None] & keep[None, :], window.correlation, eye_like(size, window.design)
         ),
@@ -372,8 +361,21 @@ def _normal(values):
     return _exact_nonzero(values) & ~_is_subnormal(values)
 
 
-def _standardize(window):
-    """Write row k as `2^(shift[k] + exponent[k]) * rows[k]` for the prior action.
+def _balance(window):
+    """Split each weight into `side^2 * change`, where `side` is a constant in [1, 2].
+
+    Rows that carry `side` have a weight of one, up to its derivative, which makes the
+    system Hermitian. A zero or subnormal weight is its own `change`.
+    """
+    fixed = stop_gradient(window.weight)
+    normal = fixed >= float(np.finfo(array_dtype(fixed)).tiny)
+    fixed = k.where(normal, fixed, 1)
+    # For a variance, this rounds like dividing the row by the noise deviation.
+    return 1 / k.sqrt(1 / fixed), k.where(normal, window.weight / fixed, window.weight)
+
+
+def _standardize(window, side):
+    """Write `side[k]` times row k as `2^(shift[k] + exponent[k]) * rows[k]`.
 
     Entry j of a row acts on the mean through the deviation `2^deviation[j]` of
     its coordinate. Shift a row only if its standardized entries are extreme.
@@ -388,7 +390,7 @@ def _standardize(window):
     smallest = entry - k.maximum(-2 * deviation, 0)
     _, low = _extent(smallest, present, axis=1)
     shift = _fit(high, low, info, info.maxexp // 4)
-    return k.ldexp(window.design, -shift[:, None]), deviation, shift
+    return side[:, None] * k.ldexp(window.design, -shift[:, None]), deviation, shift
 
 
 @dataclass(frozen=True)
@@ -397,18 +399,20 @@ class _Whitened:
 
     With L Lᴴ the noise correlation, the whitened slots are
     `2^scale * mixing @ rows`. A slot takes the largest scale of those that
-    it mixes, so `mixing` has no entry above those of L⁻¹.
+    it mixes, so `mixing` has no entry above those of L⁻¹. `joined` also holds
+    the entries of L⁻¹ that are zero but can have a derivative.
     """
 
     inverse: Any
     linked: Any
+    joined: Any
     source: Any
     scale: Any
 
     @property
     def mixing(self):
         return k.ldexp(
-            self.inverse, k.where(self.linked, self.source[None, :] - self.scale[:, None], 0)
+            self.inverse, k.where(self.joined, self.source[None, :] - self.scale[:, None], 0)
         )
 
 
@@ -418,18 +422,77 @@ def _whiten(window, source, gate):
     lower = k.cholesky(gate.sanitize(window.correlation, fallback=eye))
     inverse, gate = gate.check_finite(k.solve_triangular(lower, eye, lower=True), fallback=eye)
     linked = _exact_nonzero(inverse)
+    slots = k.arange(window.active, n=window.active.shape[0])
+    together = (window.group[:, None] == window.group[None, :]) & (window.group[:, None] > 0)
+    joined = (together & (slots[:, None] > slots[None, :])) | (slots[:, None] == slots[None, :])
     live = ~k.all(~_exact_nonzero(window.design), axis=1)
     joint = k.max(k.where(linked & live[None, :], source[None, :], _ABSENT), axis=1)
     # A zero row has no scale of its own. Borrow one from a slot that mixes it.
     borrowed = k.max(k.where(linked, joint[:, None], _ABSENT), axis=0)
     source = k.where(live | (borrowed == _ABSENT), source, borrowed)
     scale = k.where(joint == _ABSENT, source, joint)
-    return _Whitened(inverse, linked, source, scale), gate
+    # An entry of L⁻¹ that is zero sets no scale, but its derivative must stay in range.
+    bound = np.finfo(array_dtype(window.spread)).maxexp // 4
+    scale = k.maximum(scale, k.max(k.where(joined, source[None, :], _ABSENT), axis=1) - bound)
+    return _Whitened(inverse, linked, joined, source, scale), gate
+
+
+def _input_errors(window, mean, dual):
+    """Bound what is missing when subnormal inputs are read as zero.
+
+    To first order the mean moves by `C_post (dHᴴ W r + Hᴴ (dW r - W dH mean + W dy))`,
+    where r is the residual at the posterior mean and `dual[k]` bounds the exponent
+    of `W r` in slot k. Return exponents for the first term in each coordinate and for
+    the bracket in each slot, and whether the standardized system keeps its digits.
+    """
+    design, observed, weight = map(stop_gradient, (window.design, window.targets, window.weight))
+    info = np.finfo(array_dtype(window.spread))
+    used = _exact_nonzero(weight)
+    faint, faint_weight = _is_subnormal(design), _is_subnormal(weight)
+    faint_target = ~k.all(~_is_subnormal(_matrix(observed)), axis=1)
+    spread = _floor_exp(window.spread)
+    deviation = spread // 2 + 1
+    entry = k.where(_exact_nonzero(design), _floor_exp(design) + 1, _ABSENT)
+    target = k.where(_exact_nonzero(observed), _floor_exp(observed) + 1, _ABSENT)
+    heavy = k.where(faint_weight, info.minexp, _floor_exp(weight) + 1)
+
+    height = k.where(_exact_nonzero(mean), _floor_exp(mean) + 1, _ABSENT)
+    height = k.max(_matrix(height), axis=1)
+    target = k.max(_matrix(target), axis=1)
+    # A subnormal precision can hide the dual of its own slot.
+    residual = k.maximum(target, k.max(entry + height[None, :], axis=1)) + window.exponent
+    dual = k.where(faint_weight, k.maximum(dual, residual + heavy), dual)
+    lost = k.where(faint & used[:, None], info.minexp + (window.exponent + dual)[:, None], _ABSENT)
+    if isinstance(window.covariance, Diagonal):
+        direct = k.max(lost + spread[None, :] + 1, axis=0)
+    else:
+        direct = k.max(lost + deviation[None, :]) + deviation
+    height = k.maximum(height, direct)
+    predicted = k.max(entry + height[None, :], axis=1)
+    within = k.maximum(
+        k.maximum(
+            k.where(faint_target, info.minexp, _ABSENT),
+            k.max(k.where(faint, info.minexp + height[None, :], _ABSENT), axis=1),
+        ),
+        k.maximum(
+            k.where(faint_weight, k.maximum(target, predicted), _ABSENT),
+            k.max(entry + direct[None, :], axis=1),
+        ),
+    )
+    within = k.where(used, within + window.exponent + heavy, _ABSENT)
+
+    reach = k.max(entry + deviation[None, :], axis=1)
+    error = k.maximum(
+        k.max(k.where(faint, info.minexp + deviation[None, :], _ABSENT), axis=1),
+        k.where(faint_weight, reach, _ABSENT),
+    )
+    resolved = k.all((error + reach + 2 * window.exponent + heavy < -info.nmant) | ~used)
+    return direct, within, resolved
 
 
 @dataclass(frozen=True)
 class _Innovation:
-    """`targets - design @ mean` of the whitened slots.
+    """`side * (targets - design @ mean)` of the whitened slots.
 
     Slot k holds its values in units of `2^own[k]`, and `unit` suits all of
     those with a weight. `lost` bounds the exponent of what underflow took from
@@ -446,7 +509,7 @@ class _Innovation:
         return k.ldexp(weight[:, None] * self.values, (self.own - self.unit)[:, None])
 
 
-def _innovate(window, basis, deviation, shift, whitened, gate):
+def _innovate(window, side, basis, deviation, shift, whitened, gate):
     """Combine targets and predictions at one scale per slot, so neither vanishes alone.
 
     Whitening comes last. It can hide a faint row behind one that it is mixed with.
@@ -474,7 +537,7 @@ def _innovate(window, basis, deviation, shift, whitened, gate):
     used = _exact_nonzero(window.weight)
     unit = _fit(_extent(high, used)[0], _extent(low, used)[1], info, wide)
     own = k.where(used, unit, _fit(high, low, info, wide))
-    values = k.ldexp(targets, (window.exponent - own)[:, None]) - k.ldexp(
+    values = side[:, None] * k.ldexp(targets, (window.exponent - own)[:, None]) - k.ldexp(
         predicted, (lift - own)[:, None]
     )
     values, gate = gate.check_finite(values)
@@ -498,14 +561,15 @@ def _innovate(window, basis, deviation, shift, whitened, gate):
     return _Innovation(values, own, unit, lost), gate
 
 
-def _mean_resolved(window, shift, whitened, action, dual_exp, lost, coupled, mean):
+def _mean_resolved(window, shift, whitened, action, dual_exp, lost, coupled, direct, within, mean):
     """Whether underflow on the way to the mean has left its digits alone.
 
     Slot k adds `action[k]ᴴ dual[k]`, and `lost[k]` bounds the exponent of the
-    error in `dual[k]`. Compare the exponent of each missing part with those of
-    the mean and of the smallest normal number. Products inside the capacitance,
-    bounded by `coupled`, and inside the prior action are out of sight. Those
-    bounds are loose, so compare them with the prior deviation too.
+    error in `dual[k]`. `direct` and `within` are the bounds of `_input_errors`
+    for the mean and for the dual. Compare the exponent of each missing part with
+    those of the mean and of the smallest normal number. Products inside the
+    capacitance, bounded by `coupled`, and inside the prior action are out of
+    sight. Those bounds are loose, so compare them with the prior deviation too.
     """
     info = np.finfo(array_dtype(window.spread))
     linked, source, scale = whitened.linked, whitened.source, whitened.scale
@@ -523,6 +587,8 @@ def _mean_resolved(window, shift, whitened, action, dual_exp, lost, coupled, mea
     reach = k.where(_exact_nonzero(action), _floor_exp(action) + 1, _ABSENT)
     missing = k.max(k.maximum(entry_lost, reach + lost[:, None]), axis=0)
     resolved = (missing < info.minexp) | (missing < smallest - info.nmant)
+    faint = k.maximum(direct, k.max(reach + within[:, None], axis=0))
+    resolved = resolved & ((faint < info.minexp + _FAINT_BITS) | (faint < smallest - info.nmant))
 
     bits = int(window.design.shape[1]).bit_length()
     hidden = reach + coupled[:, None]
@@ -547,10 +613,11 @@ def _rebuild(state, window: Window, gate: Gate, storage: Storage):
     window = replace(
         window, design=gate.sanitize(window.design), targets=gate.sanitize(window.targets)
     )
-    basis, deviation, shift = _standardize(window)
+    side, weight = _balance(window)
+    basis, deviation, shift = _standardize(window, side)
     whitened, gate = _whiten(window, shift + window.exponent, gate)
     scale = whitened.scale
-    innovation, gate = _innovate(window, basis, deviation, shift, whitened, gate)
+    innovation, gate = _innovate(window, side, basis, deviation, shift, whitened, gate)
     mixing, gate = gate.check_finite(whitened.mixing, fallback=eye)
     basis, gate = gate.check_finite(mixing @ basis)
     rows, gate = gate.check_finite(k.ldexp(basis, deviation[None, :]))
@@ -574,22 +641,28 @@ def _rebuild(state, window: Window, gate: Gate, storage: Storage):
     # of slots with very different precisions and small components stay accurate.
     solve = backend_of(gram).kernels["solve_checked"]
     diagonal = k.real(k.diagonal(gram))
-    pivot = k.maximum(_floor_exp(1 + stop_gradient(window.weight * diagonal)), 0)
+    pivot = k.maximum(_floor_exp(1 + stop_gradient(weight * diagonal)), 0)
     half = pivot // 2
+
+    fixed = stop_gradient(weight)
+    # A slot without precision only has to stay out of the way. Its column can dwarf the
+    # pivots of the others, and elimination would then start with its empty row.
+    empty = k.where(fixed < 1, k.maximum(_floor_exp(diagonal) // 2 + 1, 0), 0)
 
     def eliminate(gate, weight, *columns):
         system = storage.hold("capacitance", eye + weight[:, None] * gram)
         right = k.transpose(k.concatenate(tuple(k.transpose(part) for part in columns)))
         solution, solved = solve(
-            gate.sanitize(k.ldexp(system, -half[:, None] - half[None, :]), fallback=eye),
-            gate.sanitize(k.ldexp(right, -half[:, None])),
+            gate.sanitize(
+                k.ldexp(system, (empty - half)[:, None] - (empty + half)[None, :]), fallback=eye
+            ),
+            gate.sanitize(k.ldexp(right, (empty - half)[:, None])),
         )
-        return gate.check(k.ldexp(solution, -half[:, None]), solved)
+        return gate.check(k.ldexp(solution, -(empty + half)[:, None]), solved)
 
-    fixed = stop_gradient(window.weight)
-    values, gate = gate.check_finite(innovation.weighted(window.weight))
+    values, gate = gate.check_finite(innovation.weighted(weight))
     reference_values = gate.sanitize(innovation.weighted(fixed))
-    solution, gate = eliminate(gate, window.weight, window.weight[:, None] * scaled, values)
+    solution, gate = eliminate(gate, weight, weight[:, None] * scaled, values)
     gain, dual = solution[:, :n], solution[:, n:]
     reference_dual, gate = eliminate(gate, fixed, reference_values)
 
@@ -623,7 +696,7 @@ def _rebuild(state, window: Window, gate: Gate, storage: Storage):
 
     # Matched Cholesky factors preserve Hermiticity without an explicit inverse.
     # Take the square root of the weight only after detaching, also at zero.
-    root_weight = k.sqrt(stop_gradient(window.weight))
+    root_weight = k.sqrt(fixed)
     symmetric = eye + root_weight[:, None] * gram * root_weight[None, :]
     gate = gate.require(pd_status(symmetric) == 0)
     lower = k.cholesky(gate.sanitize(symmetric, fallback=eye))
@@ -655,6 +728,18 @@ def _rebuild(state, window: Window, gate: Gate, storage: Storage):
     lost = k.maximum(
         innovation.lost + scale - pivot, k.max(k.where(flushed, dual_exp, _ABSENT), axis=1)
     )
+    # The elimination divides by a pivot, which can take a small innovation out of range.
+    values_exp = _floor_exp(values)
+    sunk = _normal(values) & (values_exp - pivot[:, None] < info.minexp)
+    sunk = k.max(k.where(sunk, values_exp + 1, _ABSENT), axis=1)
+    lost = k.maximum(lost, sunk + innovation.unit + scale - pivot)
+    # The same for subnormal inputs, through the dual of the slots before whitening.
+    every, _ = _extent(dual_exp, present, axis=1)
+    every = k.maximum(every + 1, innovation.lost + scale) - scale
+    every = k.max(k.where(whitened.linked, every[:, None], _ABSENT), axis=0)
+    direct, within, inputs_resolved = _input_errors(window, location, every)
+    within = k.max(k.where(whitened.linked, within[None, :], _ABSENT), axis=1)
+    gate = gate.require(inputs_resolved)
     touching = (
         k.astype(_exact_nonzero(rows), dtype=array_dtype(variance))
         @ k.transpose(k.astype(_exact_nonzero(action), dtype=array_dtype(variance)))
@@ -670,6 +755,8 @@ def _rebuild(state, window: Window, gate: Gate, storage: Storage):
             dual_high,
             lost,
             coupled + info.minexp + scale,
+            direct,
+            within + scale - pivot,
             location,
         )
     )
@@ -718,22 +805,25 @@ def _reweight(state):
     Keeping dW linear gives the exact derivatives of the likelihood and
     covariance without differentiating sqrt(w) at zero. Only slots with
     independent noise have a weight to change, so no row needs whitening.
-    Return dW, dW in units of the rows, the rows, their scales and the system.
+    Return dW, `dW D C_post` in units of the rows D, those rows, their scales and
+    the system.
     """
     window = state._factor
     gate = Gate.start(state.status)
     window = replace(window, design=gate.sanitize(window.design))
-    basis, _, shift = _standardize(window)
+    side, weight = _balance(window)
+    basis, _, shift = _standardize(window, side)
     scale = shift + window.exponent
-    change = gate.sanitize(window.weight - stop_gradient(window.weight))
-    scaled = k.ldexp(change, 2 * scale)
+    change = gate.sanitize(weight - stop_gradient(weight))
+    # The residual of a sharp row is small, so scale it before the change.
+    weighted = change[:, None] * k.ldexp(window.residual, 2 * scale[:, None])
     eye = eye_like(change.shape[0], window.design)
-    system = eye + (scaled[:, None] * window.residual) @ _adjoint(basis)
-    return change, scaled, basis, scale, system
+    system = eye + weighted @ _adjoint(basis)
+    return change, weighted, side, basis, scale, system
 
 
-def _misfit(targets, exponent, predicted, scale):
-    """`2^exponent * targets - 2^scale * predicted`, and a power of two for each slot."""
+def _misfit(targets, side, exponent, predicted, scale):
+    """`side * 2^exponent * targets - 2^scale * predicted`, and a power of two for each slot."""
     info = np.finfo(canonical_dtype(k.real(predicted)))
     high, low = _extent(_floor_exp(targets) + exponent[:, None], _normal(targets), axis=1)
     other_high, other_low = _extent(
@@ -741,7 +831,7 @@ def _misfit(targets, exponent, predicted, scale):
     )
     high, low = k.maximum(high, other_high), -k.maximum(-low, -other_low)
     unit = _fit(high, low, info, info.maxexp // 4)
-    values = k.ldexp(targets, (exponent - unit)[:, None]) - k.ldexp(
+    values = side[:, None] * k.ldexp(targets, (exponent - unit)[:, None]) - k.ldexp(
         predicted, (scale - unit)[:, None]
     )
     return values, unit
@@ -755,13 +845,13 @@ def log_prob(state, x, event_axis):
     covariance = window.covariance - low_rank(_adjoint(window.root))
     reference = _law(state, covariance, window.reference_mean)
     answer = reference.log_prob.results(x, event_axis=event_axis)
-    change, _, basis, scale, system = _reweight(state)
+    change, _, side, basis, scale, system = _reweight(state)
     axis = state.event_axis if event_axis is None else event_axis
     columns, batch = _columns(x, window.location.shape[0], axis)
     dtype = working_precision(window.covariance, window.design, columns)
     predicted = k.astype(basis, dtype=dtype) @ k.astype(columns, dtype=dtype)
     targets = _shift_columns(window.targets, predicted, batch)
-    residual, unit = _misfit(_matrix(targets), window.exponent, _matrix(predicted), scale)
+    residual, unit = _misfit(_matrix(targets), side, window.exponent, _matrix(predicted), scale)
     error = k.sum(
         k.ldexp(change[:, None] * k.real(k.conj(residual) * residual), 2 * unit[:, None]), axis=0
     )
@@ -770,7 +860,7 @@ def log_prob(state, x, event_axis):
     # The normalizer uses the two innovation vectors before and after
     # reweighting, since (I + H C_post Hᴴ dW) after = before.
     (before, first), (after, second) = (
-        _misfit(_matrix(window.targets), window.exponent, _matrix(basis @ mean), scale)
+        _misfit(_matrix(window.targets), side, window.exponent, _matrix(basis @ mean), scale)
         for mean in (window.reference_mean, state._rhs)
     )
     quadratic = k.sum(
@@ -789,9 +879,9 @@ def log_prob(state, x, event_axis):
 
 def as_gaussian(state):
     window = state._factor
-    _, change, _, _, system = _reweight(state)
+    _, weighted, _, _, _, system = _reweight(state)
     solve = backend_of(system).kernels["solve_checked"]
-    gain, valid = solve(system, change[:, None] * window.residual)
+    gain, valid = solve(system, weighted)
     # The correction is zero in value, so the prior retains its PD promise.
     correction = low_rank(_adjoint(window.residual), _adjoint(gain))
     base = guard_operator(
