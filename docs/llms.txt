@@ -1,16 +1,14 @@
 # Structax
 
 > Structured linear algebra for JAX, PyTorch and NumPy. You write an operator from its
-> structure and state the quantities you need. A planner picks one algorithm for all of
-> them and refuses the problem when none fits the memory limits.
+> structure and state the quantities you need. A planner answers them together, so
+> solves, log determinants, inverse diagonals, samples and derivatives share
+> factorizations.
 
 Version: dev (unreleased main branch)
 
 This file is for coding agents and for people who work with them. Its links and names
-match the version above. Structax is in pre-1.0 development. APIs may change between
-minor versions. Check the installed version with
-`python -c "import structax; print(structax.__version__)"` and read the v0.7.0
-migration guide below when updating older code.
+match the version above.
 
 ## Install
 
@@ -51,8 +49,8 @@ builders to check. For one small unstructured matrix, `jnp.linalg` is usually en
 
 ## Example
 
-The solve, log determinant and marginal variances of `K = diag(d) + U Uᵀ`, with a
-gradient. The dense matrix is never formed.
+The solve, log determinant and precision diagonal diag(K⁻¹) of `K = diag(d) + U Uᵀ`, with
+a gradient. The dense matrix is never formed.
 
 ```python
 import jax
@@ -82,14 +80,20 @@ d = 1.0 + grid
 U = jnp.stack([jnp.sin(3 * grid), jnp.cos(5 * grid)], axis=1)
 y = jnp.sin(7 * grid)
 
-alpha, logdet, variances = gp_terms(d, U, y)
+alpha, logdet, precision_diag = gp_terms(d, U, y)
 grad_d = jax.grad(nll)(d, U, y)
-print(alpha.shape, logdet.shape, variances.shape, grad_d.shape)
+print(alpha.shape, logdet.shape, precision_diag.shape, grad_d.shape)
 ```
 
 ```text
 (400,) () (400,) (400,)
 ```
+
+## Versions
+
+Structax is in pre-1.0 development. APIs may change between minor versions. Check the
+installed version with `python -c "import structax; print(structax.__version__)"` and
+read the v0.7.0 migration guide below when updating older code.
 
 ## Correctness and failures
 
@@ -163,7 +167,7 @@ decorated function has the same `.plan(...)` method. Custom rules are passed wit
 - [State space and control](https://nkiyohara.github.io/structax/dev/guide/state-space-and-control/): filtering, smoothing, Riccati equations
 - [Curvature](https://nkiyohara.github.io/structax/dev/guide/curvature/): K-FAC, Gauss-Newton and Fisher operators
 - [Frameworks and backends](https://nkiyohara.github.io/structax/dev/guide/frameworks-and-backends/): PyTorch, Flax, Equinox, SciPy, Lineax
-- [Migrating to v0.7.0](https://nkiyohara.github.io/structax/dev/guide/migration/) covers numerical certification, streaming updates and earlier API changes.
+- [Migrating to v0.7.0](https://nkiyohara.github.io/structax/dev/guide/migration/): required changes, new features and the v0.6.0 renames
 - [Contracts](https://nkiyohara.github.io/structax/dev/concepts/contracts/): what a plan and a status guarantee
 
 ## Examples
@@ -185,7 +189,8 @@ decorated function has the same `.plan(...)` method. Custom rules are passed wit
 - [`stx.certify`](https://nkiyohara.github.io/structax/dev/reference/certification/#structax.certify)
   checks an unbatched real action or solve against its concrete Result on the host.
   Inspect each column of `stx.Certification` for `stx.CertificationLevel.BOUND`
-  before using its forward error enclosure. No Lean installation is needed.
+  before using its forward error enclosure. Call it outside JIT. No Lean
+  installation is needed.
 - [`stx.Limits`](https://nkiyohara.github.io/structax/dev/reference/planning/#structax.Limits),
   [`stx.Result`](https://nkiyohara.github.io/structax/dev/reference/planning/#structax.Result),
   [`stx.Status`](https://nkiyohara.github.io/structax/dev/reference/planning/#structax.Status),
@@ -201,7 +206,15 @@ decorated function has the same `.plan(...)` method. Custom rules are passed wit
 - [Properties](https://nkiyohara.github.io/structax/dev/reference/properties/), `stx.properties`
 - [`stx.distributions.Gaussian`](https://nkiyohara.github.io/structax/dev/reference/distributions/#structax.distributions.Gaussian) and
   [`stx.distributions.OnlineGaussian`](https://nkiyohara.github.io/structax/dev/reference/distributions/#structax.distributions.OnlineGaussian),
-  whose `condition(observation=H, y=y, noise=R)` assimilates one observation
+  whose `condition(observation=H, y=y, noise=R)` assimilates one observation. Start with
+  `prior.online(max_observations=K)` to drop rows later with `state.remove(index)`
+- [`stx.state_space.OnlineFilter`](https://nkiyohara.github.io/structax/dev/reference/state_space/#structax.state_space.OnlineFilter):
+  a streaming Kalman filter. Start with `model.online()` and call `state.step(y)`
+- [`stx.factor_updates.append_cholesky`](https://nkiyohara.github.io/structax/dev/reference/queries/#structax.factor_updates.append_cholesky) and
+  [`stx.factor_updates.delete_cholesky`](https://nkiyohara.github.io/structax/dev/reference/queries/#structax.factor_updates.delete_cholesky)
+  add or remove rows and columns of a saved Cholesky factor
+- [`stx.sparsity.sparse_factor_closure`](https://nkiyohara.github.io/structax/dev/reference/structures/#structax.sparsity.sparse_factor_closure)
+  reuses one symbolic analysis across sparse matrices with the same pattern
 
 ## Attribution and citation
 

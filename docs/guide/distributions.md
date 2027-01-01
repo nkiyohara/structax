@@ -566,7 +566,9 @@ retain the structured information-form update. The limits apply to every query.
 Call `prior.online()` once on a full-rank Gaussian. Each `condition` returns a
 new state. The mean keeps its original shape, either `(n,)` or `(n, D)`, so a
 block of m observations needs data of shape `(m,)` or `(m, D)` respectively.
-The same code works in an eager loop or inside a JAX scan.
+The same code works in an eager loop or inside a JAX scan. To remove observations
+later, start with `prior.online(max_observations=K)` and call `state.remove(index)`, as in
+[reusable observation slots](../reference/distributions.md#reusable-observation-slots).
 
 ```python
 import numpy as np

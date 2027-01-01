@@ -20,19 +20,11 @@
 
 </div>
 
-Structax plans and executes solves, log determinants, diagonals of inverses, samples and
-exact derivatives for structured linear operators in JAX, PyTorch and NumPy. Operators
-compose from diagonal, low-rank, Kronecker, banded, block-tridiagonal, sparse, Toeplitz,
-hierarchical, state-space and tensor-network parts, and from sums, products, blocks and
-inverses of these. A planner chooses shared factorizations and query-level derivatives
-from that structure at trace time under `jax.jit` or `torch.compile`. For
-K = diag(d) + U Uᵀ with U of shape n × k, a solve, log det K and diag(K⁻¹) together take
-O(n k² + k³) operations and O(n k) storage rather than dense O(n³) / O(n²).
-
-By default a plan forms no matrix with more entries than the largest input array or the
-longest vector dimension of the query; requesting a dense result also allows space for
-that result. A query with no plan within the limits raises `stx.PlanningError` before
-any computation and lists options that fit.
+Structax is structured linear algebra for JAX, PyTorch and NumPy. Write a linear operator
+from its structure and state the quantities you need: solves, log determinants, inverse
+diagonals, samples and exact derivatives. Structax plans them together while `jax.jit` or
+`torch.compile` traces, so the 80 GB dense problem below needs only small core factors:
+one 20 × 20 Cholesky for the queries, plus a 40 × 40 LU for `jax.grad`.
 
 ```sh
 pip install structax
@@ -40,12 +32,8 @@ pip install structax
 pip install "jax[cuda12]" structax
 ```
 
-Structax is in pre-1.0 development. APIs may change between minor versions.
-
-## Example
-
-The operator and queries live inside `@stx.compute`, which takes and returns ordinary
-arrays:
+A solve, a log determinant, the precision diagonal diag(K⁻¹) and a gradient for a
+100,000 × 100,000 covariance matrix K:
 
 ```python
 import jax
@@ -68,7 +56,7 @@ d = jax.random.uniform(key, (n,), minval=1.0, maxval=2.0)
 U = jax.random.normal(jax.random.fold_in(key, 1), (n, 20))
 y = jax.random.normal(jax.random.fold_in(key, 2), (n,))
 
-alpha, logdet, variances = gp_terms(d, U, y)
+alpha, logdet, precision_diag = gp_terms(d, U, y)
 print(f"n = {n:,}  yᵀK⁻¹y = {float(y @ alpha):.2f}  log|K| = {float(logdet):.2f}")
 
 
@@ -86,12 +74,12 @@ n = 100,000  yᵀK⁻¹y = 69464.82  log|K| = 38688.98
 grad shapes: (100000,) (100000, 20)
 ```
 
-The 100,000 × 100,000 matrix is never formed. During `jax.jit` tracing, Structax plans
-Woodbury, the matrix determinant lemma and `diag(K⁻¹)` around one 20 × 20 Cholesky
-factor shared by all three outputs and `jax.grad`; `plan.explain()` inspects the chosen
-rules before running. With the default `verify_residuals=True`, the solve is checked by
-applying K as written. The diagram below illustrates how a solve and a log determinant
-share that core factorization.
+The dense matrix is never formed. Through the Woodbury identity and the matrix
+determinant lemma, a `gp_terms` call computes one 20 × 20 Cholesky factor and shares it
+across the three outputs. A `jax.grad` call computes the same factor once for the value
+and the gradient, plus a 40 × 40 LU for the derivative of the log determinant. [`stx.plan`](https://nkiyohara.github.io/structax/latest/guide/planning-and-limits/#reading-explain)
+shows the chosen rules before anything runs. The diagram shows a solve and a log
+determinant sharing one factor.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://nkiyohara.github.io/structax/latest/figures/plan-dark.svg">
@@ -101,17 +89,17 @@ share that core factorization.
 ## Performance
 
 On one CPU core, a diagonal plus rank-50 solve and log determinant took 1.4 s at
-n = 1,000,000, compared with 22 s for dense JAX at n = 16,000 (Structax 0.1.0, float64,
-post-compilation median of five calls, two for dense JAX; `uv run python -m benchmarks.scaling`).
+n = 1,000,000, compared with 22 s for dense JAX at n = 16,000
+([measurement details](https://nkiyohara.github.io/structax/latest/guide/frameworks-and-backends/#cpu-scaling)).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://nkiyohara.github.io/structax/latest/figures/scaling-dark.svg">
   <img alt="Time per call against matrix size for Structax and dense JAX" src="https://nkiyohara.github.io/structax/latest/figures/scaling-light.svg">
 </picture>
 
-Warm timings on an NVIDIA GeForce RTX 3090 (24 GB) under `jax.jit` (JAX 0.12.1 CUDA 12,
-float64, checkout `783f5729`, Structax 0.6.0, default `verify_residuals=True`): median
-of five fresh process medians (15 warm calls each). JAX LOC is Structax / baseline.
+Warm timings on an NVIDIA GeForce RTX 3090 under `jax.jit`, in float64 with the default
+`verify_residuals=True`, are medians of five fresh processes. JAX LOC counts lines of
+code, Structax / hand-written.
 
 | Workload | Structax default (ms) | Same method by hand (ms) | General alternative (ms) | JAX LOC |
 |---|---:|---:|---:|---:|
@@ -122,27 +110,31 @@ of five fresh process medians (15 warm calls each). JAX LOC is Structax / baseli
 | Diagonal + rank-20 GP NLL + `jax.grad`, order 100,000 | 3.922 | 2.085 (Woodbury + AD) | not run (80 GB dense) | 9 / 11 |
 
 On the two Kronecker workloads, Structax took 0.5–0.9% longer than hand-written exact
-implementations with default residual checks (`verify_residuals=True`), and 2.2–2.3%
-longer with `verify_residuals=False` (baselines omit checks, status and custom AD).
-Against general alternatives, Structax was 2.0× faster than PCG + SLQ (exact logdet vs
-0.0394% SLQ error), 42.3× faster than a sequential scan on the full-output filter, and
-3.7× faster than full rebuild on online updates. Hand-written unchecked code remained
-faster on warm parallel filter calls (11.994 / 8.749 vs 3.420 ms, retaining per-step
-checks), online updates (12.533 / 12.542 vs 5.034 ms, ~2.5× from per-step checks and
-`lax.cond`), and GP NLL + `jax.grad` (3.922 / 3.623 vs 2.085 ms).
+implementations with default residual checks (`verify_residuals=True`). Against general
+alternatives, it was 2.0× faster than PCG + SLQ (with an exact log determinant instead of
+a 0.0394% SLQ error), 42.3× faster than a sequential scan on the Kalman filter and 3.7×
+faster than full rebuild on online updates.
 
-Median default first-call latency (tracing, planning, compilation, initialization and
-first run) was 1.5–4.3 s on the other four workloads and 4.7 s on the filter (2.3 s
-unchecked vs 5.6 s hand-written). PyTorch >= 2.15 CUDA requires CUDA 13.2 (this host
-runs driver 535 / CUDA 12.2); see [RTX 3090 benchmarks](https://nkiyohara.github.io/structax/latest/guide/frameworks-and-backends/#rtx-3090-benchmarks)
-for full tables, checked ratios, CPU Torch 2.15/2.16 Inductor, legacy eager 2.14.1+cu126, and commands.
+On the other three workloads, hand-written code without checks is faster (checked /
+unchecked / hand-written: 11.994 / 8.749 / 3.420 ms for the filter, 12.533 / 12.542 /
+5.034 ms for online updates and 3.922 / 3.623 / 2.085 ms for the GP gradient), while
+Structax retains per-step checks and status tracking.
+
+Median first-call latency, including planning and compilation, was 4.7 s on the filter
+and 1.5–4.3 s on the other four workloads. See
+[RTX 3090 benchmarks](https://nkiyohara.github.io/structax/latest/guide/frameworks-and-backends/#rtx-3090-benchmarks)
+for provenance, unchecked timings, PyTorch results and reproduction commands.
 
 ## When to use it
 
 Use Structax when a matrix is too large to form densely, its structure is known, and you
-need multiple queries or derivatives through them. For a small or unstructured matrix,
+need multiple queries or derivatives through it. For a small or unstructured matrix,
 `jnp.linalg` or `numpy.linalg` is usually sufficient. Structax does not detect structure
 in a dense array; `stx.api.suggest_structure` inspects an array and suggests builders.
+
+Operators compose from diagonal, low-rank, Kronecker, banded, block-tridiagonal, sparse,
+Toeplitz, hierarchical, state-space and tensor-network parts, and from sums, products,
+blocks and inverses of these.
 
 | Expression | Plan | Guide |
 |---|---|---|
@@ -154,24 +146,25 @@ in a dense array; `stx.api.suggest_structure` inspects an array and suggests bui
 
 | Library / Package | Role |
 |---|---|
-| JAX, Flax NNX, Flax Linen, Equinox | Main backend (`jit`, `vmap`, `jvp`, `grad`, float32/64, complex64/128) and model curvature; JAX has no CUDA lowering for `schur` or `hessenberg`, so those paths require CPU placement |
+| JAX, Flax NNX, Flax Linen, Equinox | Main backend (`jit`, `vmap`, `jvp`, `grad`, float32/64, complex64/128) and model curvature |
 | PyTorch, NumPy / SciPy, Lineax | Eager, autograd, `torch.compile`, SciPy sparse and Lineax interop (`pip install "structax[torch]"`, `flax`, `equinox`, `lineax`) |
 | `stx.distributions`, `stx.state_space`, `stx.riccati`, `stx.curvature`, `stx.implicit` | Structured [distributions](https://nkiyohara.github.io/structax/latest/guide/distributions/), [state space and control](https://nkiyohara.github.io/structax/latest/guide/state-space-and-control/), [curvature](https://nkiyohara.github.io/structax/latest/guide/curvature/) and [implicit differentiation](https://nkiyohara.github.io/structax/latest/guide/derivatives/) |
 
-## Correctness
+## Limits and correctness
 
-Plans are assembled from explicit rules without adding jitter, truncation or unrequested
-iterative or randomized methods, and plans over `stx.Limits` fail with `stx.PlanningError`
-before execution. By default (`verify_residuals=True`), direct square solves check the
-backward error against the operator as written. This does not bound the forward error of
-an ill-conditioned system. Every answer carries a status: `stx.compute` masks failed
-floating-point results with NaN (`errors="raise"` raises `stx.NumericalError`),
-`stx.results` returns statuses and diagnostics, and `plan.relied_on` lists unchecked promises.
+By default a plan forms no matrix with more entries than the largest input array or the
+longest vector dimension of the query; requesting a dense result also allows space for
+that result. A query with no plan within `stx.Limits` raises `stx.PlanningError` before
+any computation and lists options that fit. Structax adds no jitter or truncation and
+uses an iterative or randomized method only when you request one.
 
-Use [`stx.certify`](https://nkiyohara.github.io/structax/latest/reference/certification/)
-to check a returned solve or action with exact dyadic or vectorized floating-point
-bounds. The Lean library contains 868 public theorems, including conditional bounds
-for rounding and compensated residuals.
+By default (`verify_residuals=True`), direct square solves check the backward error
+against the operator as written. This does not bound the forward error of an
+ill-conditioned system; [`stx.certify`](https://nkiyohara.github.io/structax/latest/reference/certification/)
+checks a returned solve or action with exact dyadic or vectorized floating-point bounds.
+Every answer carries a status: `stx.compute` masks failed floating-point results with NaN
+(`errors="raise"` raises `stx.NumericalError`), `stx.results` returns statuses and
+diagnostics, and `plan.relied_on` lists unchecked promises.
 
 Derivatives differentiate the mathematical query with the same factors rather than through
 factorizations or iterations (except the square-root factor of a sample). Optional
@@ -180,6 +173,9 @@ ordinary execution does not require Lean. See
 [contracts](https://nkiyohara.github.io/structax/latest/concepts/contracts/),
 [residual checks](https://nkiyohara.github.io/structax/latest/guide/results-and-failures/#what-a-solve-checks)
 and [Lean proofs](https://nkiyohara.github.io/structax/latest/concepts/lean-proofs/).
+
+Structax is in pre-1.0 development. APIs may change between minor versions; see the
+[migration guide](https://nkiyohara.github.io/structax/latest/guide/migration/).
 
 ## Related work
 

@@ -317,9 +317,7 @@ Write for people: short sentences, plain names, and no claim that something work
 - Retire the offline coverage and gap audit in `lean.prove`
   ([#138](https://github.com/nkiyohara/structax/issues/138)).
 - A proved translation from operators to Lean matrices, in place of the trusted one.
-- Second derivatives of a plan.
 - Nested matrix-function derivatives beyond a saved unitary eigenbasis.
-- The cost of a derivative before it runs.
 - GPU-native JAX `schur` and `hessenberg`, through platform-dependent kernels with no
   transfer to the host.
 

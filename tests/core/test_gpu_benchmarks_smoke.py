@@ -101,7 +101,7 @@ def test_published_measurements(bench):
     assert len(commits) == 1
     commit = next(iter(commits))
     assert commit in guide
-    assert all(commit[:8] in page for page in pages)
+    assert all("#rtx-3090-benchmarks" in page for page in pages)
 
 
 def test_grad_accuracy_does_not_mask_nan(bench):
@@ -187,6 +187,12 @@ def test_headline_timings_and_labels(bench):
         assert len(rows) == 1 and rows[0].endswith("| " + " | ".join(cells) + " |")
         matched += 1
     assert matched == 5
+    # The guide alone states the unchecked Kronecker overhead.
+    kron_off = sorted(
+        100 * (times[c, "jax", 0, False] / times[c, "jax", 1, None] - 1) for c in ("product", "sum")
+    )
+    unchecked = f"{kron_off[0]:.1f}–{kron_off[1]:.1f}% longer with `verify_residuals=False`"
+    assert re.search(rf"(?<!\d){re.escape(unchecked)}", " ".join(section.split()))
 
 
 def _check_front_page_performance(section, times, firsts, errors, bench):
@@ -240,18 +246,13 @@ def _check_front_page_performance(section, times, firsts, errors, bench):
     kron_default = sorted(
         100 * (times[c, "jax", 0, True] / times[c, "jax", 1, None] - 1) for c in ("product", "sum")
     )
-    kron_off = sorted(
-        100 * (times[c, "jax", 0, False] / times[c, "jax", 1, None] - 1) for c in ("product", "sum")
-    )
     kd_fmt = ".0f" if kron_default[1] >= 10 else ".1f"
     kd_range = f"{kron_default[0]:{kd_fmt}}–{kron_default[1]:{kd_fmt}}%"
     assert re.search(
         rf"On the two Kronecker workloads, Structax took "
         rf"(?<!\d){re.escape(kd_range)} longer "
         rf"than hand-written exact implementations with default residual checks "
-        rf"\(`verify_residuals=True`\), and "
-        rf"(?<!\d){re.escape(f'{kron_off[0]:.1f}–{kron_off[1]:.1f}%')} longer "
-        rf"with `verify_residuals=False`",
+        rf"\(`verify_residuals=True`\)",
         prose,
     )
 
@@ -427,6 +428,9 @@ def test_front_page_performance_current_mutation_control(bench, original, corrup
     section = (root / "README.md").read_text().split("## Performance\n")[1].split("\n## ")[0]
     _check_front_page_performance(section, times, firsts, errors, bench)
     target = "| not run (80 GB dense) |" if original == "| OOM (80 GB dense) |" else original
+    if original.startswith("0.5–0.9%"):
+        # The front pages state only the checked overhead; the guide states the other.
+        target = original.split(", and ")[0]
     assert target in section
     with pytest.raises(AssertionError):
         _check_front_page_performance(
