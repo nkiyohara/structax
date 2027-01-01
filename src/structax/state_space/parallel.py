@@ -16,12 +16,25 @@ from ._numerics import Observations, _eye, _innovation, _mv
 
 
 def _checked_elements(values, status):
-    """A failed prefix carries its code and finite placeholders for subsequent solves."""
+    """Record every failure before storing the prefix, including unused fields."""
     xp = array_namespace(values[0])
-    valid = status == 0
-    for x in values:
-        valid = valid & xp.all(xp.isfinite(x), axis=tuple(range(1, x.ndim)))
+    a, b, c, eta, j = values
+    matrices = xp.isfinite(a) & xp.isfinite(c) & xp.isfinite(j)
+    vectors = xp.isfinite(b) & xp.isfinite(eta)
+    valid = xp.all(matrices & vectors[..., None], axis=(1, 2))
     status = xp.where((status == 0) & ~valid, int(Status.UNRESOLVED), status)
+    return *values, status
+
+
+def _masked(elements):
+    """Substitute finite placeholders on read, before any arithmetic.
+
+    Keeping the verdict with the raw fields lets a gather fuse the masks instead
+    of waiting for every field to be checked before writing the scan buffers.
+    """
+    *values, status = elements
+    xp = array_namespace(status)
+    valid = status == 0
     safe = tuple(xp.where(valid.reshape((-1,) + (1,) * (x.ndim - 1)), x, 0) for x in values)
     return *safe, status
 
@@ -119,12 +132,14 @@ def execute_results(query, **options):
     return Result((first.value, second.value), status, Diagnostics(), status_axes=first.status_axes)
 
 
-def _combine(left, right, *, limits, rules, verify_residuals):
+def _combine(left, right, *, limits, rules, verify_residuals, defer_mask=False):
     """Särkkä–García-Fernández's five-element Gaussian filtering operator.
 
     Temporal Parallelization of Bayesian Smoothers, IEEE TAC 66 (2021),
     https://doi.org/10.1109/TAC.2020.2976316, equations (15)–(16).
     """
+    if defer_mask:
+        left, right = _masked(left), _masked(right)
     ai, bi, ci, ei, ji, left_status = left
     aj, bj, cj, ej, jj, right_status = right
     if not ai.shape[0]:
@@ -152,7 +167,8 @@ def _combine(left, right, *, limits, rules, verify_residuals):
         _mv(information, ej - _mv(jj, bi)) + ei,
         _symmetrize(precision),
     )
-    return _checked_elements(values, status)
+    result = _checked_elements(values, status)
+    return result if defer_mask else _masked(result)
 
 
 def parallel_filter(data: Observations, update, *, limits, rules, verify_residuals):
@@ -172,7 +188,9 @@ def parallel_filter(data: Observations, update, *, limits, rules, verify_residua
 
     # Input validation has already recorded any covariance violation. Restore
     # Hermitian storage on the messages before entering the single scan.
-    combine = partial(_combine, limits=limits, rules=rules, verify_residuals=verify_residuals)
+    combine = partial(
+        _combine, defer_mask=True, limits=limits, rules=rules, verify_residuals=verify_residuals
+    )
     elements = _checked_elements(
         (
             transitions - gain_hf,
@@ -183,7 +201,7 @@ def parallel_filter(data: Observations, update, *, limits, rules, verify_residua
         ),
         local.status,
     )
-    _, filtered, covariances, _, _, codes = _blocked_scan(combine, elements)
+    _, filtered, covariances, _, _, codes = _masked(_blocked_scan(combine, elements))
     status = xp.maximum(status, xp.max(codes))
     predictions = _mv(f, filtered[:-1])
     if offset is not None:
