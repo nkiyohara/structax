@@ -318,6 +318,8 @@
       
         
       
+        
+      
     
     
     
@@ -341,6 +343,10 @@
   
     
       
+      
+        
+      
+        
       
         
       
@@ -1648,6 +1654,8 @@
       
         
       
+        
+      
     
     
     
@@ -1845,6 +1853,33 @@
     
   
   Distributions
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../updating-factors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Updating a factor
 
     
   </span>
@@ -2250,6 +2285,70 @@
   
   
   
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_13" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_13" id="__nav_4_13_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Migration
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_13_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_4_13">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Migration
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
     <li class="md-nav__item">
       <a href="../migration/" class="md-nav__link">
         
@@ -2258,7 +2357,7 @@
   <span class="md-ellipsis">
     
   
-  Migrating to Structax v0.7.0
+  Migration
 
     
   </span>
@@ -2266,6 +2365,96 @@
   
 
       </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration/v0.8.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  v0.8.0
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration/v0.7.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  v0.7.0
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration/v0.6.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  v0.6.0
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
     </li>
   
 
@@ -2287,6 +2476,10 @@
   
     
     
+      
+        
+      
+        
       
         
       
@@ -2401,6 +2594,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../../concepts/numerical-accuracy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Numerical accuracy
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../concepts/lean-proofs/" class="md-nav__link">
         
   
@@ -2409,6 +2629,33 @@
     
   
   Lean proofs
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/lean-verification/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Lean verification internals
 
     
   </span>
@@ -3464,6 +3711,8 @@
       
         
       
+        
+      
     
     
     
@@ -3594,8 +3843,8 @@ JAX 0.12.1 and CUDA runtime 12.9, pinned in <code>benchmarks/gpu-jax-cu12.txt</c
 <div class="admonition note">
 <p class="admonition-title">The PyTorch CUDA results use a legacy version</p>
 <p>The eager timings and capture attempts use PyTorch 2.14.1+cu126, below the
-supported minimum of 2.15. Driver 535.183.01 on <code>nvidia5</code> reports a maximum
-CUDA version of 12.2. The PyTorch &gt;= 2.15 wheels require CUDA 13.2, so we
+supported minimum of 2.15. Driver 535.183.01 on the benchmark host reports a
+maximum CUDA version of 12.2. The PyTorch &gt;= 2.15 wheels require CUDA 13.2, so we
 deferred compiled PyTorch GPU benchmarks to v0.9 on a CUDA 13.2 host. See the
 <a href="#pytorch-inductor-on-cpu">CPU benchmarks</a> for supported PyTorch versions.</p>
 </div>
@@ -4152,8 +4401,8 @@ each). JAX LOC gives Structax / baseline.</p>
 </tbody>
 </table>
 <p>On the two Kronecker workloads, Structax took 0.5–0.9% longer than the exact
-hand-written JAX implementations by default and 1.5–2.4% longer with
-<code>verify_residuals=False</code>. The product took 3 lines of calling code vs. 12 for
+hand-written JAX implementations with <code>verify_residuals=True</code> (the default) and
+1.5–2.4% longer with <code>verify_residuals=False</code>. The product took 3 lines of calling code vs. 12 for
 Woodbury, and the sum took 2 vs. 6. With default checks, the product was
 2.0× faster than PCG + SLQ and computed the log determinant directly. SLQ had
 0.0394% relative error.</p>

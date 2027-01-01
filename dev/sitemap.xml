@@ -13,6 +13,12 @@
         <loc>https://nkiyohara.github.io/structax/dev/concepts/lean-proofs/</loc>
       </url>
       <url>
+        <loc>https://nkiyohara.github.io/structax/dev/concepts/lean-verification/</loc>
+      </url>
+      <url>
+        <loc>https://nkiyohara.github.io/structax/dev/concepts/numerical-accuracy/</loc>
+      </url>
+      <url>
         <loc>https://nkiyohara.github.io/structax/dev/concepts/rules-and-theorems/</loc>
       </url>
       <url>
@@ -118,6 +124,15 @@
         <loc>https://nkiyohara.github.io/structax/dev/guide/migration/</loc>
       </url>
       <url>
+        <loc>https://nkiyohara.github.io/structax/dev/guide/migration/v0.6.0/</loc>
+      </url>
+      <url>
+        <loc>https://nkiyohara.github.io/structax/dev/guide/migration/v0.7.0/</loc>
+      </url>
+      <url>
+        <loc>https://nkiyohara.github.io/structax/dev/guide/migration/v0.8.0/</loc>
+      </url>
+      <url>
         <loc>https://nkiyohara.github.io/structax/dev/guide/operators-and-queries/</loc>
       </url>
       <url>
@@ -131,6 +146,9 @@
       </url>
       <url>
         <loc>https://nkiyohara.github.io/structax/dev/guide/tensors-and-networks/</loc>
+      </url>
+      <url>
+        <loc>https://nkiyohara.github.io/structax/dev/guide/updating-factors/</loc>
       </url>
       <url>
         <loc>https://nkiyohara.github.io/structax/dev/reference/</loc>

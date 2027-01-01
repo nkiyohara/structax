@@ -318,6 +318,8 @@
       
         
       
+        
+      
     
     
     
@@ -341,6 +343,10 @@
   
     
       
+      
+        
+      
+        
       
         
       
@@ -1648,6 +1654,8 @@
       
         
       
+        
+      
     
     
     
@@ -2121,6 +2129,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../updating-factors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Updating a factor
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../curvature/" class="md-nav__link">
         
   
@@ -2255,6 +2290,70 @@
   
   
   
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_13" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_13" id="__nav_4_13_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Migration
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_13_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_4_13">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Migration
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
     <li class="md-nav__item">
       <a href="../migration/" class="md-nav__link">
         
@@ -2263,7 +2362,7 @@
   <span class="md-ellipsis">
     
   
-  Migrating to Structax v0.7.0
+  Migration
 
     
   </span>
@@ -2271,6 +2370,96 @@
   
 
       </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration/v0.8.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  v0.8.0
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration/v0.7.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  v0.7.0
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration/v0.6.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  v0.6.0
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
     </li>
   
 
@@ -2292,6 +2481,10 @@
   
     
     
+      
+        
+      
+        
       
         
       
@@ -2406,6 +2599,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../../concepts/numerical-accuracy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Numerical accuracy
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../concepts/lean-proofs/" class="md-nav__link">
         
   
@@ -2414,6 +2634,33 @@
     
   
   Lean proofs
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/lean-verification/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Lean verification internals
 
     
   </span>
@@ -3474,6 +3721,8 @@
       
         
       
+        
+      
     
     
     
@@ -4276,7 +4525,8 @@ against <code>K</code> as written.</p>
 depend on the sparsity pattern alone.
 <a href="../../reference/structures/"><code>stx.sparsity.sparse_factor_closure</code></a> runs that analysis
 once. Each call to <code>closure.factor</code> then factors new numbers on the same pattern and
-keeps none of the earlier ones.</p>
+keeps none of the earlier ones. For a likelihood fit through one closure, see
+<a href="../updating-factors/#one-sparse-analysis-for-many-matrices">one sparse analysis for many matrices</a>.</p>
 <p>The matrix here is <span class="arithmatex">\(sI + L\)</span> for the Laplacian <span class="arithmatex">\(L\)</span> of a path with <span class="arithmatex">\(n\)</span> nodes and three
 shifts <span class="arithmatex">\(s &gt; 0\)</span>. It is strictly diagonally dominant with a positive diagonal, so it is
 positive definite for every shift:</p>

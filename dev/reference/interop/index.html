@@ -314,6 +314,8 @@
       
         
       
+        
+      
     
     
     
@@ -337,6 +339,10 @@
   
     
       
+      
+        
+      
+        
       
         
       
@@ -1644,6 +1650,8 @@
       
         
       
+        
+      
     
     
     
@@ -1857,6 +1865,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../../guide/updating-factors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Updating a factor
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../guide/curvature/" class="md-nav__link">
         
   
@@ -1991,6 +2026,67 @@
   
   
   
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_13" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_13" id="__nav_4_13_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Migration
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_13_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_4_13">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Migration
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
     <li class="md-nav__item">
       <a href="../../guide/migration/" class="md-nav__link">
         
@@ -1999,7 +2095,7 @@
   <span class="md-ellipsis">
     
   
-  Migrating to Structax v0.7.0
+  Migration
 
     
   </span>
@@ -2007,6 +2103,96 @@
   
 
       </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/migration/v0.8.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  v0.8.0
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/migration/v0.7.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  v0.7.0
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/migration/v0.6.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  v0.6.0
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
     </li>
   
 
@@ -2028,6 +2214,10 @@
   
     
     
+      
+        
+      
+        
       
         
       
@@ -2142,6 +2332,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../../concepts/numerical-accuracy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Numerical accuracy
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../concepts/lean-proofs/" class="md-nav__link">
         
   
@@ -2150,6 +2367,33 @@
     
   
   Lean proofs
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/lean-verification/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Lean verification internals
 
     
   </span>
@@ -7891,7 +8135,7 @@ on the inputs and returned values.</p>
 <p>Budgets derive evidence for composite matrices from that of their parts, and enclose the
 errors of a returned solution. They evaluate theorems of the Lean library in exact
 arithmetic without running Lean or checking a program. See
-<a href="../../concepts/lean-proofs/#evidence-for-composite-matrices">evidence for composite matrices</a>.
+<a href="../../concepts/lean-verification/#evidence-for-composite-matrices">evidence for composite matrices</a>.
 <code>check</code> evaluates the same rules for a tensor contraction and a structured solve of it,
 and <code>run.bounds</code> then holds an <code>Enclosure</code> or a <code>SolveErrors</code> for each column.</p>
 <table>
@@ -7922,7 +8166,7 @@ and <code>run.bounds</code> then holds an <code>Enclosure</code> or a <code>Solv
 </table>
 <p>Dyadic certificates check bounds in integer arithmetic on the bits of stored arrays. Lean
 proves the checks sound, and its kernel can evaluate a small instance again. See
-<a href="../../concepts/lean-proofs/#checks-on-the-stored-bits">checks on the stored bits</a>.</p>
+<a href="../../concepts/lean-verification/#checks-on-the-stored-bits">checks on the stored bits</a>.</p>
 <table>
 <thead>
 <tr>
