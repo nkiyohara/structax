@@ -48,9 +48,9 @@ def reference(project: Path) -> Path:
     )
     (project / "Structax/IR").mkdir()
     for module in ("Kernel", "Woodbury", "LogDet", "Joint"):
-        path = f"Structax/IR/{module}.lean"
-        (project / path).write_bytes(
-            subprocess.check_output(["git", "show", f"{UPDATE_REFERENCE}:lean/{path}"])
+        name = f"Structax/IR/{module}.lean"
+        (project / name).write_bytes(
+            subprocess.check_output(["git", "show", f"{UPDATE_REFERENCE}:lean/{name}"])
         )
     with (project / "lakefile.toml").open("a") as file:
         file.write(f'\n[[lean_lib]]\nname = "{MODULE}"\n')
@@ -112,12 +112,13 @@ def compare(export: Path, source: str, rejection: str | None = None) -> None:
 
 
 def reverse_factors(source: str) -> str:
-    """Change both the specified product and its two SSA applications."""
+    """Reverse the query and both SSA applications, swapping inputs in the consumer."""
     for original, reversed_order in (
         (
             "(.mul (.input (reg inputs 0)) (.input (reg inputs 1)))",
             "(.mul (.input (reg inputs 1)) (.input (reg inputs 0)))",
         ),
+        ("0) 0) x) B) A", "0) 0) x) A) B"),
         ("p0.bind (.mul (reg _ 1) (reg _ 2))", "p0.bind (.mul (reg _ 0) (reg _ 2))"),
         ("p1.bind (.mul (reg _ 1) (reg _ 0))", "p1.bind (.mul (reg _ 2) (reg _ 0))"),
     ):
@@ -171,7 +172,7 @@ def main() -> None:
         compare(
             export,
             source.replace("theorem symbolic_action ", "theorem symbolic_action (_extra : True) "),
-            "Challenge and solution theorem statement do not match: 'symbolic_action'",
+            "Challenge and solution theorem statement do not match: 'Typed.symbolic_action'",
         )
         # Code 1 and code 2 both fail the success equivalence. The definition
         # itself must remain fixed, even though the same Lean proof still works.
@@ -186,10 +187,10 @@ def main() -> None:
                 "theorem symbolic_action ",
                 "axiom illicit : ∀ p : Prop, p\ntheorem symbolic_action ",
             ).replace(
-                "plan_equality_obligation_1 A x := rfl",
-                "plan_equality_obligation_1 A x := illicit _",
+                "(checked ρ (fun _ _ => true)).2.2.1",
+                "illicit _",
             ),
-            "Illegal axiom detected: 'illicit'",
+            "Illegal axiom detected: 'Typed.illicit'",
         )
         # Reversing the two distinct factors in *both* languages still gives a
         # valid proof of a different query. The independent reference catches it.
