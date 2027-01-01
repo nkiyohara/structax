@@ -12,7 +12,7 @@
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.6/examples/poisson/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.7/examples/poisson/">
       
       
       
@@ -293,6 +293,8 @@
   
     
       
+      
+        
       
         
       
@@ -1788,6 +1790,8 @@
       
         
       
+        
+      
     
     
     
@@ -2082,6 +2086,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../../guide/benchmarks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Benchmarks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../guide/extending/" class="md-nav__link">
         
   
@@ -2116,7 +2147,7 @@
   <span class="md-ellipsis">
     
   
-  Migrating to Structax v0.6.0
+  Migrating to Structax v0.7.0
 
     
   </span>
@@ -2411,6 +2442,8 @@
       
         
       
+        
+      
     
     
     
@@ -2470,6 +2503,33 @@
     
   
   Planning and execution
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/certification/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Numerical certification
 
     
   </span>
@@ -3508,8 +3568,9 @@ still possible, but only after forming the <span class="arithmatex">\(n \times n
 <a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a>  options  stx.solve(K, y, method=stx.methods.Auto())
 <a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a>           limits=stx.Limits(max_dense_entries=3969)
 <a id="__codelineno-12-6" name="__codelineno-12-6" href="#__codelineno-12-6"></a>           limits=stx.Limits(max_dense_entries=15752961)
-<a id="__codelineno-12-7" name="__codelineno-12-7" href="#__codelineno-12-7"></a>           stx.solve(K, y, method=stx.methods.CG()) (also BiCGSTAB, Chebyshev, FlexibleCG, FlexibleGMRES, BlockCG, BlockGMRES, MINRES, GMRES)
-<a id="__codelineno-12-8" name="__codelineno-12-8" href="#__codelineno-12-8"></a>status with Limits(max_dense_entries=k * k): OK
+<a id="__codelineno-12-7" name="__codelineno-12-7" href="#__codelineno-12-7"></a>           stx.solve(K, y, method=stx.methods.CG()) (also BiCGSTAB, Chebyshev, FlexibleCG, FlexibleGMRES, MINRES, GMRES)
+<a id="__codelineno-12-8" name="__codelineno-12-8" href="#__codelineno-12-8"></a>  note     Remedy search truncated after 10 trials.
+<a id="__codelineno-12-9" name="__codelineno-12-9" href="#__codelineno-12-9"></a>status with Limits(max_dense_entries=k * k): OK
 </code></pre></div>
 <p>With room to form one <span class="arithmatex">\(k \times k\)</span> factor (<code>Limits(max_dense_entries=k * k)</code>), the
 planner forms <span class="arithmatex">\(T\)</span> once, takes its symmetric eigendecomposition <span class="arithmatex">\(T = V \Lambda V^\top\)</span>

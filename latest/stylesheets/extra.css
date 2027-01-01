@@ -99,3 +99,18 @@
   content: "↓";
   margin-right: 0.4em;
 }
+
+/* Home page examples: three equal columns of linked figures with a caption below. */
+.md-typeset table.showcase {
+  width: 100%;
+  table-layout: fixed;
+  border-spacing: 0.6rem;
+}
+.md-typeset table.showcase td {
+  text-align: center;
+  vertical-align: top;
+}
+.md-typeset table.showcase img {
+  width: 100%;
+  margin-bottom: 0.3rem;
+}

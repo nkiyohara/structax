@@ -12,7 +12,7 @@
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.6/examples/gp-hyperparameters/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.7/examples/gp-hyperparameters/">
       
       
       
@@ -293,6 +293,8 @@
   
     
       
+      
+        
       
         
       
@@ -1788,6 +1790,8 @@
       
         
       
+        
+      
     
     
     
@@ -2082,6 +2086,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../../guide/benchmarks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Benchmarks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../guide/extending/" class="md-nav__link">
         
   
@@ -2116,7 +2147,7 @@
   <span class="md-ellipsis">
     
   
-  Migrating to Structax v0.6.0
+  Migrating to Structax v0.7.0
 
     
   </span>
@@ -2411,6 +2442,8 @@
       
         
       
+        
+      
     
     
     
@@ -2470,6 +2503,33 @@
     
   
   Planning and execution
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/certification/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Numerical certification
 
     
   </span>
@@ -3327,9 +3387,9 @@ operations.</p>
 <a id="__codelineno-3-22" name="__codelineno-3-22" href="#__codelineno-3-22"></a>        logabsdet_leaf  (intermediate of Phi)
 <a id="__codelineno-3-23" name="__codelineno-3-23" href="#__codelineno-3-23"></a>stage         |    flops | stored entries | depth
 <a id="__codelineno-3-24" name="__codelineno-3-24" href="#__codelineno-3-24"></a>factor        | 41067863 |          24581 |    10
-<a id="__codelineno-3-25" name="__codelineno-3-25" href="#__codelineno-3-25"></a>solve(Phi, y) |  1321252 |          39226 |    27
-<a id="__codelineno-3-26" name="__codelineno-3-26" href="#__codelineno-3-26"></a>logdet(Phi)   |      337 |            214 |    22
-<a id="__codelineno-3-27" name="__codelineno-3-27" href="#__codelineno-3-27"></a>checks        |  1586513 |         238410 |   101
+<a id="__codelineno-3-25" name="__codelineno-3-25" href="#__codelineno-3-25"></a>solve(Phi, y) |  1321252 |          39225 |    27
+<a id="__codelineno-3-26" name="__codelineno-3-26" href="#__codelineno-3-26"></a>logdet(Phi)   |      337 |            215 |    22
+<a id="__codelineno-3-27" name="__codelineno-3-27" href="#__codelineno-3-27"></a>checks        |  1386480 |          58362 |    44
 </code></pre></div>
 <p>Read it from the top. <code>woodbury</code> answers the solve and <code>logdet_lowrank_update</code> the
 log determinant, and both use one Cholesky factorization of the <span class="arithmatex">\(64 \times 64\)</span>

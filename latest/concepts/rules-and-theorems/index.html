@@ -12,7 +12,7 @@
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.6/concepts/rules-and-theorems/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.7/concepts/rules-and-theorems/">
       
       
       
@@ -291,6 +291,8 @@
   
     
       
+      
+        
       
         
       
@@ -1642,6 +1644,8 @@
       
         
       
+        
+      
     
     
     
@@ -1936,6 +1940,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../../guide/benchmarks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Benchmarks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../guide/extending/" class="md-nav__link">
         
   
@@ -1970,7 +2001,7 @@
   <span class="md-ellipsis">
     
   
-  Migrating to Structax v0.6.0
+  Migrating to Structax v0.7.0
 
     
   </span>
@@ -3494,6 +3525,8 @@
       
         
       
+        
+      
     
     
     
@@ -3553,6 +3586,33 @@
     
   
   Planning and execution
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/certification/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Numerical certification
 
     
   </span>
@@ -5367,7 +5427,7 @@
 <p>Structax has 1072 default rules. The 7 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
 Lean 4 theorems. Of these, 1057 cite one of the
-843 theorems in the Structax library under <code>lean/</code>, and 8 cite
+868 theorems in the Structax library under <code>lean/</code>, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no <code>sorry</code> and
 no new axioms. See
@@ -5523,7 +5583,7 @@ no new axioms. See
 </tr>
 <tr>
 <td><code>Structax.ErrorBounds</code></td>
-<td>89</td>
+<td>99</td>
 </tr>
 <tr>
 <td><code>Structax.Estimators</code></td>
@@ -5555,7 +5615,7 @@ no new axioms. See
 </tr>
 <tr>
 <td><code>Structax.IR</code></td>
-<td>29</td>
+<td>44</td>
 </tr>
 <tr>
 <td><code>Structax.InverseCancellation</code></td>
@@ -9243,7 +9303,7 @@ no new axioms. See
 <td><code>network_apply_pullback</code></td>
 <td>pullback</td>
 <td>Join the output cotangent and conjugated right-hand side over the RHS columns.</td>
-<td><code>Structax.Derivatives.apply</code></td>
+<td><code>Structax.Derivatives.apply_pullback</code></td>
 </tr>
 <tr>
 <td><code>network_dense_entries_pullback</code></td>
@@ -10194,7 +10254,7 @@ no new axioms. See
 <td><code>chebyshev_pullback</code></td>
 <td>pullback</td>
 <td>Transpose the variation of the fixed Chebyshev polynomial action.</td>
-<td><code>Structax.SpectralExtra.chebyshev</code></td>
+<td><code>Structax.Derivatives.apply_pullback</code></td>
 </tr>
 <tr>
 <td><code>read_chebyshev</code></td>
@@ -10212,7 +10272,7 @@ no new axioms. See
 <td><code>chebyshev_tangent</code></td>
 <td>tangent</td>
 <td>Differentiate the fixed Chebyshev polynomial action.</td>
-<td><code>Structax.SpectralExtra.chebyshev</code></td>
+<td><code>Structax.Derivatives.apply_variation</code></td>
 </tr>
 </tbody>
 </table>
@@ -13480,7 +13540,7 @@ no new axioms. See
 <td><code>adi_pullback</code></td>
 <td>pullback</td>
 <td>Solve the adjoint equation using conjugated shifts.</td>
-<td><code>Structax.Derivatives.apply</code></td>
+<td><code>Structax.Derivatives.apply_pullback</code></td>
 </tr>
 <tr>
 <td><code>solve_adi</code></td>

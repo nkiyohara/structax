@@ -12,7 +12,7 @@
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.6/examples/second-order-training/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.7/examples/second-order-training/">
       
       
       
@@ -293,6 +293,8 @@
   
     
       
+      
+        
       
         
       
@@ -1788,6 +1790,8 @@
       
         
       
+        
+      
     
     
     
@@ -2082,6 +2086,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../../guide/benchmarks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Benchmarks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../guide/extending/" class="md-nav__link">
         
   
@@ -2116,7 +2147,7 @@
   <span class="md-ellipsis">
     
   
-  Migrating to Structax v0.6.0
+  Migrating to Structax v0.7.0
 
     
   </span>
@@ -2411,6 +2442,8 @@
       
         
       
+        
+      
     
     
     
@@ -2470,6 +2503,33 @@
     
   
   Planning and execution
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/certification/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Numerical certification
 
     
   </span>
@@ -3303,7 +3363,8 @@ and lists what would work. A tiny stand-in shows it:</p>
 <a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>  options  stx.solve(H, y, method=stx.methods.Auto())
 <a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>           limits=stx.Limits(max_dense_entries=64)
 <a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>           limits=stx.Limits(max_dense_entries=16384)
-<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>           stx.solve(H, y, method=stx.methods.CG()) (also BiCGSTAB, Chebyshev, FlexibleCG, FlexibleGMRES, BlockCG, BlockGMRES, MINRES, GMRES)
+<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>           stx.solve(H, y, method=stx.methods.CG()) (also BiCGSTAB, Chebyshev, FlexibleCG, FlexibleGMRES, MINRES, GMRES)
+<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a>  note     Remedy search truncated after 10 trials.
 </code></pre></div>
 <p><code>curvature.gauss_newton(J, damping=1.0)</code> is the operator <span class="arithmatex">\(J^{\mathsf T} J + \lambda I\)</span>
 with the damping written by you; Structax never adds any of its own. <code>jacobian</code>

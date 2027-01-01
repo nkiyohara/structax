@@ -12,7 +12,7 @@
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.6/examples/lyapunov/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.7/examples/lyapunov/">
       
       
       
@@ -293,6 +293,8 @@
   
     
       
+      
+        
       
         
       
@@ -1794,6 +1796,8 @@
       
         
       
+        
+      
     
     
     
@@ -2088,6 +2092,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../../guide/benchmarks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Benchmarks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../guide/extending/" class="md-nav__link">
         
   
@@ -2122,7 +2153,7 @@
   <span class="md-ellipsis">
     
   
-  Migrating to Structax v0.6.0
+  Migrating to Structax v0.7.0
 
     
   </span>
@@ -2417,6 +2448,8 @@
       
         
       
+        
+      
     
     
     
@@ -2476,6 +2509,33 @@
     
   
   Planning and execution
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/certification/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Numerical certification
 
     
   </span>
@@ -3319,7 +3379,7 @@ entries.</p>
 <a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>stage       |     flops | stored entries | depth
 <a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>factor      | 120000000 |         240001 |     1
 <a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>solve(K, y) |  56604001 |         681603 |    11
-<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>checks      |  17120032 |         920052 |    62
+<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>checks      |  16360011 |         240016 |    18
 </code></pre></div>
 <p>The planner recognized the Kronecker sum as a Sylvester operator,
 computed one real Schur form <span class="arithmatex">\(A = UTU^\top\)</span> (shared by both terms), and solved the

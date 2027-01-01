@@ -12,7 +12,7 @@
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.6/reference/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.7/reference/">
       
       
       
@@ -291,6 +291,8 @@
   
     
       
+      
+        
       
         
       
@@ -1642,6 +1644,8 @@
       
         
       
+        
+      
     
     
     
@@ -1936,6 +1940,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../guide/benchmarks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Benchmarks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../guide/extending/" class="md-nav__link">
         
   
@@ -1970,7 +2001,7 @@
   <span class="md-ellipsis">
     
   
-  Migrating to Structax v0.6.0
+  Migrating to Structax v0.7.0
 
     
   </span>
@@ -2270,6 +2301,8 @@
       
         
       
+        
+      
     
     
     
@@ -2332,6 +2365,33 @@
     
   
   Planning and execution
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./certification/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Numerical certification
 
     
   </span>
@@ -3002,11 +3062,6 @@
 
 
 <h1 id="api-reference">API reference<a class="headerlink" href="#api-reference" title="Permanent link">&para;</a></h1>
-<p>Structax exports 86 names at the root, including 19 lazy namespaces. Use
-<code>stx.diag</code> and <code>stx.solve</code> directly. Choose a solver with <code>stx.methods.CG()</code>
-or a matrix function with <code>stx.linalg.sqrtm</code>. See the
-<a href="../guide/migration/">v0.6 migration table and freeze boundary</a> for the
-complete list of moves.</p>
 <p>A typical program builds an operator that keeps its structure, states queries about
 it and answers them together with <code>stx.compute</code>. Queries answered together share the
 factorizations they have in common.</p>
@@ -3028,13 +3083,19 @@ factorizations they have in common.</p>
 <a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a><span class="n">n</span><span class="p">,</span> <span class="n">r</span> <span class="o">=</span> <span class="mi">100_000</span><span class="p">,</span> <span class="mi">20</span>
 <a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a><span class="n">d</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">linspace</span><span class="p">(</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">,</span> <span class="n">n</span><span class="p">)</span>
 <a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a><span class="n">U</span> <span class="o">=</span> <span class="n">jax</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">normal</span><span class="p">(</span><span class="n">jax</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">key</span><span class="p">(</span><span class="mi">0</span><span class="p">),</span> <span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">r</span><span class="p">))</span> <span class="o">/</span> <span class="n">jnp</span><span class="o">.</span><span class="n">sqrt</span><span class="p">(</span><span class="n">r</span><span class="p">)</span>
-<a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a><span class="n">alpha</span><span class="p">,</span> <span class="n">logdet</span><span class="p">,</span> <span class="n">variance</span> <span class="o">=</span> <span class="n">gp</span><span class="p">(</span><span class="n">d</span><span class="p">,</span> <span class="n">U</span><span class="p">,</span> <span class="n">jnp</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="n">n</span><span class="p">))</span>
-<a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a><span class="nb">print</span><span class="p">(</span><span class="n">alpha</span><span class="o">.</span><span class="n">shape</span><span class="p">,</span> <span class="n">variance</span><span class="o">.</span><span class="n">shape</span><span class="p">)</span>
+<a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a><span class="n">alpha</span><span class="p">,</span> <span class="n">logdet</span><span class="p">,</span> <span class="n">precision_diag</span> <span class="o">=</span> <span class="n">gp</span><span class="p">(</span><span class="n">d</span><span class="p">,</span> <span class="n">U</span><span class="p">,</span> <span class="n">jnp</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="n">n</span><span class="p">))</span>
+<a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a><span class="nb">print</span><span class="p">(</span><span class="n">alpha</span><span class="o">.</span><span class="n">shape</span><span class="p">,</span> <span class="n">precision_diag</span><span class="o">.</span><span class="n">shape</span><span class="p">)</span>
 </code></pre></div>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>(100000,) (100000,)
 </code></pre></div>
 <p>The three answers share one 20 × 20 Cholesky factor. The dense <code>K</code> would hold 10¹⁰
 entries, 80 GB in float64, and the plan does not form it.</p>
+<p>Structax exports 89 names at the root, including 19 lazy namespaces. Use
+<code>stx.diag</code> and <code>stx.solve</code> directly. Choose a solver with <code>stx.methods.CG()</code>
+or a matrix function with <code>stx.linalg.sqrtm</code>. See the
+<a href="../guide/migration/">v0.7.0 migration guide</a>, the
+<a href="../guide/migration/#migration-table">v0.6.0 migration table</a> and the
+<a href="../guide/migration/#public-api-before-10">pre-1.0 API policy</a>.</p>
 <h2 id="core">Core<a class="headerlink" href="#core" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -3047,6 +3108,10 @@ entries, 80 GB in float64, and the plan does not form it.</p>
 <tr>
 <td><a href="planning/">Planning and execution</a></td>
 <td><code>compute</code>, <code>results</code>, <code>plan</code>, <code>factor</code>, <code>explain</code>, <code>cost</code>; <code>Result</code>, <code>Status</code>, <code>Limits</code>, errors, rules and persistence. Namespaces <code>stx.api</code>, <code>stx.rules</code>, <code>stx.serialization</code>.</td>
+</tr>
+<tr>
+<td><a href="certification/">Numerical certification</a></td>
+<td>Check a concrete solve or action using <code>certify</code>, <code>Certification</code> and <code>CertificationLevel</code>.</td>
 </tr>
 <tr>
 <td><a href="operators/">Operators</a></td>

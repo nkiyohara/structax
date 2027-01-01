@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 360" width="760" height="360" role="img" font-family="system-ui, -apple-system, Segoe UI, sans-serif" aria-label="Entropic transport between two densities on a 32 × 32 grid">
+<style>
+  .surface { fill: #ffffff; stroke: #e3e3e3; }
+  .title { fill: #191919; font-weight: 600; font-size: 15px; }
+  .subtitle, .tick { fill: #666666; font-size: 12px; }
+  .axis-label { fill: #666666; font-size: 12px; }
+  .legend { fill: #191919; font-size: 12px; }
+  .legend-box { fill: #ffffff; fill-opacity: 0.85; stroke: #e3e3e3; }
+  .grid { stroke: #ececec; stroke-width: 1; }
+  .frame { stroke: #c4c4c4; stroke-width: 1; fill: none; }
+  .ref { stroke: #666666; stroke-width: 1; stroke-dasharray: 4 3; fill: none; }
+  .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .thin { stroke-width: 1.2; }
+  .dashed { stroke-dasharray: 6 4; }
+  .band { stroke: none; fill-opacity: 0.18; }
+  .dot { stroke: #ffffff; stroke-width: 1.5; }
+  .s-blue { stroke: #257de0; } .f-blue { fill: #257de0; }
+  .s-orange { stroke: #f47230; } .f-orange { fill: #f47230; }
+  .s-green { stroke: #0f9d58; } .f-green { fill: #0f9d58; }
+  .s-violet { stroke: #7c3aed; } .f-violet { fill: #7c3aed; }
+  .s-fg { stroke: #191919; } .f-fg { fill: #191919; }
+  .s-muted { stroke: #666666; } .f-muted { fill: #666666; }
+</style>
+<rect class="surface" x="0.5" y="0.5" width="759" height="359" rx="8"/>
+<text class="title" x="24" y="32">Entropic transport between two densities on a 32 × 32 grid</text>
+<text class="subtitle" x="24" y="52">Kronecker Gibbs kernel, never formed; marginal tolerance 1e-12</text>
+<line class="grid" x1="72.0" x2="367.0" y1="308.0" y2="308.0"/>
+<text class="tick" x="64.0" y="312.0" text-anchor="end">10</text>
+<line class="grid" x1="72.0" x2="367.0" y1="194.0" y2="194.0"/>
+<text class="tick" x="64.0" y="198.0" text-anchor="end">10²</text>
+<line class="grid" x1="72.0" x2="367.0" y1="80.0" y2="80.0"/>
+<text class="tick" x="64.0" y="84.0" text-anchor="end">10³</text>
+<line class="grid" x1="72.0" x2="72.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="72.0" y="326.0" text-anchor="middle">10⁻³</text>
+<line class="grid" x1="219.5" x2="219.5" y1="80.0" y2="308.0"/>
+<text class="tick" x="219.5" y="326.0" text-anchor="middle">10⁻²</text>
+<line class="grid" x1="367.0" x2="367.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="367.0" y="326.0" text-anchor="middle">10⁻¹</text>
+<rect class="frame" x="72.0" y="80.0" width="295.0" height="228.0"/>
+<text class="axis-label" x="219.5" y="346.0" text-anchor="middle">regularization ε</text>
+<text class="axis-label" x="22.0" y="194.0" text-anchor="middle" transform="rotate(-90 22.0 194.0)">Sinkhorn iterations</text>
+<clipPath id="ot-sinkhorn-epsilon-clip-0"><rect x="72.0" y="80.0" width="295.0" height="228.0"/></clipPath>
+<g clip-path="url(#ot-sinkhorn-epsilon-clip-0)">
+<polyline class="line s-blue" points="367.0,308.0 341.2,295.0 315.5,281.7 289.7,264.7 263.9,247.4 238.1,228.3 212.4,208.9 186.6,189.3 160.8,169.5"/>
+<circle class="dot f-blue" cx="367.0" cy="308.0" r="3.5"/>
+<circle class="dot f-blue" cx="341.2" cy="295.0" r="3.5"/>
+<circle class="dot f-blue" cx="315.5" cy="281.7" r="3.5"/>
+<circle class="dot f-blue" cx="289.7" cy="264.7" r="3.5"/>
+<circle class="dot f-blue" cx="263.9" cy="247.4" r="3.5"/>
+<circle class="dot f-blue" cx="238.1" cy="228.3" r="3.5"/>
+<circle class="dot f-blue" cx="212.4" cy="208.9" r="3.5"/>
+<circle class="dot f-blue" cx="186.6" cy="189.3" r="3.5"/>
+<circle class="dot f-blue" cx="160.8" cy="169.5" r="3.5"/>
+</g>
+<rect class="legend-box" x="156.0" y="86.0" width="205.0" height="25.0" rx="4"/>
+<text class="legend" x="190.0" y="102.0">iterations to tolerance</text>
+<line class="line s-blue" x1="164.0" x2="182.0" y1="98.0" y2="98.0"/>
+<line class="grid" x1="445.0" x2="740.0" y1="308.0" y2="308.0"/>
+<text class="tick" x="437.0" y="312.0" text-anchor="end">10⁻³</text>
+<line class="grid" x1="445.0" x2="740.0" y1="194.0" y2="194.0"/>
+<text class="tick" x="437.0" y="198.0" text-anchor="end">10⁻²</text>
+<line class="grid" x1="445.0" x2="740.0" y1="80.0" y2="80.0"/>
+<text class="tick" x="437.0" y="84.0" text-anchor="end">10⁻¹</text>
+<line class="grid" x1="445.0" x2="445.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="445.0" y="326.0" text-anchor="middle">10⁻³</text>
+<line class="grid" x1="592.5" x2="592.5" y1="80.0" y2="308.0"/>
+<text class="tick" x="592.5" y="326.0" text-anchor="middle">10⁻²</text>
+<line class="grid" x1="740.0" x2="740.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="740.0" y="326.0" text-anchor="middle">10⁻¹</text>
+<rect class="frame" x="445.0" y="80.0" width="295.0" height="228.0"/>
+<text class="axis-label" x="592.5" y="346.0" text-anchor="middle">regularization ε</text>
+<text class="axis-label" x="395.0" y="194.0" text-anchor="middle" transform="rotate(-90 395.0 194.0)">⟨P, C⟩ − Bures–Wasserstein W₂²</text>
+<clipPath id="ot-sinkhorn-epsilon-clip-1"><rect x="445.0" y="80.0" width="295.0" height="228.0"/></clipPath>
+<g clip-path="url(#ot-sinkhorn-epsilon-clip-1)">
+<polyline class="line s-blue" points="740.0,139.2 714.2,144.4 688.5,151.9 662.7,162.0 636.9,174.7 611.1,189.6 585.4,206.1 559.6,223.8 533.8,242.2"/>
+<circle class="dot f-blue" cx="740.0" cy="139.2" r="3.5"/>
+<circle class="dot f-blue" cx="714.2" cy="144.4" r="3.5"/>
+<circle class="dot f-blue" cx="688.5" cy="151.9" r="3.5"/>
+<circle class="dot f-blue" cx="662.7" cy="162.0" r="3.5"/>
+<circle class="dot f-blue" cx="636.9" cy="174.7" r="3.5"/>
+<circle class="dot f-blue" cx="611.1" cy="189.6" r="3.5"/>
+<circle class="dot f-blue" cx="585.4" cy="206.1" r="3.5"/>
+<circle class="dot f-blue" cx="559.6" cy="223.8" r="3.5"/>
+<circle class="dot f-blue" cx="533.8" cy="242.2" r="3.5"/>
+<polyline class="line s-muted dashed" points="740.0,80.0 714.2,99.9 688.5,119.8 662.7,139.8 636.9,159.7 611.1,179.6 585.4,199.5 559.6,219.4 533.8,239.4"/>
+</g>
+<rect class="legend-box" x="451.0" y="86.0" width="191.0" height="42.0" rx="4"/>
+<text class="legend" x="485.0" y="102.0">excess transport cost</text>
+<line class="line s-blue" x1="459.0" x2="477.0" y1="98.0" y2="98.0"/>
+<text class="legend" x="485.0" y="119.0">ε</text>
+<line class="line s-muted" x1="459.0" x2="477.0" y1="115.0" y2="115.0"/>
+</svg>
