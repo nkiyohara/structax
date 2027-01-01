@@ -4318,8 +4318,15 @@ solves and generalized Schur pencils therefore do not run on a GPU; place them o
 CPU as described in <a href="#devices">devices</a>. Cholesky
 factorizations, Hermitian eigensolvers, Krylov iterations, sketches, transforms,
 sparse factorizations, parallel scans, sampling and derivatives run on the GPU.</p>
-<p><a href="../benchmarks/">Benchmarks</a> gives timings for five workloads on an RTX 3090 and for a
-structured solve on one CPU core, with the commands to reproduce them.</p>
+<p>The <a href="../benchmarks/#rtx-3090-benchmarks">RTX 3090 benchmarks</a> cover five workloads
+at commit <code>3c1d0ff6</code> with JAX 0.12.1 and CUDA 12. For example, the 16,384-step filter
+took 12.225 ms with default checks under <code>jax.jit</code>, compared with 507.575 ms for a
+sequential scan and 3.870 ms for a hand-written parallel scan without checks.
+All three return means, covariances and the marginal log-likelihood.</p>
+<p>The CUDA results for PyTorch use legacy 2.14.1+cu126. Driver 535.183.01 reports
+CUDA 12.2, so compiled PyTorch &gt;= 2.15 GPU benchmarks are deferred to v0.9 on a
+CUDA 13.2 host. See <a href="../benchmarks/#pytorch-inductor-on-cpu">PyTorch Inductor on CPU</a>
+for timings on supported versions.</p>
 <h2 id="lean">Lean<a class="headerlink" href="#lean" title="Permanent link">&para;</a></h2>
 <p><code>structax.interop.lean</code> relates plans to Lean 4 theorems. It needs no extra package,
 and ordinary planning and execution do not use it. It provides two kinds of
