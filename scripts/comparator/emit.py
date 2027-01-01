@@ -21,7 +21,6 @@ def source() -> str:
         dense = stx.apply(stx.dense(np.eye(2)) @ stx.dense(np.eye(2)), np.ones(2))
         symbolic = stx.apply(stx.dense(np.eye(20)), np.ones(20))
         actions = stx.plan((dense, symbolic))
-        proof = lean.prove(actions, lean_root=ROOT)
         typed = lean.check(actions, lean_root=ROOT, require="exact")
         base = stx.diag(np.arange(1.0, 9.0))
         u = stx.dense(np.arange(16.0).reshape(8, 2))
@@ -42,21 +41,26 @@ def source() -> str:
 
         lu_pair = pair(full)
         gram_pair = pair(gram)
-    (gap,) = proof.gaps
-    if gap.declaration != "plan_equality_obligation_1":
-        raise ValueError(f"Expected a symbolic action, got {gap!r}")
-    # A witness in this challenge does not promote a gap in the library.
-    witness = """
-theorem symbolic_action (A : Matrix (Fin 20) (Fin 20) ℝ) (x : Fin 20 → ℝ) :
-    plan_equality_obligation_1 A x := rfl
+    # Project each raw register equality from the same checked two-output program.
+    projections = """
+theorem composed_action {K : Type} [RCLike K] (A B : Matrix (Fin 2) (Fin 2) K)
+    (x : Matrix (Fin 2) (Fin 1) K) : A * (B * x) = A * B * x := by
+  let ρ : Env (Val K) inputs :=
+    Env.bind (Env.bind (Env.bind (Env.bind (Env.bind (fun r => nomatch r) 0) 0) x) B) A
+  exact (checked ρ (fun _ _ => true)).1
+
+theorem symbolic_action {K : Type} [RCLike K] (ρ : Env (Val K) inputs) :
+    let M : Matrix (Fin 20) (Fin 20) K := ρ (reg inputs 3)
+    let y : Matrix (Fin 20) (Fin 1) K := ρ (reg inputs 4)
+    program.run ρ (reg scope 0) = M * y :=
+  (checked ρ (fun _ _ => true)).2.2.1
 """
     return (
         "import Structax\n"
         + checked.source
-        + proof.source.removeprefix("import Structax\n")
-        + witness
         + "\nnamespace Typed\n"
         + typed.source.removeprefix("import Structax.IR\nimport Lean\n")
+        + projections
         + "\nend Typed\n"
         + "\nnamespace Update\n"
         + woodbury.source.removeprefix("import Structax.IR.Woodbury\nimport Lean\n")

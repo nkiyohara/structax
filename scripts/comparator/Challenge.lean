@@ -4,9 +4,8 @@ import Structax.IR
 import Structax.IR.Joint
 
 /-!
-These are the statements and definitions of four example outputs at d950540.
-The two diagonal outputs share a slot. The two matrix actions exercise the
-coordinate and symbolic interpretations. The proofs here are witnesses only.
+The diagonal outputs share a slot. The two dense actions have distinct inputs.
+The proofs here are witnesses only.
 -/
 
 namespace Output0
@@ -85,34 +84,7 @@ theorem bounded : Bounds query program status := bounds_of_product checked
 
 end Output1
 
-open scoped Matrix
-
--- The query multiplies two matrices first. The chosen SSA applies them in turn.
-theorem plan_certificate_0 {𝕜 : Type} [RCLike 𝕜]
-    (x0 : Fin 2 → Fin 2 → ℝ) (x1 : Fin 2 → Fin 2 → ℝ) (x2 : Fin 2 → ℝ) :
-    (![
-      ((x0 0 0 : 𝕜) * (x1 0 0 : 𝕜) + (x0 0 1 : 𝕜) * (x1 1 0 : 𝕜)) * (x2 0 : 𝕜) +
-      ((x0 0 0 : 𝕜) * (x1 0 1 : 𝕜) + (x0 0 1 : 𝕜) * (x1 1 1 : 𝕜)) * (x2 1 : 𝕜),
-      ((x0 1 0 : 𝕜) * (x1 0 0 : 𝕜) + (x0 1 1 : 𝕜) * (x1 1 0 : 𝕜)) * (x2 0 : 𝕜) +
-      ((x0 1 0 : 𝕜) * (x1 0 1 : 𝕜) + (x0 1 1 : 𝕜) * (x1 1 1 : 𝕜)) * (x2 1 : 𝕜)]
-      : Fin 2 → 𝕜) =
-    (![
-      (x0 0 0 : 𝕜) * ((x1 0 0 : 𝕜) * (x2 0 : 𝕜) + (x1 0 1 : 𝕜) * (x2 1 : 𝕜)) +
-      (x0 0 1 : 𝕜) * ((x1 1 0 : 𝕜) * (x2 0 : 𝕜) + (x1 1 1 : 𝕜) * (x2 1 : 𝕜)),
-      (x0 1 0 : 𝕜) * ((x1 0 0 : 𝕜) * (x2 0 : 𝕜) + (x1 0 1 : 𝕜) * (x2 1 : 𝕜)) +
-      (x0 1 1 : 𝕜) * ((x1 1 0 : 𝕜) * (x2 0 : 𝕜) + (x1 1 1 : 𝕜) * (x2 1 : 𝕜))]
-      : Fin 2 → 𝕜) := by
-  funext i
-  fin_cases i <;> simp <;> ring
-
-def plan_equality_obligation_1 (x0 : Matrix (Fin 20) (Fin 20) ℝ) (x1 : Fin 20 → ℝ) : Prop :=
-    let v0 : Fin 20 → ℝ := (fun i0 i1 ↦ ((x0 i0 i1) : ℝ)) *ᵥ (fun i0 ↦ ((x1 i0) : ℝ))
-    ((fun i0 i1 ↦ ((x0 i0 i1) : ℝ)) *ᵥ (fun i0 ↦ ((x1 i0) : ℝ))) = v0
-
-theorem symbolic_action (A : Matrix (Fin 20) (Fin 20) ℝ) (x : Fin 20 → ℝ) :
-    plan_equality_obligation_1 A x := rfl
-
-/- Independent typed interpretation of the same two actions. At the input
+/- At the input
 scope the slots are A, B, x, M, y. The final scope prepends M y, A (B x), B x.
 Each result's own register must control all three of its status edges. -/
 namespace Typed
@@ -141,6 +113,18 @@ def outputs : Tuple (Output scope) result :=
 theorem checked {K : Type} [RCLike K] (ρ : Env (Val K) inputs) (tests : FiniteTests scope) :
     Agrees program ρ tests query outputs :=
   sound program query outputs (by decide +kernel) ρ tests
+
+theorem composed_action {K : Type} [RCLike K] (A B : Matrix (Fin 2) (Fin 2) K)
+    (x : Matrix (Fin 2) (Fin 1) K) : A * (B * x) = A * B * x := by
+  let ρ : Env (Val K) inputs :=
+    Env.bind (Env.bind (Env.bind (Env.bind (Env.bind (fun r => nomatch r) 0) 0) x) B) A
+  exact (checked ρ (fun _ _ => true)).1
+
+theorem symbolic_action {K : Type} [RCLike K] (ρ : Env (Val K) inputs) :
+    let M : Matrix (Fin 20) (Fin 20) K := ρ (reg inputs 3)
+    let y : Matrix (Fin 20) (Fin 1) K := ρ (reg inputs 4)
+    program.run ρ (reg scope 0) = M * y :=
+  (checked ρ (fun _ _ => true)).2.2.1
 
 end Typed
 

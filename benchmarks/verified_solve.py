@@ -112,16 +112,17 @@ def products():
         np.testing.assert_array_equal(first.results[0].value, plan.results(query).value)
         distinct = 1 if other is d else 2
         assert (bound.operands[0] is bound.operands[1]) == (distinct == 1)
-        (proof,) = lean.prove(plan).coverage.bounds
-        assert isinstance(proof, lean.ProductObligation)
-        assert len(proof.instructions) == distinct + 1
-        assert checked.rational_entries == (distinct + len(proof.instructions)) * len(d)
+        assert bound.operation == "mul"
+        assert all(f.operation == "reciprocal" for f in bound.operands)
+        witnesses = {step.index for step in (*bound.operands, bound)}
+        assert len(witnesses) == distinct + 1
+        assert checked.rational_entries == (distinct + len(witnesses)) * len(d)
         ordinary, verified = [], []
         for _ in range(20):
             ordinary.append(timed(lambda: plan.results(query))[1])
             verified.append(timed(lambda: checked.run(query))[1])
         print(
-            f"| {distinct} | {len(proof.instructions)} | {checked.rational_entries} | "
+            f"| {distinct} | {len(witnesses)} | {checked.rational_entries} | "
             f"{median(ordinary) * 1000:.3f} | {median(verified) * 1000:.3f} |"
         )
 

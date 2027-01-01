@@ -603,3 +603,81 @@ def test_error_algebra_uses_only_standard_axioms(lean_library, tmp_path):
 def test_exact_arithmetic_reexports_are_the_same_implementation():
     assert _rationals._fractions is rationals.fractions
     assert _rationals._finite is rationals.finite
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_checked_reload_bounds_the_error_in_returned_solve_bits(dtype, lean_library, tmp_path):
+    with stx.use_backend("numpy"):
+        d = np.array([-3, 3], dtype)
+        b = np.array([[1, 0, 2], [2, 0, 1]], dtype)
+        query = stx.solve(stx.diag(d), b)
+        path = tmp_path / "diagonal.json"
+        plan = stx.plan(query)
+        original = lean.check(plan, lean_root=ROOT)
+        stx.serialization.save_plan(plan, path)
+        restored = stx.serialization.load_plan(path)
+        checked = lean.check(restored, lean_root=ROOT)
+        assert checked.source == original.source
+        assert checked.fingerprint == original.fingerprint
+        assert "theorem bounded : Bounds entry status" in checked.source
+        first = checked.run(query)
+        assert first.fingerprint == checked.fingerprint
+        (result,) = first.results
+        (columns,) = first.bounds
+        np.testing.assert_array_equal(result.status, [0, 0, 0])
+        assert columns[1].residual_squared == columns[1].forward_squared == 0
+        for j in (0, 2):
+            bound = columns[j]
+            assert (bound.factor_slots, bound.rhs_slot, bound.column) == ((0,), 1, j)
+            assert bound.inverse_norm == Fraction(1, 3)
+            # Equal absolute diagonal entries make this forward bound sharp.
+            error = sum(
+                (Fraction(float(result.value[i, j])) - Fraction(int(b[i, j]), int(d[i]))) ** 2
+                for i in range(2)
+            )
+            assert error > 0
+            assert bound.forward_squared_exact == bound.forward_squared == error
+            assert bound.residual_squared == 9 * error
+            assert 0 < bound.joint_backward < Fraction(1, 1000)
+
+        b[0, 0] = np.inf
+        with np.errstate(invalid="ignore"):
+            second = checked.run(query)
+        np.testing.assert_array_equal(second.results[0].status, [2, 0, 0])
+        assert second.bounds[0] == (None, columns[1], columns[2])
+        d[1] = 0
+        b[0, 0] = 1
+        assert checked.run(query).bounds == ((None, None, None),)
+
+
+@pytest.mark.slow
+def test_checked_bounds_cover_only_the_requested_solve(lean_library, monkeypatch):
+    with stx.use_backend("numpy"):
+        d = stx.diag(np.array([2.0, 5.0]))
+        b = np.ones((2, 3))
+        q = stx.solve(d, b)
+        queries = (d @ b, q)
+        plan = stx.plan(queries)
+        with monkeypatch.context() as patch:
+            patch.setattr(_checked, "run", lambda *args: pytest.fail("checking executed the plan"))
+            checked = lean.check(plan, outputs=(1,), lean_root=ROOT)
+        assert checked.outputs == (1,) and checked.guarantees == (lean.Guarantee.BOUND,)
+        assert "namespace Output1" in checked.source and "namespace Output0" not in checked.source
+        assert "theorem bounded : Bounds entry status" in checked.source
+        assert "set_option" not in checked.source
+        run = checked.run(queries)
+        assert run.bound_established == (None, (True, True, True))
+        for j, bound in enumerate(run.bounds[1]):
+            assert (bound.factor_slots, bound.rhs_slot, bound.column) == ((0,), 1, j)
+
+        monkeypatch.setattr(_checked, "_check", lambda *args: pytest.fail("reached Lean"))
+        with pytest.raises(stx.Unsupported, match="Output 0 has no checked diagonal solve"):
+            lean.check(plan, lean_root=ROOT)
+        with pytest.raises(stx.Unsupported, match="runtime checks"):
+            lean.check(stx.plan(q, verify_residuals=False), lean_root=ROOT)
+        randomized = stx.trace(d, method=stx.methods.Hutchinson(3), key=np.array(1))
+        with pytest.raises(stx.Unsupported, match="Output 0"):
+            lean.check(stx.plan(randomized), lean_root=ROOT)
+        with pytest.raises(stx.Unsupported, match="Output 0"):
+            lean.plan(randomized, lean_root=ROOT)
