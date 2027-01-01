@@ -10,9 +10,11 @@ import ast
 import math
 import re
 import subprocess
+import tomllib
 from collections import Counter, defaultdict
 from copy import deepcopy
 from dataclasses import dataclass, field
+from fnmatch import fnmatchcase
 from fractions import Fraction
 from functools import cache
 from html import escape
@@ -371,18 +373,21 @@ def obligations(scope, outer, render, local, visible):
         elif isinstance(node, ast.Assert):
             expr = node.test
             for part in ast.walk(expr):
-                if isinstance(part, ast.Compare) and len(part.ops) == 1:
-                    right = part.comparators[0]
-                    if (
-                        isinstance(part.ops[0], (ast.Eq, ast.Is, ast.LtE, ast.GtE))
-                        and ast.dump(part.left) == ast.dump(right)
-                        and not any(isinstance(n, ast.Call) for n in ast.walk(right))
-                    ):
-                        facts["vacuous comparison"][render(part)] += 1
-                    if isinstance(part.ops[0], (ast.Lt, ast.LtE, ast.Gt, ast.GtE)) and any(
-                        nonfinite(resolve(n, names)) for n in ast.walk(part)
-                    ):
-                        facts["nonfinite bound"][render(part)] += 1
+                if isinstance(part, ast.Compare):
+                    lefts = [part.left, *part.comparators[:-1]]
+                    for left, op, right in zip(lefts, part.ops, part.comparators):
+                        if (
+                            isinstance(op, (ast.Eq, ast.Is, ast.LtE, ast.GtE))
+                            and ast.dump(left) == ast.dump(right)
+                            and not any(isinstance(n, ast.Call) for n in ast.walk(right))
+                        ):
+                            facts["vacuous comparison"][render(part)] += 1
+                        if isinstance(op, (ast.Lt, ast.LtE, ast.Gt, ast.GtE)) and any(
+                            nonfinite(resolve(n, names))
+                            for operand in (left, right)
+                            for n in ast.walk(operand)
+                        ):
+                            facts["nonfinite bound"][render(part)] += 1
                 if (
                     isinstance(part, ast.Call)
                     and ast.unparse(part.func).split(".")[-1] == "isfinite"
@@ -838,7 +843,7 @@ def source(ref, path):
 
 RETIREMENT = re.compile(
     r"Retires-Test:\s+(tests/(?:[\w.-]+/)*[\w.-]+\.py)::"
-    r"((?:[^\W\d]\w*\.)*test_\w+)\s+#(\d+)"
+    r"((?:[^\W\d]\w*\.)*test_\w+)\s+#([1-9]\d*)"
 )
 
 
@@ -856,15 +861,36 @@ def retirements(base, head):
 def move_signatures(tree, names):
     """Index the module once even when an entire file is relocated."""
     module = tree["<module>"]
+    # Pytest can invoke fixtures by string or implicitly, and import-time
+    # statements can mutate cases, tolerances or collection. Preserve the
+    # ordered module context even when no test body names these statements.
+    context = []
+    positions = {}
     dependencies = defaultdict(list)
     for stmt in module.body:
+        if isinstance(stmt, DEFINITIONS):
+            # Decorators read module state at definition time.
+            positions[stmt.name] = len(context)
+        if not (
+            isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and stmt.name.startswith("test_")
+            and not any(
+                isinstance(node, (ast.Name, ast.Attribute))
+                and ast.unparse(node).split(".")[-1] == "fixture"
+                for decorator in stmt.decorator_list
+                for node in ast.walk(decorator)
+            )
+        ):
+            context.append(ast.dump(stmt))
         for key in writes(stmt):
             dependencies[key].append(stmt)
     bindings = helper_bindings(module)
+    module_context = tuple(context)
     return {
-        name: move_signature(tree, name, dependencies, bindings)
+        name: (module_context, positions.get(name.split(".")[0]), signature)
         for name in sorted(names)
         if name.split(".")[-1].startswith("test_")
+        and (signature := move_signature(tree, name, dependencies, bindings)) is not None
     }
 
 
@@ -955,6 +981,61 @@ def required_entries(data):
     return entries
 
 
+# Pytest defaults plus the unconditional cache directory exclusion.
+EXCLUDED_DIRS = (
+    "*.egg",
+    ".*",
+    "_darcs",
+    "build",
+    "CVS",
+    "dist",
+    "node_modules",
+    "venv",
+    "{arch}",
+    "__pycache__",
+)
+
+
+def collection_patterns(head):
+    config = tomllib.loads(source(head, "pyproject.toml").decode())
+    pytest = config.get("tool", {}).get("pytest", {})
+    options = pytest.get("ini_options", pytest)
+    patterns = options.get("norecursedirs", [])
+    if isinstance(patterns, str):
+        patterns = patterns.split()
+    return (*EXCLUDED_DIRS, *patterns)
+
+
+def collection_files(ref):
+    """Index fixture scopes and virtual environment markers without checking out code."""
+    entries = git("ls-tree", "-rz", ref, "--", "tests", "conftest.py")
+    files = {}
+    for entry in entries.split(b"\0"):
+        if entry:
+            metadata, path = entry.split(b"\t", 1)
+            if path.endswith((b"conftest.py", b"pyvenv.cfg", b"conda-meta/history")):
+                files[Path(path.decode())] = metadata
+    return files
+
+
+def fixture_scope(path, files):
+    return tuple(
+        (parent, files[config])
+        for parent in Path(path).parents
+        if (config := parent / "conftest.py") in files
+    )
+
+
+def collected_path(path, patterns, files):
+    target = Path(path)
+    for directory in target.parents:
+        if directory / "pyvenv.cfg" in files or directory / "conda-meta/history" in files:
+            return False
+        if any(fnmatchcase(directory.name, p) or directory.match(p) for p in patterns):
+            return False
+    return target.match("test_*.py")
+
+
 def inspect_trees(base, head):
     base, head = (
         git("rev-parse", "--verify", "--end-of-options", ref + "^{commit}").decode().strip()
@@ -974,6 +1055,8 @@ def inspect_trees(base, head):
         else:
             retired[path, name] = declaration
 
+    patterns = collection_patterns(head)
+    old_files, new_files = collection_files(base), collection_files(head)
     destinations = defaultdict(list)
     deletions = []
     paths = git("diff", "--name-only", "--no-renames", "-z", base, head, "--")
@@ -991,20 +1074,20 @@ def inspect_trees(base, head):
         before, after = source(base, path), source(head, path)
         old, new = (dict(scopes(ast.parse(data))) for data in (before, after))
         removed = move_signatures(old, old.keys() - new.keys())
-        if Path(path).match("test_*.py") and not any(p.startswith(".") for p in Path(path).parts):
+        if collected_path(path, patterns, new_files):
             for name, signature in move_signatures(new, new.keys() - old.keys()).items():
-                if signature is not None:
-                    destinations[signature].append(f"{path}::{name}")
+                destinations[fixture_scope(path, new_files), signature].append(f"{path}::{name}")
         for finding in compare(path, before, after, *catalogs):
             if finding.reason != "removed test":
                 yield finding
             elif (path, finding.scope) in retired:
                 yield retired[path, finding.scope]
             else:
-                deletions.append((finding, removed[finding.scope]))
+                deletions.append((finding, removed.get(finding.scope)))
     for finding, signature in deletions:
-        if destinations[signature]:
-            target = destinations[signature].pop()
+        matches = destinations[fixture_scope(finding.path, old_files), signature]
+        if matches:
+            target = matches.pop()
             yield Finding(finding.path, finding.scope, f"moved test to {target}", False)
         else:
             yield finding

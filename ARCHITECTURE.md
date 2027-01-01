@@ -649,7 +649,8 @@ The development version uses a single representation for each extension contract
 The base checker compares tests across the same revisions it uses for commit
 messages. For an intentional whole-test deletion, request CODEOWNERS review
 and include a standalone line such as `Retires-Test: tests/test_old.py::test_old #138`
-in the commit message. Preserve the line when squashing. It applies only to
+in the commit message. Push the declaration and deletion together so incremental
+checks see both. Preserve the line when squashing. It applies only to
 that deletion. No declaration can relax a surviving check. A one-to-one move
 with unchanged obligations to a collected test needs no declaration.
 

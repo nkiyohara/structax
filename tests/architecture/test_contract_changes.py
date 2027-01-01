@@ -962,7 +962,13 @@ def test_only_new_collected_moves_count_once(revisions):
 
 @pytest.mark.parametrize(
     "line",
-    [RETIRE + " trailing", RETIRE.split(" #")[0], RETIRE.replace("test_action", "*"), " " + RETIRE],
+    [
+        RETIRE.replace("#298", "#0"),
+        RETIRE + " trailing",
+        RETIRE.split(" #")[0],
+        RETIRE.replace("test_action", "*"),
+        " " + RETIRE,
+    ],
 )
 def test_retirement_must_be_exact(revisions, line):
     commit, inspect = revisions
@@ -1045,3 +1051,113 @@ def test_class_move_preserves_inherited_marks(revisions):
     assert not any(f.blocking for f in inspect("HEAD^", "HEAD"))
     commit({OLD: source.replace("[1, 2]", "[1]"), NEW: None})
     assert any(f.blocking for f in inspect("HEAD^", "HEAD"))
+
+
+@pytest.mark.parametrize(
+    "directive",
+    [
+        "pytest.skip('disabled', allow_module_level=True)",
+        "pytest.importorskip('missing')",
+        "pytestmark = pytest.mark.skipif(True, reason='disabled')",
+        "pytestmark = pytest.mark.xfail(reason='disabled')",
+        "pytest.mark.skipif(True, reason='disabled')",
+        "pytest.mark.xfail(reason='disabled')",
+        "del test_action",
+        "CASES.pop()",
+        "TOL.update(rtol=1)",
+    ],
+)
+def test_move_into_restricted_module(revisions, directive):
+    commit, inspect = revisions
+    prefix = directive + "\n" if directive.startswith("pytest") else ""
+    suffix = "" if prefix else directive + "\n"
+    commit({OLD: MOVE, NEW: prefix})
+    commit({OLD: None, NEW: prefix + MOVE + suffix})
+    assert any(f.blocking and f.path == OLD for f in inspect("HEAD^", "HEAD"))
+    commit({NEW: MOVE})
+    assert not any(f.blocking for f in inspect("HEAD~2", "HEAD"))
+
+
+@pytest.mark.parametrize(
+    "setup",
+    [
+        "@pytest.fixture(autouse=True)\ndef numpy_backend(): assert active()",
+        "@pytest.fixture(autouse=True)\ndef test_backend(): assert active()",
+        "def teardown_module(): assert clean()",
+        "def teardown_function(): assert clean()",
+        "np.seterr(all='raise')",
+    ],
+)
+def test_move_preserves_module_setup(revisions, setup):
+    commit, inspect = revisions
+    source = setup + "\n" + MOVE
+    commit({OLD: source})
+    commit({OLD: None, NEW: MOVE})
+    assert any(f.blocking and f.path == OLD for f in inspect("HEAD^", "HEAD"))
+    commit({NEW: source})
+    assert not any(f.blocking for f in inspect("HEAD~2", "HEAD"))
+
+
+def test_move_preserves_named_fixture(revisions):
+    commit, inspect = revisions
+    fixture = "@pytest.fixture\ndef strict(): assert valid()\n"
+    test = "@pytest.mark.usefixtures('strict')\ndef test_action(): assert ok\n"
+    weak = fixture.replace("assert valid()", "pass")
+    commit({OLD: fixture + test, NEW: weak})
+    commit({OLD: None, NEW: weak + test})
+    assert any(f.blocking and f.path == OLD for f in inspect("HEAD^", "HEAD"))
+    commit({NEW: fixture + test})
+    assert not any(f.blocking for f in inspect("HEAD~2", "HEAD"))
+
+
+@pytest.mark.parametrize("folder", ["build", "dist", "node_modules", "venv", "pkg.egg", "custom"])
+def test_move_requires_collected_directory(revisions, folder):
+    commit, inspect = revisions
+    path = f"tests/{folder}/unit/test_new.py"
+    config = "[tool.pytest.ini_options]\nnorecursedirs = ['custom']" if folder == "custom" else ""
+    commit({OLD: MOVE, "pyproject.toml": config})
+    commit({OLD: None, path: MOVE})
+    assert any(f.blocking and f.path == OLD for f in inspect("HEAD^", "HEAD"))
+    commit({path: None, "tests/unit/test_new.py": MOVE})
+    assert not any(f.blocking for f in inspect("HEAD~2", "HEAD"))
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "x == x == x",
+        "a == x is x",
+        "x <= x < y",
+        "a > x >= x",
+        "0 <= err < float('inf')",
+        "math.inf > err >= 0",
+        "0 < err <= INF",
+    ],
+)
+def test_chained_comparison_links(bad):
+    before = "INF = np.inf\nassert valid"
+    assert any(f.blocking for f in _compare_bodies(before, f"INF = np.inf\nassert {bad}"))
+    assert not any(f.blocking for f in _compare_bodies(before, "assert 0 <= err < 1"))
+
+
+@pytest.mark.parametrize("marker", ["pyvenv.cfg", "conda-meta/history", "conftest.py"])
+def test_move_checks_parent_directories(revisions, marker):
+    commit, inspect = revisions
+    restricted = "tests/env/unit/test_new.py"
+    commit({OLD: MOVE, f"tests/env/{marker}": "collect_ignore = ['unit']"})
+    commit({OLD: None, restricted: MOVE})
+    assert any(f.blocking and f.path == OLD for f in inspect("HEAD^", "HEAD"))
+    commit({restricted: None, NEW: MOVE})
+    assert not any(f.blocking for f in inspect("HEAD~2", "HEAD"))
+
+
+def test_move_preserves_when_decorators_read_cases(revisions):
+    commit, inspect = revisions
+    setup = "CASES = [1, 2]\n"
+    test = "@pytest.mark.parametrize('x', tuple(CASES))\ndef test_action(x): assert x\n"
+    mutation = "CASES.pop()\n"
+    commit({OLD: setup + test + mutation})
+    commit({OLD: None, NEW: setup + mutation + test})
+    assert any(f.blocking and f.path == OLD for f in inspect("HEAD^", "HEAD"))
+    commit({NEW: setup + test + mutation})
+    assert not any(f.blocking for f in inspect("HEAD~2", "HEAD"))
