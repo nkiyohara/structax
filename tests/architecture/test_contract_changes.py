@@ -835,3 +835,201 @@ def test_helper_exit_reaches_the_caller_through_an_intermediate_function():
     findings = _compare_bodies("assert ok", helper)
     assert any(f.blocking and "new return path" in f.reason for f in findings)
     assert not _compare_bodies("assert ok", helper.replace("if fast: return", "pass"))
+
+
+@pytest.mark.parametrize("replacement", ["pass", "if ready: check(0)", "check(1)"])
+def test_module_checks_follow_each_call(replacement):
+    helper = "def check(i): verify(i)\ndef verify(i): assert valid(i)\n"
+    before = helper + body_source("check(0)\ncheck(1)")
+    after = before.replace("check(0)", replacement)
+    assert any(f.blocking and f.scope == "test_action" for f in compare("a.py", before, after))
+    assert not list(compare("a.py", before, before + "\n    check(2)"))
+
+
+@pytest.mark.parametrize(
+    "before,after",
+    [
+        ("assert x == y", "assert x == x"),
+        ("assert ok", "assert True == True"),
+        ("assert err < 1", "assert 1 < float('inf')"),
+        ("assert err < 1", "assert err < np.inf"),
+        ("assert err < 1", "assert ok"),
+        ("assert np.isfinite(x).all()", "assert x.any()"),
+        ("check(x, rtol=1e-6)", "check(x, rtol=math.inf)"),
+        ("check(x, rtol=1e-6)", "check(x, rtol=float('nan'))"),
+    ],
+)
+def test_vacuous_numerical_replacements(before, after):
+    assert any(f.blocking for f in _compare_bodies(before, after))
+    assert not _compare_bodies(before, before)
+
+
+@pytest.mark.parametrize(
+    "old,new",
+    [
+        ("[1, 2]", "[1]"),
+        ("[1, 2]", "[1, 3]"),
+        ("[1, 2]", "()"),
+        ("[1, 2]", "cases()"),
+        ("{'rtol': 1e-8}", "{}"),
+        ("{'rtol': 1e-8}", "{'rtol': 0.1}"),
+        ("{'rtol': 1e-8}", "{'rtol': unknown()}"),
+        ("{'rtol': 1e-8}", "settings()"),
+    ],
+)
+def test_literal_contract_sources(old, new):
+    before = """CASES = [1, 2]
+TOL = {'rtol': 1e-8}
+@pytest.mark.parametrize('x', CASES)
+def test_action(x): assert_allclose(x, y, **TOL)
+"""
+    assert any(f.blocking for f in compare("a.py", before, before.replace(old, new)))
+    stronger = before.replace("[1, 2]", "(2, 1, 3)").replace("1e-8", "1e-9")
+    assert not any(f.blocking for f in compare("a.py", before, stronger))
+
+
+@pytest.fixture
+def revisions(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+    def git(*args):
+        subprocess.run(["git", *args], check=True)
+
+    git("init", "-q")
+
+    def commit(files, message="change"):
+        for name, content in files.items():
+            path = Path(name)
+            if content is None:
+                path.unlink()
+            else:
+                path.parent.mkdir(exist_ok=True, parents=True)
+                path.write_text(content)
+        git("add", ".")
+        git(
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.org",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            message,
+        )
+
+    return commit, runpy.run_path(str(CHECKER))["inspect_trees"]
+
+
+OLD = "tests/test_old.py"
+NEW = "tests/test_new.py"
+RETIRE = "Retires-Test: tests/test_old.py::test_action #298"
+MOVE = """CASES = [1, 2]
+TOL = {"rtol": 1e-8}
+def check(x): assert_allclose(x, ref, **TOL)
+@pytest.mark.parametrize("x", CASES)
+def test_action(x): check(x)
+"""
+
+
+@pytest.mark.parametrize(
+    "candidate",
+    [
+        MOVE.replace("1e-8", "0.1"),
+        MOVE.replace("1, 2", "1"),
+        MOVE.replace("check(x)\n", "pass\n"),
+        MOVE.replace("assert_allclose(x, ref, **TOL)", "pass"),
+        MOVE.replace("@pytest", "@other\n@pytest"),
+        MOVE.replace("@pytest", "@pytest.mark.skip\n@pytest"),
+        MOVE + "test_action.__test__ = False",
+        "class Hidden:\n    def test_action(self): check(x)",
+    ],
+)
+def test_moves_require_all_obligations(revisions, candidate):
+    commit, inspect = revisions
+    commit({OLD: MOVE})
+    commit({OLD: None, NEW: candidate})
+    assert any(f.blocking and f.path == OLD for f in inspect("HEAD^", "HEAD"))
+
+
+def test_only_new_collected_moves_count_once(revisions):
+    commit, inspect = revisions
+    commit({OLD: MOVE, "tests/test_second.py": MOVE, "tests/test_existing.py": MOVE})
+    commit({OLD: None, "tests/test_second.py": None, NEW: MOVE, "tests/helper.py": MOVE})
+    report = list(inspect("HEAD^", "HEAD"))
+    assert sum(f.blocking for f in report) == 1
+    assert sum("moved test to" in f.reason and not f.blocking for f in report) == 1
+
+
+@pytest.mark.parametrize(
+    "line",
+    [RETIRE + " trailing", RETIRE.split(" #")[0], RETIRE.replace("test_action", "*"), " " + RETIRE],
+)
+def test_retirement_must_be_exact(revisions, line):
+    commit, inspect = revisions
+    commit({OLD: MOVE})
+    commit({}, "subject\n\n" + line)
+    assert any(f.blocking and "malformed" in f.reason for f in inspect("HEAD^", "HEAD"))
+
+
+def test_retirement_uses_full_range_and_incremental_base(revisions):
+    commit, inspect = revisions
+    commit({OLD: MOVE})
+    commit({OLD: None})
+    commit({}, "squash\n\n" + RETIRE)
+    commit({})
+    for base, reason in [("HEAD~3", "retired test"), ("HEAD~2", "absent")]:
+        report = list(inspect(base, "HEAD"))
+        assert not any(f.blocking for f in report)
+        assert any(reason in f.reason for f in report)
+    assert any(f.blocking for f in inspect("HEAD~3", "HEAD~2"))
+
+
+def test_retirement_never_authorizes_surviving_tests(revisions):
+    commit, inspect = revisions
+    commit({OLD: MOVE})
+    commit({}, RETIRE)
+    assert any(f.blocking and "still exists" in f.reason for f in inspect("HEAD^", "HEAD"))
+    commit({OLD: MOVE.replace("1e-8", "1")}, RETIRE)
+    report = list(inspect("HEAD^", "HEAD"))
+    assert any(f.blocking and "increased rtol" in f.reason for f in report)
+    assert any(f.blocking and "still exists" in f.reason for f in report)
+
+
+def test_removed_required_cases_are_named(revisions):
+    commit, inspect = revisions
+    script = "scripts/check_test_results.py"
+    commit({script: "REQUIRED = {'lean': {('a', 'test_x'), ('b', 'test_y')}}"})
+    commit({script: "REQUIRED = {'lean': {('b', 'test_y')}}"})
+    report = [f for f in inspect("HEAD^", "HEAD") if f.scope == "REQUIRED"]
+    assert len(report) == 1
+    assert not report[0].blocking and "test_x" in report[0].reason
+    assert "test_y" not in report[0].reason
+
+
+def test_module_check_inside_a_nested_helper_and_duplicate_calls():
+    helper = "def check(i):\n    def inner(): assert valid(i)\n    inner()\n"
+    before = helper + body_source("check(0)\ncheck(0)")
+    for calls in ("check(0)", "check(0)\nif ready: check(0)", "pass"):
+        after = helper + body_source(calls)
+        assert any(f.blocking for f in compare("a.py", before, after))
+
+
+def test_subscript_tolerance_and_keyword_cases():
+    before = """TOL = {'rtol': 1e-8}
+CASES = (0, 1)
+@pytest.mark.parametrize(argnames='x', argvalues=CASES)
+def test_action(x): assert_allclose(x, y, rtol=TOL['rtol'])
+"""
+    for after in (before.replace("1e-8", "0.1"), before.replace("(0, 1)", "()")):
+        assert any(f.blocking for f in compare("a.py", before, after))
+    assert not list(compare("a.py", before, before.replace("1e-8", "1e-9")))
+
+
+def test_retirement_is_scoped_to_an_exact_class_method(revisions):
+    commit, inspect = revisions
+    source = "class TestOld:\n    def test_action(self): assert ok\n"
+    commit({OLD: source + source.replace("TestOld", "TestOther")})
+    commit({OLD: None}, RETIRE.replace("::", "::TestOld."))
+    report = list(inspect("HEAD^", "HEAD"))
+    assert {f.scope for f in report if f.blocking} == {"TestOther.test_action"}
+    assert any(f.scope == "TestOld.test_action" and not f.blocking for f in report)

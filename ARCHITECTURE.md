@@ -1,5 +1,32 @@
 # Architecture and review
 
+## Core Charter
+
+### Keep strict (core identity)
+
+- Respect formation `Limits` throughout planning and execution, including
+  `max_dense_entries`, `max_flops` and `working_dtype`. Preserve operand identity
+  and share factorizations when the same work serves multiple outputs.
+- Preserve `Status` codes, meanings, masks and per-column failure isolation.
+  Never add hidden jitter or report success for a silently modified problem.
+  Keep `verify_residuals=True` by default for single solves.
+- Sanitize failed branches of `stx.recover` before differentiation. Their gradient
+  contribution must be zero and no `NaN` may leak into a selected branch.
+- Keep `stx.certify` opt-in and Lean-free. Evidence at `TcbTier.DIAGNOSTIC`
+  satisfies no verification request.
+- Enforce layering with `lint-imports` and `test_layers.py` with zero exceptions.
+  Keep the independent `COMPARATOR` pin fixed until the reviewed re-pin in #144.
+
+### Practical-range AD policy
+
+Require accurate JVPs and VJPs for supported differentiable problems with
+nonzero magnitudes in `1e-100..1e100` for float64 and `1e-15..1e15` for float32,
+subject to conditioning and representability. Outside these ranges fail closed
+when a derivative cannot be supported. Surface the failure and preserve isolation
+of unaffected columns. Universal accuracy across mixed columns at `2*tiny` and
+`0.375*fmax` is outside this guarantee. Retain existing extreme regression tests
+and enforce value-path underflow checks at every scale.
+
 ## Import boundaries
 
 The foundation in `errors`, `fields`, `limits` and `result` owns value records and
@@ -618,6 +645,13 @@ The development version uses a single representation for each extension contract
   Every planning pass rejects negative, nonnumeric and nonfinite prices.
 
 ## Running and protecting the checks
+
+The base checker compares tests across the same revisions it uses for commit
+messages. For an intentional whole-test deletion, request CODEOWNERS review
+and include a standalone line such as `Retires-Test: tests/test_old.py::test_old #138`
+in the commit message. Preserve the line when squashing. It applies only to
+that deletion. No declaration can relax a surviving check. A one-to-one move
+with unchanged obligations to a collected test needs no declaration.
 
 During edits, run `uv run --inexact python scripts/run_tests.py smoke` and the
 tests for the changed behavior. Run `python3 scripts/check_architecture.py` for
