@@ -694,20 +694,38 @@ def scoped_nodes(node, scope=""):
 
 
 def process_references(tree):
-    """Track subprocess.run even if imported under another name or saved for later."""
-    modules, functions = {"subprocess"}, set()
+    """Track process launchers through imports, module aliases and saved references."""
+    launchers = {
+        "subprocess": {"run", "Popen", "call", "check_call", "check_output"},
+        "os": {"system"},
+    }
+    aliases = defaultdict(set)
+    functions = defaultdict(set)
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            modules.update(a.asname or a.name for a in node.names if a.name == "subprocess")
-        if isinstance(node, ast.ImportFrom) and node.module == "subprocess":
-            functions.update(a.asname or a.name for a in node.names if a.name == "run")
+            for item in node.names:
+                if item.name in launchers and item.asname:
+                    aliases[item.name].add(item.asname)
+        elif isinstance(node, ast.ImportFrom) and node.module in launchers:
+            names = launchers[node.module]
+            for item in node.names:
+                for name in names if item.name == "*" else names & {item.name}:
+                    functions[item.asname or name].add(f"{node.module}.{name}")
+        elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
+            if isinstance(node.value, ast.Name):
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                aliases[node.value.id].update(t.id for t in targets if isinstance(t, ast.Name))
+
+    for module, names in launchers.items():
+        for alias in closure(aliases, [module]):
+            for name in names:
+                functions[alias, name].add(f"{module}.{name}")
     for node in ast.walk(tree):
-        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in functions:
-            yield node
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            yield from ((node, path) for path in functions.get(node.id, ()))
         elif load := attribute_load(node):
             receiver, name = load
-            if name == "run" and spelling(receiver) in modules:
-                yield node
+            yield from ((node, path) for path in functions.get((spelling(receiver), name), ()))
 
 
 def theorem_paths(tree):
@@ -726,11 +744,18 @@ def theorem_paths(tree):
                 owners.update((part, spelling(target)) for part in ast.walk(node.value))
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             # A literal can end immediately before an interpolated theorem name.
-            for match in re.finditer(r"\btheorem\s+(\w*)", node.value):
+            for match in re.finditer(r"\b(?:theorem|lemma)\s+(\w*)", node.value):
                 name = match[1]
                 prefix = node.value[: match.start()].rpartition("\n")[2].strip()
                 rest = node.value[match.end() :].partition("\n")[0]
-                declaration = not prefix or ":" in rest or prefix.endswith(("private", "protected"))
+                # Attributes and modifiers may precede a name whose binders start on the next line.
+                declaration = (
+                    not prefix
+                    or ":" in rest
+                    or prefix.endswith(
+                        ("]", "private", "protected", "noncomputable", "unsafe", "partial", "local")
+                    )
+                )
                 if name == "checked" or (node not in docs and declaration):
                     yield scope or owners.get(node, ""), name or "<dynamic>"
 
@@ -748,12 +773,14 @@ def emission_paths(sources):
         checkers.update(new)
     for path, tree in modules.items():
         classes = set()
-        processes = set(process_references(tree))
+        processes = defaultdict(set)
+        for reference, target in process_references(tree):
+            processes[reference].add(target)
         for owner, name in theorem_paths(tree):
             yield path, owner, name
         for scope, node in scoped_nodes(tree):
-            if node in processes:
-                yield path, scope, "subprocess.run"
+            for target in processes.get(node, ()):
+                yield path, scope, target
             if isinstance(node, ast.ClassDef):
                 assert scope not in classes, f"duplicate class {path}.{scope}"
                 classes.add(scope)
@@ -1213,3 +1240,40 @@ def test_direct_process_outside_replay_is_reviewed(source):
 )
 def test_unreviewed_theorem_is_visible(source, owner, name):
     assert list(emission_paths({"_new": source})) == [("_new", owner, name)]
+
+
+@pytest.mark.parametrize(
+    ("setup", "launch", "target"),
+    [
+        ("import subprocess", "subprocess.Popen", "subprocess.Popen"),
+        ("import subprocess", "subprocess.check_output", "subprocess.check_output"),
+        ("import subprocess", "subprocess.call", "subprocess.call"),
+        ("import subprocess", "subprocess.check_call", "subprocess.check_call"),
+        ("import os", "os.system", "os.system"),
+        ("import subprocess\ns = subprocess", "s.run", "subprocess.run"),
+        ("import subprocess as sp\ns = sp\nt = s", "getattr(t, 'Popen')", "subprocess.Popen"),
+        ("from subprocess import *", "run", "subprocess.run"),
+        ("from subprocess import *", "check_call", "subprocess.check_call"),
+        ("from os import system as execute", "execute", "os.system"),
+    ],
+)
+def test_process_launch_paths_are_reviewed(setup, launch, target):
+    source = f"{setup}\ndef sneak(): return {launch}(cmd)"
+    assert list(emission_paths({"_new": source})) == [("_new", "sneak", target)]
+
+
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        "@[simp] theorem extra\n  (x : Nat) : True := trivial",
+        "noncomputable theorem extra\n  : True := trivial",
+        "private noncomputable theorem extra\n  : True := trivial",
+        "lemma extra : True := trivial",
+        "private lemma extra\n  : True := trivial",
+        "protected lemma extra\n  : True := trivial",
+        "@[simp] protected lemma extra\n  : True := trivial",
+    ],
+)
+def test_multiline_and_lemma_emission_is_reviewed(declaration):
+    source = f"def sneak(): return {declaration!r}"
+    assert list(emission_paths({"_new": source})) == [("_new", "sneak", "extra")]
