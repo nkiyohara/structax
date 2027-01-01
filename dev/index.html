@@ -314,6 +314,8 @@
       
         
       
+        
+      
     
     
     
@@ -1731,6 +1733,8 @@
       
         
       
+        
+      
     
     
     
@@ -2006,6 +2010,33 @@
     
   
   Frameworks and backends
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./guide/benchmarks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Benchmarks
 
     
   </span>
@@ -3127,9 +3158,9 @@ block-tridiagonal matrix. To inspect a plan before execution, build it with
 decorators work under <code>torch.compile</code> for PyTorch tensors, as
 <a href="guide/frameworks-and-backends/">frameworks and backends</a> shows.</p>
 <h2 id="performance">Performance<a class="headerlink" href="#performance" title="Permanent link">&para;</a></h2>
-<p>On one CPU core, a diagonal plus rank-50 solve and log determinant took 1.4 s at
-<span class="arithmatex">\(n = 1{,}000{,}000\)</span>, compared with 22 s for dense JAX at <span class="arithmatex">\(n = 16{,}000\)</span>
-(<a href="guide/frameworks-and-backends/#cpu-scaling">measurement details</a>).</p>
+<p>On one CPU core, a diagonal plus rank-50 solve and log determinant took 1.1 s at
+<span class="arithmatex">\(n = 1{,}000{,}000\)</span>, compared with 35 s for dense JAX at <span class="arithmatex">\(n = 16{,}000\)</span>
+(<a href="guide/benchmarks/#cpu-scaling">measurement details</a>).</p>
 <p><img alt="Time per call against matrix size for Structax and dense JAX" src="figures/scaling-light.svg#only-light" />
 <img alt="Time per call against matrix size for Structax and dense JAX" src="figures/scaling-dark.svg#only-dark" /></p>
 <p>Warm timings on an NVIDIA GeForce RTX 3090 under <code>jax.jit</code>, in float64 with the default
@@ -3194,7 +3225,7 @@ unchecked / hand-written: 11.994 / 8.749 / 3.420 ms for the filter, 12.533 / 12.
 Structax retains per-step checks and status tracking.</p>
 <p>Median first-call latency, including planning and compilation, was 4.7 s on the filter
 and 1.5–4.3 s on the other four workloads. See
-<a href="guide/frameworks-and-backends/#rtx-3090-benchmarks">RTX 3090 benchmarks</a>
+<a href="guide/benchmarks/#rtx-3090-benchmarks">RTX 3090 benchmarks</a>
 for provenance, unchecked timings, PyTorch results and reproduction commands.</p>
 <h2 id="when-to-use-it">When to use it<a class="headerlink" href="#when-to-use-it" title="Permanent link">&para;</a></h2>
 <p>Structax is intended for matrices too large to form densely whose structure is known,
@@ -3236,6 +3267,9 @@ exact dyadic or vectorized floating-point bounds.</p>
 <li><a href="guide/distributions/">Distributions</a> and
   <a href="guide/state-space-and-control/">state space and control</a>: Gaussian and Student-t
   models, state-space models and Riccati equations.</li>
+<li><a href="guide/frameworks-and-backends/">Frameworks and backends</a> and
+  <a href="guide/benchmarks/">benchmarks</a>: the JAX, PyTorch and NumPy integrations, and the
+  timings with their provenance.</li>
 <li><a href="concepts/contracts/">Contracts</a>, <a href="concepts/how-it-works/">how it works</a> and
   <a href="concepts/lean-proofs/">Lean proofs</a>: the guarantees, the planner, and the
   experimental Lean 4 verification of supported programs.</li>
