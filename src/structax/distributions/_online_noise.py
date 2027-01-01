@@ -89,6 +89,57 @@ def _floor_exp(x: Any) -> Any:
     return k.where(_is_subnormal(x), info.minexp - 1, normal_exp)
 
 
+def _subnormal_units(x: Any) -> Any:
+    """Each subnormal entry of a real array in units of the smallest one, and zero elsewhere.
+
+    The bits of a subnormal number count those units. Reading them as an integer gives a
+    normal number, also where every operation on the number itself would read zero.
+    """
+    x = stop_gradient(x)
+    # XLA can reorder the folded bits of a transposed constant, so view a vector.
+    flat = k.reshape(x, shape=(-1,))
+    bits = np.dtype(f"int{np.finfo(canonical_dtype(x)).bits}")
+    word = k.zeros((), dtype=bits, like=x).dtype
+    units = k.astype(k.abs(flat).view(word), dtype=canonical_dtype(x))
+    units = k.where(_is_subnormal(flat), k.where(flat.view(word) < 0, -units, units), 0)
+    return k.reshape(units, shape=x.shape)
+
+
+def _exponent(x: Any) -> Any:
+    """Exact floor(log2(|x|)) for finite nonzero entries, also subnormal ones, 0 for zero."""
+    x = stop_gradient(x)
+    parts = (k.real(x), k.imag(x)) if array_dtype(x).kind == "c" else (x,)
+    info = np.finfo(canonical_dtype(parts[0]))
+    units = k.abs(_subnormal_units(parts[0]))
+    for part in parts[1:]:
+        units = k.maximum(units, k.abs(_subnormal_units(part)))
+    return k.where(
+        _is_wholly_subnormal(x), _floor_exp(units) + info.minexp - info.nmant, _floor_exp(x)
+    )
+
+
+def _is_wholly_subnormal(x: Any) -> Any:
+    """Whether the larger component of each entry is subnormal."""
+    return _exact_nonzero(x) & (k.component_abs(x) < float(np.finfo(canonical_dtype(x)).tiny))
+
+
+def _scaled(x: Any, exponent: Any) -> Any:
+    """`ldexp(x, exponent)` that also reads subnormal entries where the processor flushes them.
+
+    The derivative is that of `ldexp`, at every entry.
+    """
+    moved = k.ldexp(x, exponent)
+    info = np.finfo(canonical_dtype(x))
+
+    def restore(part: Any, whole: Any) -> Any:
+        exact = k.ldexp(_subnormal_units(whole), exponent + info.minexp - info.nmant)
+        return k.where(_is_subnormal(whole), exact - stop_gradient(part), 0)
+
+    if array_dtype(x).kind != "c":
+        return moved + restore(moved, x)
+    return moved + k.complex(restore(k.real(moved), k.real(x)), restore(k.imag(moved), k.imag(x)))
+
+
 def mask_nonfinite(gate: Gate, x: Any) -> tuple[Any, Gate]:
     """Record nonfinite entries of `x` and zero them, or all of `x` once `gate` has failed.
 
@@ -556,7 +607,7 @@ def prepare_whitener(
                 m_abs = k.component_abs(stop_gradient(matrix))
                 m_peak = k.max(k.where(k.isfinite(m_abs), m_abs, 0))
                 _, m_exp = k.frexp(k.where(m_peak > 0, m_peak, 1))
-                pd_matrix = k.ldexp(matrix, -k.where(m_peak > 0, m_exp - 1, 0))
+                pd_matrix = _scaled(matrix, -k.where(m_peak > 0, m_exp - 1, 0))
             else:
                 pd_matrix = matrix
             gate = gate.merge(pd_status(pd_matrix))
@@ -570,7 +621,7 @@ def prepare_whitener(
             _, d_exp = k.frexp(k.where(k.isfinite(diag_mag) & (diag_mag > 0), diag_mag, 1))
             half = (d_exp - 1) // 2
             half = k.where(half > half_cap, half_cap, k.where(half < -half_cap, -half_cap, half))
-            scaled = k.ldexp(matrix, -(half[:, None] + half[None, :]))
+            scaled = _scaled(matrix, -(half[:, None] + half[None, :]))
             root = k.cholesky(scaled)
             c = _adjoint(root) if noise is None else k.solve_triangular(root, eye, lower=True)
             scaled_c = k.ldexp(c, half[None, :] if noise is None else -half[None, :])

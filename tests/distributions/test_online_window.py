@@ -756,9 +756,9 @@ def test_extreme_scales_density(backend, dtype, c, h, y, r):
 
 
 @pytest.mark.parametrize("metric", ["noise", "noise_precision"])
-@pytest.mark.parametrize("diagonal", [(1.0, 16.0), (2.0, 5.0), (1e-4, 1e4)])
-def test_zero_correlation_derivatives(autodiff_backend, metric, diagonal):
-    """A zero correlation between slots of different scales still has a derivative."""
+@pytest.mark.parametrize("entries", [(1.0, 16.0, 0.5), (2.0, 5.0, 0.0), (1e-4, 1e4, 0.0)])
+def test_derivatives_at_zero_entries(autodiff_backend, metric, entries):
+    """A power of two must move a zero input and its derivative alike."""
     if autodiff_backend.name == "jax":
         xp, modes = jnp, (jax.jacfwd, jax.jacrev)
     else:
@@ -769,80 +769,175 @@ def test_zero_correlation_derivatives(autodiff_backend, metric, diagonal):
     def a(x):
         return autodiff_backend.array(np.asarray(x, dtype=np.float64))
 
-    design, y, origin = a([[1.0, 0.5], [-0.3, 1.2]]), a([1.5, -0.7]), a([0.2, -0.4])
-    fixed, off, eye = a(np.diag(diagonal)), a([[0, 1], [1, 0]]), a(np.eye(2))
-    initial = Gaussian.from_covariance(stx.diag(a([1, 1])), limits=ROOMY).online(max_observations=3)
+    first, second, off = entries
+    design, target = a([[0, 0], [1.0, 0], [0, 0.75]]), a([1.0, 0, 0])
+    center, origin, eye = a([0, 0.3]), a([0.2, -0.4]), a(np.eye(2))
+    matrix = a([[first, off, 0], [off, second, 0], [0, 0, 8.0]])
+    swap = [a([[0, 1, 0], [1, 0, 0], [0, 0, 0]]), a([[0, 0, 1], [0, 0, 0], [1, 0, 0]])]
+    spread, tilt = a(np.diag([0.5, 32.0])), a([[0, 1], [1, 0]])
 
-    def window(x):
-        state = initial.condition(stx.dense(design), y, **{metric: stx.dense(fixed + x * off)})
+    def inputs(t):
+        # Six design entries, three targets, two noise and one prior covariance, two means.
+        return (
+            design + xp.reshape(t[:6], (3, 2)),
+            target + t[6:9],
+            matrix + t[9] * swap[0] + t[10] * swap[1],
+            spread + t[11] * tilt,
+            center + t[12:],
+        )
+
+    def window(t):
+        h, y, noise, c, m = inputs(t)
+        prior = Gaussian.from_covariance(
+            stx.dense(c, stx.positive_definite), mean=m, limits=stx.Limits(max_dense_entries=16)
+        )
+        state = prior.online(max_observations=4)
+        state = state.condition(stx.dense(h), y, **{metric: stx.dense(noise)})
         covariance = stx.compute(stx.apply(state.as_gaussian().covariance, eye))
         return state.mean(), state.variance(), covariance, state.log_prob(origin)
 
-    def dense(x):
-        matrix = fixed + x * off
-        precision = xp.linalg.inv(matrix) if metric == "noise" else matrix
-        information = eye + design.T @ precision @ design
+    def dense(t):
+        h, y, noise, c, m = inputs(t)
+        precision = xp.linalg.inv(noise) if metric == "noise" else noise
+        information = xp.linalg.inv(c) + h.T @ precision @ h
         covariance = xp.linalg.inv(information)
-        mean = covariance @ design.T @ precision @ y
+        mean = m + covariance @ h.T @ precision @ (y - h @ m)
         error = origin - mean
         density = (xp.linalg.slogdet(information)[1] - error @ information @ error) / 2
         return mean, xp.diagonal(covariance), covariance, density - np.log(2 * np.pi)
 
-    for actual, expected in zip(window(a(0)), dense(a(0)), strict=True):
-        assert_close(actual, expected, rtol=1e-9, atol=1e-12)
+    zero = a(np.zeros(14))
+    for actual, expected in zip(window(zero), dense(zero), strict=True):
+        assert_close(actual, expected, rtol=1e-8, atol=1e-10)
     for mode in modes:
-        for actual, expected in zip(mode(window)(a(0)), mode(dense)(a(0)), strict=True):
-            assert_close(actual, expected, rtol=1e-6, atol=1e-9)
+        run = jax.jit(mode(window)) if xp is jnp else mode(window)
+        for actual, expected in zip(run(zero), mode(dense)(zero), strict=True):
+            expected = to_host_array(expected)
+            assert_close(actual, expected, rtol=1e-6, atol=1e-8 * np.abs(expected).max())
 
 
-# Prior variance, design, target and noise precision. One of them is subnormal, but the
-# mean is not, so a processor that reads it as zero must not report a zero mean as OK.
+# Prior variance, design, target and precision in units of the smallest normal number
+# where negative. Some are subnormal, but the mean is not.
 SUBNORMAL_INPUTS = [
-    (np.float64, 1e300, 1e-310, 1e10, 1.0),
-    (np.float64, 1e300, 1.0, 1e300, 1.4e-309),
-    (np.float64, 1e300, 1e-100, 1e-310, 1e-100),
-    (np.float32, 1e30, 1e-40, 1e10, 1.0),
-    (np.float32, 1e30, 1.0, 1e30, 7e-40),
-    (np.float32, 1e30, 1e-10, 1e-40, 1e-10),
+    (2.0, -0.75, 1.0, 1.0),
+    (8.0, 0.5, -0.875, 1.0),
+    (2.0, 1.0, 1.0, -0.75),
+    (1.0, -0.01, 1e4, 1.0),
+    (1e30, 1.0, 1e30, -0.06),
+    (1e30, -0.01, 1e10, 1.0),
+    (1e30, 1e-10, -0.01, 1e-10),
+    (1e30, -0.3, 1e30, -0.3),
 ]
 
 
-@pytest.mark.parametrize("dtype,c,h,y,w", SUBNORMAL_INPUTS)
-def test_subnormal_inputs_are_not_lost(backend, dtype, c, h, y, w):
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("case", SUBNORMAL_INPUTS)
+def test_subnormal_inputs_reach_the_mean(backend, dtype, case):
+    """Processors that read subnormal numbers as zero must not lose them."""
+
     def a(x):
         return backend.array(np.asarray(x, dtype=dtype))
 
-    initial = Gaussian.from_covariance(stx.diag(a([c])), limits=ROOMY).online(max_observations=2)
+    def run(c, h, y, w):
+        prior = Gaussian.from_covariance(stx.diag(a([c, 1])), limits=ROOMY)
+        empty = prior.online(max_observations=2)
+        return empty.condition(stx.dense(h), y, noise_precision=w)
 
-    def update(h, y, precision):
-        return initial.condition(stx.dense(a([[h]])), a([y]), noise_precision=precision)
-
-    for precision in (a([w]), a(w), w):
-        assert update(h, y, precision).status == stx.Status.UNRESOLVED
-    # An exact zero in its place is an answer.
-    tiny = np.finfo(dtype).tiny
-    healthy = [0.0 if v < tiny else v for v in (h, y, w)]
-    for precision in (a([healthy[2]]), healthy[2]):
-        state = update(*healthy[:2], precision)
+    unit = Fraction(float(np.finfo(dtype).tiny))
+    c, h, y, w = (float(-Fraction(v) * unit if v < 0 else v) for v in case)
+    c, h, y, w = (float(dtype(v)) for v in (c, h, y, w))
+    exact = [Fraction(v) for v in (c, h, y, w)]
+    mean = exact[0] * exact[1] * exact[2] * exact[3] / (1 + exact[0] * exact[1] ** 2 * exact[3])
+    arrays = (a([[h, 0]]), a([y]))
+    updates = [lambda h, y, w: run(c, h, y, w)]
+    if backend.name == "jax":
+        updates.append(jax.jit(updates[0]))
+    for update in updates:
+        for precision in (a([w]), a(w)):
+            state = update(*arrays, precision)
+            if mean >= unit:
+                assert state.status == stx.Status.OK
+                assert_close(state.mean(), [float(mean), 0], rtol=1e-3, atol=0)
+            elif state.status == stx.Status.OK:
+                assert_close(state.mean(), [0, 0], rtol=0, atol=float(unit))
+        # An exact zero in the place of each subnormal number has an exact answer.
+        healthy = (a([[max(0, case[1]), 0]]), a([max(0, case[2])]), a([max(0, case[3])]))
+        state = update(*healthy)
         assert state.status == stx.Status.OK
-        assert_close(state.mean(), [0], rtol=0, atol=0)
+        assert_close(state.mean(), [0, 0], rtol=0, atol=0)
+    python = run(c, *arrays, w)
+    assert python.status == run(c, *arrays, a([w])).status
 
 
-@pytest.mark.parametrize(
-    "dtype,c,h,y", [(np.float64, 1e280, 1e-310, 1e10), (np.float32, 1e25, 1e-40, 1e3)]
-)
-def test_removal_uncovers_a_subnormal_row(backend, dtype, c, h, y):
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_removal_uncovers_a_subnormal_row(backend, dtype):
     def a(x):
         return backend.array(np.asarray(x, dtype=dtype))
 
-    # The second slot moves the mean to 3 / 2. Beside that the first one is negligible.
+    c, tiny = (1e25 if dtype == np.float32 else 1e280), np.finfo(dtype).tiny
     initial = Gaussian.from_covariance(stx.diag(a([c])), limits=ROOMY).online(max_observations=2)
+    h, y = float(dtype(tiny / 128)), 1e3
     state = initial.condition(stx.dense(a([[h], [1]])), a([y, 3]), noise=a([1, c]))
+    # The second slot hides the first one, which alone holds the whole mean.
+    for law, mean in ((state, 1.5), (state.remove(0), 1.5), (state.remove(1), c * h * y)):
+        assert law.status == stx.Status.OK
+        assert_close(law.mean(), [mean], rtol=1e-3, atol=0)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_subnormal_mix_of_a_selection(backend, dtype):
+    def a(x):
+        return backend.array(np.asarray(x, dtype=dtype))
+
+    c, tiny = (1e25 if dtype == np.float32 else 1e280), np.finfo(dtype).tiny
+    h = float(dtype(tiny / 128))
+    initial = Gaussian.from_covariance(stx.diag(a([1, 1, c])), limits=ROOMY).online(
+        max_observations=2
+    )
+
+    def update(mix, picked):
+        rows = stx.dense(a([mix])) @ stx.selection(backend.array(np.array(picked)), 3)
+        return initial.condition(rows, a([1e3]), noise=a([1]))
+
+    state = update([0, h], [0, 2])
     assert state.status == stx.Status.OK
-    assert_close(state.mean(), [1.5], rtol=1e-5, atol=0)
-    assert_close(state.remove(0).mean(), [1.5], rtol=1e-5, atol=0)
-    # Alone, it holds the whole mean.
-    assert state.remove(1).status == stx.Status.UNRESOLVED
+    assert_close(state.mean(), [0, 0, c * h * 1e3], rtol=1e-3, atol=0)
+    # The sum of two entries is out of sight, unless a normal entry hides it.
+    assert update([h, h], [2, 2]).status == stx.Status.UNRESOLVED
+    assert update([1, h], [0, 0]).status == stx.Status.OK
+
+
+def test_subnormal_noise_correlation(backend):
+    def a(x):
+        return backend.array(np.asarray(x, dtype=np.float32))
+
+    # Small variances, whose covariance is subnormal but far from negligible.
+    unit = 2.0**-124
+    prior = Gaussian.from_covariance(stx.diag(a([unit, unit])), limits=ROOMY)
+    noise = np.array([[1, 0.125], [0.125, 1]])
+    state = prior.online(max_observations=2).condition(
+        stx.dense(a(np.eye(2))), a([1, 0]), noise=stx.dense(a(noise * unit))
+    )
+    assert state.status == stx.Status.OK
+    assert_close(state.mean(), np.linalg.solve(np.eye(2) + noise, [1, 0]), rtol=1e-5, atol=0)
+
+
+@pytest.mark.torch
+def test_subnormal_inputs_fullgraph():
+    torch = pytest.importorskip("torch")
+    tiny = torch.finfo(torch.float32).tiny
+
+    def run(c, h, y, w):
+        state = Gaussian.from_covariance(stx.diag(c), limits=ROOMY).online(max_observations=1)
+        state = state.condition(stx.dense(h), y, noise_precision=w)
+        return state.mean(), state.status
+
+    c, y = torch.tensor([8.0]), torch.tensor([0.875 * tiny], requires_grad=True)
+    compiled = torch.compile(run, fullgraph=True, backend="aot_eager", isolate_recompiles=True)
+    mean, status = compiled(c, torch.tensor([[0.5]]), y, torch.ones(1))
+    assert status == stx.Status.OK
+    assert_close(mean, [0.875 * tiny * 4 / 3], rtol=1e-5, atol=0)
+    assert_close(torch.autograd.grad(mean.sum(), y)[0], [4 / 3], rtol=1e-5, atol=0)
 
 
 @pytest.mark.parametrize(
