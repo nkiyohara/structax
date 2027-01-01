@@ -366,7 +366,9 @@ def test_closure_failed_numeric_updates_match_rebuild_and_do_not_corrupt_closure
         with np.errstate(all="ignore"):
             f_cl = closure.factor(op, limits=LIMITS)
             f_ref = stx.factor(op, limits=LIMITS)
-        assert int(f_cl.status) == int(f_ref.status)
+        # Nonfinite input cannot refute a promise, even if a rebuild reports VIOLATED.
+        expected = int(f_ref.status) if np.isfinite(case).all() else stx.Status.UNRESOLVED
+        assert int(f_cl.status) == expected
         if int(f_cl.status) != stx.Status.OK:
             sol = stx.results(stx.solve(f_cl, rhs), limits=LIMITS, verify_residuals=False)
             assert int(sol.status) == int(f_cl.status)
