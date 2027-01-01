@@ -708,12 +708,18 @@ def _rebuild(state, window: Window, gate: Gate, storage: Storage):
             size = k.where(_normal(change), _floor_exp(change) + rest[:, None], _ABSENT)
             highest = k.maximum(highest, size)
             changes.append((change, rest[:, None]))
+
+        def total(up):
+            mean = _scaled(prior, up)
+            for change, rest in changes:
+                mean = mean + k.ldexp(change, rest + up)
+            return k.ldexp(mean, -up)
+
         # Terms that are subnormal can have a normal sum, so add those further up.
+        # Derivatives can be large where the terms are tiny or zero, so never shift them.
         up = k.where(highest < info.minexp + 2 * info.nmant, 3 * info.nmant, 0)
-        mean = _scaled(prior, up)
-        for change, rest in changes:
-            mean = mean + k.ldexp(change, rest + up)
-        mean = k.ldexp(mean, -up)
+        direct = total(0 * up)
+        mean = stop_gradient(total(up)) + (direct - stop_gradient(direct))
         return mean[:, 0] if window.location.ndim == 1 else mean
 
     location, gate = gate.check_finite(posterior_mean(dual))

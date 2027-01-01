@@ -1042,3 +1042,38 @@ def test_omitted_subnormal_mix_row(backend, dtype):
     # The same row still matters once it has a precision.
     state = initial.condition(rows, a([1e10, 1]), noise_precision=a([1, 1]))
     assert state.status == stx.Status.UNRESOLVED
+
+
+@pytest.mark.parametrize(
+    "dtype,size", [(np.float32, 1e10), (np.float64, 1e100), (np.float64, 1e140)]
+)
+@pytest.mark.parametrize("m", [0.0, 0.75])
+def test_large_derivative_at_a_tiny_mean(autodiff_backend, dtype, size, m):
+    backend = autodiff_backend
+
+    def a(x):
+        return backend.array(np.asarray(x, dtype=dtype))
+
+    m = m * float(np.finfo(dtype).tiny)
+
+    prior = Gaussian.from_covariance(stx.diag(a([size])), mean=a([m]), limits=ROOMY)
+    initial = prior.online(max_observations=1)
+
+    def update(x):
+        return initial.condition(stx.dense(x[None, None]), a([size]), noise=a([1]))
+
+    def mean(x):
+        return update(x).mean()[0]
+
+    assert update(a(0)).status == stx.Status.OK
+    # The mean is m + size * x * (size - x * m) / (1 + size * x^2).
+    if backend.name == "jax":
+        _, forward = jax.jit(lambda x: jax.jvp(mean, (x,), (a(1),)))(a(0))
+        reverse = jax.jit(jax.grad(mean))(a(0))
+    else:
+        import torch
+
+        _, forward = torch.func.jvp(mean, (a(0),), (a(1),))
+        reverse = torch.func.grad(mean)(a(0))
+    assert_close(forward, size**2, rtol=1e-5, atol=0)
+    assert_close(reverse, size**2, rtol=1e-5, atol=0)
