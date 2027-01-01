@@ -506,6 +506,28 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#what-is-structax" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What is Structax?
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#examples" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Examples
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#performance" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -517,10 +539,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#when-to-use-it" class="md-nav__link">
+  <a href="#guarantees" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        When to use it
+        Guarantees
       </span>
     </span>
   </a>
@@ -528,10 +550,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#limits-and-correctness" class="md-nav__link">
+  <a href="#ecosystem" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Limits and correctness
+        Ecosystem
       </span>
     </span>
   </a>
@@ -3024,6 +3046,28 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#what-is-structax" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What is Structax?
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#examples" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Examples
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#performance" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -3035,10 +3079,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#when-to-use-it" class="md-nav__link">
+  <a href="#guarantees" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        When to use it
+        Guarantees
       </span>
     </span>
   </a>
@@ -3046,10 +3090,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#limits-and-correctness" class="md-nav__link">
+  <a href="#ecosystem" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Limits and correctness
+        Ecosystem
       </span>
     </span>
   </a>
@@ -3096,15 +3140,12 @@
 
 
 <h1 id="structax"><img alt="" class="hero-icon" height="42" src="assets/icon-light.svg#only-light" style="vertical-align:-0.24em" width="42" /><img alt="" class="hero-icon" height="42" src="assets/icon-dark.svg#only-dark" style="vertical-align:-0.24em" width="42" /> Structax<a class="headerlink" href="#structax" title="Permanent link">&para;</a></h1>
-<p>Structax is structured linear algebra for JAX, PyTorch and NumPy. Write a linear operator
-from its structure and state the quantities you need: solves, log determinants, inverse
-diagonals, samples and exact derivatives. Structax plans them together while <code>jax.jit</code> or
-<code>torch.compile</code> traces, so the 80 GB dense problem below needs only small core factors:
-one <span class="arithmatex">\(20 \times 20\)</span> Cholesky for the queries, plus a <span class="arithmatex">\(40 \times 40\)</span> LU for <code>jax.grad</code>.</p>
+<p>Structax is structured linear algebra for JAX, PyTorch and NumPy. Describe a matrix from
+its structure and ask for solves, log determinants, inverse diagonals, samples and exact
+derivatives. Structax plans them together, so the 80 GB dense problem below reduces to
+small shared factors.</p>
 <div class="language-sh highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>pip<span class="w"> </span>install<span class="w"> </span>structax
 </code></pre></div>
-<p>A solve, a log determinant, the precision diagonal <span class="arithmatex">\(\operatorname{diag}(K^{-1})\)</span> and a
-gradient for a <span class="arithmatex">\(100{,}000 \times 100{,}000\)</span> covariance matrix <span class="arithmatex">\(K\)</span>:</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
 <a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>
@@ -3140,23 +3181,61 @@ gradient for a <span class="arithmatex">\(100{,}000 \times 100{,}000\)</span> co
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>n = 100,000  yᵀK⁻¹y = 69464.82  log|K| = 38688.98
 <a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>grad shapes: (100000,) (100000, 20)
 </code></pre></div>
-<p>The dense matrix is never formed. Through the Woodbury identity and the matrix
-determinant lemma, a <code>gp_terms</code> call computes one <span class="arithmatex">\(20 \times 20\)</span> Cholesky factor and
-shares it across the three outputs. A <code>jax.grad</code> call computes the same factor once for
-the value and the gradient, plus a <span class="arithmatex">\(40 \times 40\)</span> LU for the derivative of the log
-determinant.
-For <span class="arithmatex">\(U\)</span> of size <span class="arithmatex">\(n \times k\)</span> the work is <span class="arithmatex">\(O(n k^2 + k^3)\)</span> and the storage <span class="arithmatex">\(O(n k)\)</span>, rather
-than <span class="arithmatex">\(O(n^3)\)</span> and <span class="arithmatex">\(O(n^2)\)</span>. The diagram shows a solve and a log determinant sharing one
-factor.</p>
+<p>The dense matrix is never formed: the three queries share one <span class="arithmatex">\(20 \times 20\)</span> Cholesky factor.
+A <code>jax.grad</code> call computes that factor once for the value and the gradient, plus a
+<span class="arithmatex">\(40 \times 40\)</span> LU for the derivative of the log determinant.
+<a href="guide/planning-and-limits/#reading-explain"><code>stx.plan</code></a>
+shows the chosen rules before anything runs.</p>
 <p><img alt="Solve and log determinant sharing one core factorization" src="figures/plan-light.svg#only-light" />
 <img alt="Solve and log determinant sharing one core factorization" src="figures/plan-dark.svg#only-dark" /></p>
-<p>A different structure for <span class="arithmatex">\(K\)</span> gives a different plan for the same queries;
-<a href="getting-started/#swap-the-structure">Get started</a> shows a Kronecker product and a
-block-tridiagonal matrix. To inspect a plan before execution, build it with
-<a href="guide/planning-and-limits/#reading-explain"><code>plan = stx.plan(queries)</code></a> and call
-<code>plan.explain()</code>, <code>plan.cost()</code>, <code>plan.diagram()</code> or <code>plan.program()</code>. The same
-decorators work under <code>torch.compile</code> for PyTorch tensors, as
-<a href="guide/frameworks-and-backends/">frameworks and backends</a> shows.</p>
+<h2 id="what-is-structax">What is Structax?<a class="headerlink" href="#what-is-structax" title="Permanent link">&para;</a></h2>
+<p><img alt="The layers of Structax between applications and the JAX, PyTorch and NumPy backends" src="figures/stack-light.svg#only-light" />
+<img alt="The layers of Structax between applications and the JAX, PyTorch and NumPy backends" src="figures/stack-dark.svg#only-dark" /></p>
+<table>
+<thead>
+<tr>
+<th>Layer</th>
+<th>Role</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="guide/operators-and-queries/">Operators and queries</a></td>
+<td>Build a matrix from diagonal, low-rank, Kronecker, block-tridiagonal, sparse, Toeplitz and other parts, and state the quantities you need</td>
+</tr>
+<tr>
+<td><a href="guide/planning-and-limits/">Query planner</a></td>
+<td>Choose algebraic rules for all queries together and share factors between them</td>
+</tr>
+<tr>
+<td><a href="guide/derivatives/">Exact derivatives</a></td>
+<td>Differentiate the mathematical query in JAX and PyTorch, reusing its factors</td>
+</tr>
+<tr>
+<td><a href="concepts/contracts/">Safety and verification</a></td>
+<td>Bound formed matrices with <code>stx.Limits</code>, check solves with <code>verify_residuals</code>, and optionally bound errors with <code>stx.certify</code> or check NumPy plans in Lean 4</td>
+</tr>
+</tbody>
+</table>
+<p>Structax suits matrices that are too large to form and whose structure is known. For a
+small or unstructured matrix, <code>jnp.linalg</code> or <code>numpy.linalg</code> is usually sufficient.
+Structax does not detect structure in a dense array;
+<a href="getting-started/#starting-from-a-dense-array"><code>stx.api.suggest_structure</code></a>
+inspects one and suggests builders.</p>
+<h2 id="examples">Examples<a class="headerlink" href="#examples" title="Permanent link">&para;</a></h2>
+<table class="showcase">
+<tr>
+<td><a href="examples/gp-hyperparameters/"><img alt="Random-feature GP fitted by L-BFGS on 10,000 points" src="figures/examples/gp-hypers-posterior-light.svg#only-light" /><img alt="Random-feature GP fitted by L-BFGS on 10,000 points" src="figures/examples/gp-hypers-posterior-dark.svg#only-dark" />Gaussian processes</a></td>
+<td><a href="examples/state-space-gp/"><img alt="Matérn-3/2 posterior from the state-space smoother" src="figures/examples/state-space-gp-posterior-light.svg#only-light" /><img alt="Matérn-3/2 posterior from the state-space smoother" src="figures/examples/state-space-gp-posterior-dark.svg#only-dark" />State-space GPs &amp; Kalman smoothing</a></td>
+<td><a href="examples/laplace-uncertainty/"><img alt="Laplace predictive uncertainty of a trained tanh network" src="figures/examples/laplace-predictive-light.svg#only-light" /><img alt="Laplace predictive uncertainty of a trained tanh network" src="figures/examples/laplace-predictive-dark.svg#only-dark" />Neural network uncertainty</a></td>
+</tr>
+<tr>
+<td><a href="examples/graphs/"><img alt="Shortcuts carry heat across the grid at once" src="figures/examples/graphs-heat-light.svg#only-light" /><img alt="Shortcuts carry heat across the grid at once" src="figures/examples/graphs-heat-dark.svg#only-dark" />Diffusion on graphs</a></td>
+<td><a href="examples/second-order-training/"><img alt="Matrix-free Gauss–Newton against Adam" src="figures/examples/second-order-loss-light.svg#only-light" /><img alt="Matrix-free Gauss–Newton against Adam" src="figures/examples/second-order-loss-dark.svg#only-dark" />Second-order training</a></td>
+<td><a href="examples/optimal-transport-bures/"><img alt="The Bures–Wasserstein geodesic between two Gaussians" src="figures/examples/bures-geodesic-light.svg#only-light" /><img alt="The Bures–Wasserstein geodesic between two Gaussians" src="figures/examples/bures-geodesic-dark.svg#only-dark" />Optimal transport &amp; geometry</a></td>
+</tr>
+</table>
+<p>See <a href="examples/">all 25 examples</a>, each a notebook that opens in Colab.</p>
 <h2 id="performance">Performance<a class="headerlink" href="#performance" title="Permanent link">&para;</a></h2>
 <p>On one CPU core, a diagonal plus rank-50 solve and log determinant took 1.1 s at
 <span class="arithmatex">\(n = 1{,}000{,}000\)</span>, compared with 35 s for dense JAX at <span class="arithmatex">\(n = 16{,}000\)</span>
@@ -3219,36 +3298,44 @@ implementations with default residual checks (<code>verify_residuals=True</code>
 alternatives, it was 2.0× faster than PCG + SLQ (with an exact log determinant instead of
 a 0.0394% SLQ error), 42.3× faster than a sequential scan on the Kalman filter and 3.7×
 faster than full rebuild on online updates.</p>
-<p>On the other three workloads, hand-written code without checks is faster (checked /
-unchecked / hand-written: 11.994 / 8.749 / 3.420 ms for the filter, 12.533 / 12.542 /
-5.034 ms for online updates and 3.922 / 3.623 / 2.085 ms for the GP gradient), while
-Structax retains per-step checks and status tracking.</p>
-<p>Median first-call latency, including planning and compilation, was 4.7 s on the filter
-and 1.5–4.3 s on the other four workloads. See
+<p>Specialized hand-written code without checks is faster on the other three workloads; see
 <a href="guide/benchmarks/#rtx-3090-benchmarks">RTX 3090 benchmarks</a>
-for provenance, unchecked timings, PyTorch results and reproduction commands.</p>
-<h2 id="when-to-use-it">When to use it<a class="headerlink" href="#when-to-use-it" title="Permanent link">&para;</a></h2>
-<p>Structax is intended for matrices too large to form densely whose structure is known,
-for computing several quantities of one matrix (solves, log determinants, variances,
-draws), and for differentiating through them. For a small or unstructured dense matrix,
-or a single solve, <code>jnp.linalg</code> or <code>numpy.linalg</code> is usually sufficient.</p>
-<p>Operators compose from diagonal, low-rank, Kronecker, banded, block-tridiagonal, sparse,
-Toeplitz, hierarchical, state-space and tensor-network parts, and from sums, products,
-blocks and inverses of these. Structax does not detect structure in a dense array.
-<a href="getting-started/#starting-from-a-dense-array"><code>stx.api.suggest_structure</code></a> inspects an
-existing array and suggests builders and promises to check.</p>
-<h2 id="limits-and-correctness">Limits and correctness<a class="headerlink" href="#limits-and-correctness" title="Permanent link">&para;</a></h2>
-<p>By default a plan forms no matrix with more entries than the largest input array or the
-longest vector dimension of the query; requesting a dense result also allows space for
-that result. A query with no plan within the limits raises <code>stx.PlanningError</code> before
-any computation and lists options that fit.</p>
-<p>With the default <code>verify_residuals=True</code>, a direct square solve is checked by applying
-<span class="arithmatex">\(K\)</span> as written, as defined in
-<a href="guide/results-and-failures/#what-a-solve-checks">residual checks</a>. Use
-<a href="reference/certification/"><code>stx.certify</code></a> to check a returned solve or action with
-exact dyadic or vectorized floating-point bounds.</p>
-<p>Structax is in pre-1.0 development. APIs may change between minor versions; see the
-<a href="guide/migration/">migration guide</a>.</p>
+for unchecked timings, first-call latency, PyTorch results and reproduction commands.</p>
+<h2 id="guarantees">Guarantees<a class="headerlink" href="#guarantees" title="Permanent link">&para;</a></h2>
+<p>A query with no plan within <code>stx.Limits</code> raises <code>stx.PlanningError</code> before any
+computation, so Structax never forms a larger dense matrix silently, and it adds no jitter
+or truncation. Direct square solves check their backward error by default
+(<code>verify_residuals=True</code>), and every result has an explicit status. Backward error alone
+does not bound the forward error; <a href="reference/certification/"><code>stx.certify</code></a>
+checks a returned solve or action with exact dyadic or vectorized floating-point error
+bounds. Optional experimental Lean 4 checkers verify supported NumPy plans, and ordinary
+execution needs no Lean. See
+<a href="concepts/contracts/">contracts</a>,
+<a href="guide/results-and-failures/#what-a-solve-checks">residual checks</a>
+and <a href="concepts/lean-proofs/">Lean proofs</a>.</p>
+<h2 id="ecosystem">Ecosystem<a class="headerlink" href="#ecosystem" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Use with</th>
+<th>Support</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>JAX, Flax, Equinox</td>
+<td><code>jit</code>, <code>vmap</code>, <code>jvp</code> and <code>grad</code>; on NVIDIA GPUs, <code>pip install "jax[cuda12]" structax</code></td>
+</tr>
+<tr>
+<td>PyTorch, NumPy, SciPy, Lineax</td>
+<td>Autograd and <code>torch.compile</code>, eager NumPy, SciPy sparse matrices and Lineax operators; see <a href="guide/frameworks-and-backends/">frameworks and backends</a></td>
+</tr>
+<tr>
+<td>Domain modules</td>
+<td><a href="guide/distributions/">Distributions</a>, <a href="guide/state-space-and-control/">state space and control</a>, <a href="guide/curvature/">curvature</a> and <a href="guide/derivatives/">implicit differentiation</a></td>
+</tr>
+</tbody>
+</table>
 <h2 id="documentation">Documentation<a class="headerlink" href="#documentation" title="Permanent link">&para;</a></h2>
 <ul>
 <li><a href="getting-started/">Get started</a>: the terms of a Gaussian likelihood for three
@@ -3276,6 +3363,8 @@ exact dyadic or vectorized floating-point bounds.</p>
 <li><a href="reference/">API reference</a>: the public names, page by page.</li>
 <li><a href="llms.txt">llms.txt</a>: a plain-text summary of this version for coding agents.</li>
 </ul>
+<p>Structax is pre-1.0, and APIs may change between minor versions; see the
+<a href="guide/migration/">migration guide</a>.</p>
 
 
 
