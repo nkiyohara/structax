@@ -217,8 +217,8 @@ def resolve(node, names):
     if isinstance(node, ast.Subscript) and (key := literal(node.slice)):
         mapping = resolve(node.value, names)
         if isinstance(mapping, ast.Dict):
-            for field, value in reversed(list(zip(mapping.keys, mapping.values))):
-                if literal(field) == key:
+            for dict_key, value in reversed(list(zip(mapping.keys, mapping.values))):
+                if literal(dict_key) == key:
                     return value
     return node
 
@@ -878,9 +878,9 @@ def move_signature(tree, name, dependencies, module_bindings):
     parent = ""
     for part in name.split(".")[:-1]:
         parent = f"{parent}.{part}" if parent else part
-        if not part.startswith("Test") or not isinstance(tree[parent], ast.ClassDef):
+        if not part.startswith("Test") or not isinstance(tree[parent + "."], ast.ClassDef):
             return None
-        owners.append(tree[parent])
+        owners.append(tree[parent + "."])
     context = []
     pending = [test]
     for owner in owners:

@@ -1033,3 +1033,15 @@ def test_retirement_is_scoped_to_an_exact_class_method(revisions):
     report = list(inspect("HEAD^", "HEAD"))
     assert {f.scope for f in report if f.blocking} == {"TestOther.test_action"}
     assert any(f.scope == "TestOld.test_action" and not f.blocking for f in report)
+
+
+def test_class_move_preserves_inherited_marks(revisions):
+    commit, inspect = revisions
+    source = (
+        "@pytest.mark.parametrize('x', [1, 2])\nclass TestOld:\n    def test_x(self, x): assert x"
+    )
+    commit({OLD: source})
+    commit({OLD: None, NEW: source})
+    assert not any(f.blocking for f in inspect("HEAD^", "HEAD"))
+    commit({OLD: source.replace("[1, 2]", "[1]"), NEW: None})
+    assert any(f.blocking for f in inspect("HEAD^", "HEAD"))
