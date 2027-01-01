@@ -74,9 +74,9 @@ decorators work under `torch.compile` for PyTorch tensors, as
 
 ## Performance
 
-On one CPU core, a diagonal plus rank-50 solve and log determinant took 1.4 s at
-$n = 1{,}000{,}000$, compared with 22 s for dense JAX at $n = 16{,}000$
-([measurement details](guide/frameworks-and-backends.md#cpu-scaling)).
+On one CPU core, a diagonal plus rank-50 solve and log determinant took 1.1 s at
+$n = 1{,}000{,}000$, compared with 35 s for dense JAX at $n = 16{,}000$
+([measurement details](guide/benchmarks.md#cpu-scaling)).
 
 ![Time per call against matrix size for Structax and dense JAX](figures/scaling-light.svg#only-light)
 ![Time per call against matrix size for Structax and dense JAX](figures/scaling-dark.svg#only-dark)
@@ -106,7 +106,7 @@ Structax retains per-step checks and status tracking.
 
 Median first-call latency, including planning and compilation, was 4.7 s on the filter
 and 1.5–4.3 s on the other four workloads. See
-[RTX 3090 benchmarks](guide/frameworks-and-backends.md#rtx-3090-benchmarks)
+[RTX 3090 benchmarks](guide/benchmarks.md#rtx-3090-benchmarks)
 for provenance, unchecked timings, PyTorch results and reproduction commands.
 
 ## When to use it
@@ -156,6 +156,9 @@ Structax is in pre-1.0 development. APIs may change between minor versions; see 
 - [Distributions](guide/distributions.md) and
   [state space and control](guide/state-space-and-control.md): Gaussian and Student-t
   models, state-space models and Riccati equations.
+- [Frameworks and backends](guide/frameworks-and-backends.md) and
+  [benchmarks](guide/benchmarks.md): the JAX, PyTorch and NumPy integrations, and the
+  timings with their provenance.
 - [Contracts](concepts/contracts.md), [how it works](concepts/how-it-works.md) and
   [Lean proofs](concepts/lean-proofs.md): the guarantees, the planner, and the
   experimental Lean 4 verification of supported programs.

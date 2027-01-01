@@ -1,0 +1,38 @@
+{
+  "commit": "b30340437c43cb7b7566b9397690f3d5e9760503",
+  "structax_version": "0.6.0",
+  "jax_version": "0.12.1",
+  "python_version": "3.13.18",
+  "cpu_model": "AMD EPYC 7402P 24-Core Processor",
+  "logical_cpus": 2,
+  "environment": {
+    "OMP_NUM_THREADS": "1",
+    "OPENBLAS_NUM_THREADS": "1",
+    "MKL_NUM_THREADS": "1",
+    "XLA_FLAGS": "--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1"
+  },
+  "dtype": "float64",
+  "rank": 50,
+  "repeat": {
+    "structax": 5,
+    "dense": 2
+  },
+  "seconds": {
+    "structax": {
+      "1000": 0.0010378062725067139,
+      "3000": 0.0015564393252134323,
+      "10000": 0.005129787139594555,
+      "30000": 0.01931790355592966,
+      "100000": 0.1031008381396532,
+      "300000": 0.3066444806754589,
+      "1000000": 1.0679830638691783
+    },
+    "dense": {
+      "1000": 0.015351940877735615,
+      "2000": 0.1256791641935706,
+      "4000": 0.7540639494545758,
+      "8000": 4.953962894156575,
+      "16000": 34.544997467659414
+    }
+  }
+}

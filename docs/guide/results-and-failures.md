@@ -118,24 +118,27 @@ $$
 $$
 
 A lower bound $M$ makes this an upper estimate of joint backward error.
+
 For a stored $m \times n$ matrix the check uses
-$M=\max(\max_{ij}|a_{ij}|,\|A\|_F/\sqrt{\min(m,n)})$.
-Each entry is a component of $A e_j$, and the sum of squared singular values
-is at most $\min(m,n)\|A\|_2^2$. The check scales entries before squaring
-and keeps the largest entry magnitude if it is subnormal or if the
-stronger endpoint would overflow. Rounding a subnormal norm to the
+$M=\max(\max_{ij}|a_{ij}|,\|A\|_F/\sqrt{\min(m,n)})$. Each entry is a component of
+$A e_j$, and the sum of squared singular values is at most $\min(m,n)\|A\|_2^2$.
+
+The check scales entries before squaring and keeps the largest entry magnitude if it is
+subnormal or if the stronger endpoint would overflow. Rounding a subnormal norm to the
 nearest representable value can substantially overstate the lower bound.
-The same estimates apply to disjoint subsets of stored entries, including
-the main diagonal blocks of a block-banded matrix. Direct sums take the
-largest available block bound and Kronecker products multiply factor bounds
-when all the necessary endpoints are known. Products of independent
-factors combine binary exponents before rescaling. If the final product
-exceeds the finite range, the largest finite value is still a valid
-lower bound. The corresponding upper bound is positive infinity.
-If the lower endpoint is unknown the check reuses
-$\|Ax\|_2$ in place of $M\|x\|_2$. These implications assume exact arithmetic
-and the stated structural promises. A loose upper bound cannot justify acceptance.
-A zero numerator and denominator give zero.
+
+The same estimates apply to disjoint subsets of stored entries, including the main
+diagonal blocks of a block-banded matrix. Direct sums take the largest available block
+bound and Kronecker products multiply factor bounds when all the necessary endpoints are
+known.
+
+Products of independent factors combine binary exponents before rescaling. If the final
+product exceeds the finite range, the largest finite value is still a valid lower bound.
+The corresponding upper bound is positive infinity.
+
+If the lower endpoint is unknown the check reuses $\|Ax\|_2$ in place of $M\|x\|_2$.
+These implications assume exact arithmetic and the stated structural promises. A loose
+upper bound cannot justify acceptance. A zero numerator and denominator give zero.
 
 The default direct check measures the returned solution in working
 precision. Let $n$ be the larger matrix dimension and $\epsilon$ the machine
@@ -147,13 +150,13 @@ $$
 \eta \leq \tau(n, \mathrm{dtype}) = \frac{8n\epsilon}{1+8n\sqrt{\epsilon}}.
 $$
 
-The first term allows for roundoff accumulating with dimension. The
-second asks for about half the significand bits of relative accuracy in
-the measured residual. At this scale $\eta^2\leq\epsilon$. Adding the two
-fractions enforces both requirements and avoids switching policies at
-a particular dimension. The cutoff increases monotonically with $n$. It is
-close to $8n\epsilon$ when $8n\sqrt{\epsilon}\ll1$ and increases smoothly toward
-$\sqrt{\epsilon}$. At $n=0$ it is zero.
+The first term allows for roundoff accumulating with dimension. The second asks for
+about half the significand bits of relative accuracy in the measured residual.
+
+At this scale $\eta^2\leq\epsilon$. Adding the two fractions enforces both requirements
+and avoids switching policies at a particular dimension. The cutoff increases
+monotonically with $n$. It is close to $8n\epsilon$ when $8n\sqrt{\epsilon}\ll1$ and
+increases smoothly toward $\sqrt{\epsilon}$. At $n=0$ it is zero.
 
 Execution and the program check use the same cutoff rounded to the real
 component dtype. Adjacent dimensions can share a cutoff. The limit stays

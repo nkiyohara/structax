@@ -77,7 +77,8 @@ grad shapes: (100000,) (100000, 20)
 The dense matrix is never formed. Through the Woodbury identity and the matrix
 determinant lemma, a `gp_terms` call computes one 20 × 20 Cholesky factor and shares it
 across the three outputs. A `jax.grad` call computes the same factor once for the value
-and the gradient, plus a 40 × 40 LU for the derivative of the log determinant. [`stx.plan`](https://nkiyohara.github.io/structax/latest/guide/planning-and-limits/#reading-explain)
+and the gradient, plus a 40 × 40 LU for the derivative of the log determinant.
+[`stx.plan`](https://nkiyohara.github.io/structax/latest/guide/planning-and-limits/#reading-explain)
 shows the chosen rules before anything runs. The diagram shows a solve and a log
 determinant sharing one factor.
 
@@ -88,9 +89,9 @@ determinant sharing one factor.
 
 ## Performance
 
-On one CPU core, a diagonal plus rank-50 solve and log determinant took 1.4 s at
-n = 1,000,000, compared with 22 s for dense JAX at n = 16,000
-([measurement details](https://nkiyohara.github.io/structax/latest/guide/frameworks-and-backends/#cpu-scaling)).
+On one CPU core, a diagonal plus rank-50 solve and log determinant took 1.1 s at
+n = 1,000,000, compared with 35 s for dense JAX at n = 16,000
+([measurement details](https://nkiyohara.github.io/structax/latest/guide/benchmarks/#cpu-scaling)).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://nkiyohara.github.io/structax/latest/figures/scaling-dark.svg">
@@ -122,7 +123,7 @@ Structax retains per-step checks and status tracking.
 
 Median first-call latency, including planning and compilation, was 4.7 s on the filter
 and 1.5–4.3 s on the other four workloads. See
-[RTX 3090 benchmarks](https://nkiyohara.github.io/structax/latest/guide/frameworks-and-backends/#rtx-3090-benchmarks)
+[RTX 3090 benchmarks](https://nkiyohara.github.io/structax/latest/guide/benchmarks/#rtx-3090-benchmarks)
 for provenance, unchecked timings, PyTorch results and reproduction commands.
 
 ## When to use it

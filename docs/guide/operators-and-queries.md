@@ -463,6 +463,64 @@ apply_push_through
     np.testing.assert_allclose(z, np.linalg.solve(dense, X.T @ b), rtol=1e-10)
     ```
 
+## Growing and shrinking a Cholesky factor
+
+When rows and columns join or leave a positive definite matrix, a saved Cholesky factor
+can follow without factoring the matrix again.
+[`stx.factor_updates.append_cholesky(F, B, D)`](../reference/queries.md) factors
+
+$$
+\begin{bmatrix} A & B \\ B^{\mathsf H} & D \end{bmatrix}
+$$
+
+from a factor $F$ of $A$. It solves with the saved root and factors only the $k \times k$
+Schur complement $D - B^{\mathsf H} A^{-1} B$, which takes $O(n^2 k + k^3)$ work.
+`stx.factor_updates.delete_cholesky(F, indices)` removes rows and columns and updates
+only the part of the factor that follows the first deleted index.
+
+Here a kernel matrix gains two points and then loses the oldest one:
+
+```python
+import jax
+import jax.numpy as jnp
+
+import structax as stx
+
+jax.config.update("jax_enable_x64", True)
+x = jnp.linspace(0.0, 1.0, 6)
+K = jnp.exp(-0.5 * (x[:, None] - x) ** 2 / 0.3**2) + 0.1 * jnp.eye(6)
+y = jnp.sin(4 * x)
+
+F = stx.factor(stx.dense(K[:4, :4], stx.positive_definite))  # the first four points
+grown = stx.factor_updates.append_cholesky(F, K[:4, 4:], K[4:, 4:])  # all six
+window = stx.factor_updates.delete_cholesky(grown, 0)  # the last five
+
+alpha, logdet = stx.compute((stx.solve(window, y[1:]), stx.logdet(window)))
+print(grown.shape, window.shape, stx.Status(int(window.status)).name)
+```
+
+```text
+(6, 6) (5, 5) OK
+```
+
+??? success "Checked against a new factorization"
+
+    ```python
+    import numpy as np
+
+    np.testing.assert_allclose(alpha, np.linalg.solve(K[1:, 1:], y[1:]), rtol=1e-10)
+    np.testing.assert_allclose(logdet, np.linalg.slogdet(K[1:, 1:])[1], rtol=1e-12)
+    np.testing.assert_allclose(
+        stx.compute(stx.solve(grown, y)), np.linalg.solve(K, y), rtol=1e-10
+    )
+    ```
+
+Both functions return a factor that later queries and further updates accept. If the
+enlarged matrix is not positive definite, its `status` is `VIOLATED` and the queries
+on it give NaN. `stx.recover(grown, F)` needs operands of the same shape, so it does not
+apply across an append; check `grown.status` instead. For a low-rank change at a fixed
+size, write `F + stx.low_rank(U)`.
+
 ## Sampling from a sum
 
 A query such as `stx.sample(K, key=0)` accepts an integer seed or a backend

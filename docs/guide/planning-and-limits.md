@@ -776,6 +776,63 @@ Combine in one stx.compute((q1, q2)) or reuse F = stx.factor(K, for_queries=...)
 identity around the kept factor, and solves on `F` still measure their backward error
 against `K` as written.
 
+### Reusing a symbolic analysis across values
+
+A sparse factorization first chooses an ordering and finds the filled pattern, which
+depend on the sparsity pattern alone.
+[`stx.sparsity.sparse_factor_closure`](../reference/structures.md) runs that analysis
+once. Each call to `closure.factor` then factors new numbers on the same pattern and
+keeps none of the earlier ones.
+
+The matrix here is $sI + L$ for the Laplacian $L$ of a path with $n$ nodes and three
+shifts $s > 0$. It is strictly diagonally dominant with a positive diagonal, so it is
+positive definite for every shift:
+
+```python
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+import structax as stx
+
+jax.config.update("jax_enable_x64", True)
+n = 50
+i = np.arange(n - 1)
+rows = np.concatenate([np.arange(n), i, i + 1])  # the diagonal, then both off-diagonals
+cols = np.concatenate([np.arange(n), i + 1, i])
+degree = np.full(n, 2.0)
+degree[[0, -1]] = 1.0
+
+
+def values(shift):
+    return jnp.asarray(np.concatenate([shift + degree, -np.ones(2 * (n - 1))]))
+
+
+template = stx.sparsity.static_sparse(values(1.0), rows, cols, (n, n), stx.positive_definite)
+closure = stx.sparsity.sparse_factor_closure(template)  # the symbolic analysis
+b = jnp.ones(n)
+for shift in (0.5, 1.0, 2.0):
+    F = closure.factor(values(shift))  # the numerical factorization
+    x, logdet = stx.compute((stx.solve(F, b), stx.logdet(F)))
+    dense = np.zeros((n, n))
+    dense[rows, cols] = values(shift)
+    np.testing.assert_allclose(x, np.linalg.solve(dense, b), rtol=1e-10)
+    np.testing.assert_allclose(logdet, np.linalg.slogdet(dense)[1], rtol=1e-12)
+    print(shift, stx.Status(int(F.status)).name)
+print(closure.kind, closure.factor_nnz)
+```
+
+```text
+0.5 OK
+1.0 OK
+2.0 OK
+cholesky 99
+```
+
+`closure.factor` also accepts a `static_sparse` matrix, and raises `ValueError` if its
+pattern or ordering differs from the template's. A matrix that is not positive definite
+gives a factor with the status `VIOLATED`.
+
 ## Choosing a CG budget from spectral bounds
 
 If every eigenvalue of a positive definite operator lies in a known interval, CG has an

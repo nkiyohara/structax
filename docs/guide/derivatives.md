@@ -117,33 +117,34 @@ where $A^*\lambda=c$. A changing seed contributes its own pullback.
 The derivative of a selected inverse comes from $-A^{-1}dA A^{-1}$
 on the required support. No derivative of a pivot decision is needed.
 
-Supported real examples include diagonal and dense solves, positive diagonal
-and dense log determinants (including repeated positive eigenvalues),
-Kronecker products of such factors, and a diagonal plus a thin update
-$UV^T$. For a rank-$r$ update, the Woodbury variation keeps the $r$
-smallest diagonal magnitudes in a bordered system of order at most $2r$.
-This avoids cancellation from dividing by those pivots and takes linear
-work and storage at fixed rank.
+Supported real examples include diagonal and dense solves, positive diagonal and dense
+log determinants (including repeated positive eigenvalues), Kronecker products of such
+factors, and a diagonal plus a thin update $UV^T$. For a rank-$r$ update, the Woodbury
+variation keeps the $r$ smallest diagonal magnitudes in a bordered system of order at
+most $2r$. This avoids cancellation from dividing by those pivots and takes linear work
+and storage at fixed rank.
+
 Kronecker log determinants sum the individual factor variations with their
 multiplicities. Positive scalar bands in plain orientation and positive block
-tridiagonals use saved Cholesky roots. Static sparse determinants require
-a compatible Hermitian factor and filled pattern. Methods, gauge-dependent
-spectral coordinates, precision conversions and rules without a mixed
-variation raise `stx.Unsupported`. A failed active output contributes NaNs.
-An unseeded output contributes nothing.
+tridiagonals use saved Cholesky roots. Static sparse determinants require a compatible
+Hermitian factor and filled pattern.
 
-Both planning objectives use these derivatives. Builder `argnums` and bound
-`wrt` price the joint objective only. Use `cost` or `explain` with
-`derivative="hvp"` for one scalar contraction over all differentiable
-query slots. The estimate includes a gradient, a tangent, a mixed pullback,
-a pullback of the seed change and their accumulation. Backend fusion and
-zero seeds can reduce this work. For $p$ stored input coordinates,
-`derivative="hessian"` charges $p$ batched sweeps and a separate $p^2$
-output. For `stx.batch`, $p$ counts the original coordinates before
-broadcasting. The full output includes cross-lane blocks, even when zero.
-For example, summing three independent length-four diagonal log determinants
-gives a Hessian of shape `(3, 4, 3, 4)` with 144 entries.
-Costs exclude transformations in the caller outside the query.
+Methods, gauge-dependent spectral coordinates, precision conversions and rules without a
+mixed variation raise `stx.Unsupported`. A failed active output contributes NaNs. An
+unseeded output contributes nothing.
+
+Both planning objectives use these derivatives. Builder `argnums` and bound `wrt` price
+the joint objective only. Use `cost` or `explain` with `derivative="hvp"` for one scalar
+contraction over all differentiable query slots. The estimate includes a gradient, a
+tangent, a mixed pullback, a pullback of the seed change and their accumulation. Backend
+fusion and zero seeds can reduce this work.
+
+For $p$ stored input coordinates, `derivative="hessian"` charges $p$ batched sweeps and
+a separate $p^2$ output. For `stx.batch`, $p$ counts the original coordinates before
+broadcasting. The full output includes cross-lane blocks, even when zero. For example,
+summing three independent length-four diagonal log determinants gives a Hessian of shape
+`(3, 4, 3, 4)` with 144 entries. Costs exclude transformations in the caller outside the
+query.
 
 For outputs of any shape, such as solves, JAX supports forward over reverse
 and reverse over forward. Reverse over forward transposes the mixed pullback,
@@ -168,46 +169,57 @@ Scalar diagonal log determinants also support `jax.jacrev(jax.grad(f))`.
 A handle from `stx.factor` keeps its factorization under second derivatives. The mixed
 pullback varies the operator the handle holds and solves with the held factors, so
 `jax.jvp` over `jax.grad`, `jax.grad` over `jax.jvp`, `jax.hessian` and
-`jax.jacrev(jax.jacfwd(f))` add no factorization to the primal one. This holds for
-dense, diagonal, Kronecker and diagonal plus thin update operands. A Kronecker handle
-reuses the factor of each part. A Woodbury handle reuses its retained capacitance
-factor in place of the bordered system, for Gram and general updates of any rank, and
-varies its thin factors as well as its diagonal. Solves, log determinants,
-`quadratic_form(stx.inv(F), b)`, `apply` and several queries on one handle
-differentiate in the operator, the right-hand side or both. The handle can be built
-inside the differentiated function or passed in. A passed handle varies with the
-arrays of its operator. Its stored factors receive no variation and a zero gradient.
-Solves and their derivatives use the handle's own solves and none of the rounding
-checks below. In PyTorch, double backward covers a plan on a handle with one floating
-output, a real scalar such as `logdet` or `quadratic_form`. A plan with a sibling
-output raises `stx.Unsupported`.
+`jax.jacrev(jax.jacfwd(f))` add no factorization to the primal one.
+
+This holds for dense, diagonal, Kronecker and diagonal plus thin update operands. A
+Kronecker handle reuses the factor of each part. A Woodbury handle reuses its retained
+capacitance factor in place of the bordered system, for Gram and general updates of any
+rank, and varies its thin factors as well as its diagonal.
+
+Solves, log determinants, `quadratic_form(stx.inv(F), b)`, `apply` and several queries
+on one handle differentiate in the operator, the right-hand side or both. The handle can
+be built inside the differentiated function or passed in. A passed handle varies with
+the arrays of its operator. Its stored factors receive no variation and a zero gradient.
+Solves and their derivatives use the handle's own solves and none of the rounding checks
+below.
+
+In PyTorch, double backward covers a plan on a handle with one floating output, a real
+scalar such as `logdet` or `quadratic_form`. A plan with a sibling output raises
+`stx.Unsupported`.
 
 The derivatives of the log determinant of a Woodbury handle contract A⁻¹ itself. Row i
 of A = D + U V keeps hᵢ (1 − ℓᵢ) of its diagonal entry of A⁻¹, a share 1 − ℓᵢ relative
-to hᵢ = 1/dᵢ, with leverage ℓᵢ = uᵢ C⁻¹ vᵢ / dᵢ. Rounding in ℓᵢ costs that entry a
-relative error of about δᵢ = ε (1 + |uᵢ| |C⁻¹| |vᵢ| / |dᵢ|) / |1 − ℓᵢ|. This is ε /
-cancelᵢ, with cancelᵢ = |1 − ℓᵢ| / (1 + |ℓᵢ|), unless the entries of C⁻¹ cancel among
-themselves. A leverage far from one, whether negative, complex or above one, cancels
-nothing. A first derivative of the log determinant loses about δᵢ and a second about
-δᵢ / cancelᵢ. Where a row would lose more than ε^¼ or ε^⅕ respectively, that
-derivative is NaN.
+to hᵢ = 1/dᵢ, with leverage ℓᵢ = uᵢ C⁻¹ vᵢ / dᵢ.
+
+Rounding in ℓᵢ costs that entry a relative error of about δᵢ = ε (1 + |uᵢ| |C⁻¹| |vᵢ| /
+|dᵢ|) / |1 − ℓᵢ|. This is ε / cancelᵢ, with cancelᵢ = |1 − ℓᵢ| / (1 + |ℓᵢ|), unless the
+entries of C⁻¹ cancel among themselves. A leverage far from one, whether negative,
+complex or above one, cancels nothing.
+
+A first derivative of the log determinant loses about δᵢ and a second about δᵢ /
+cancelᵢ. Where a row would lose more than ε^¼ or ε^⅕ respectively, that derivative is
+NaN.
 
 A rank-one update borders in closed form its row with the smallest cancel score, the
 most cancellation. The first derivatives of a Gram update of rank one or two delete
 that row in closed form. Neither limit applies to that row.
 
 A power of two scales the bordered 2x2 system so that the pivot and the product of the
-row's update entries are at most one in magnitude. A handle that retained its
-capacitance factor also writes D + U V as S (D₀ + U₀ V₀) S, with S = diag(2ᵏ) chosen
-from D alone so that each entry of D₀ lies between ½ and 2 in magnitude. Both scalings
-are exact, and C = I + V D⁻¹ U is unchanged, so the handle's factor of C serves as it
-is. The inverse M = (D₀ + U₀ V₀)⁻¹ forms in those units, and A⁻¹ = S⁻¹ M S⁻¹ meets the
-variations of U and V in their own units. Only where two variations of D pair with
-each other are they scaled by S⁻², to meet M itself. Neither scaling balances U
-against V. A rank-one update reads A⁻¹ U and V A⁻¹ from its bordered system directly.
-Products of an unbalanced U₀ and V₀ can still leave the range of the dtype: an
-overflow makes the second derivative NaN or infinite, and a processor that flushes
-subnormal numbers to zero can lose an intermediate that underflows.
+row's update entries are at most one in magnitude.
+
+A handle that retained its capacitance factor also writes D + U V as S (D₀ + U₀ V₀) S,
+with S = diag(2ᵏ) chosen from D alone so that each entry of D₀ lies between ½ and 2 in
+magnitude. Both scalings are exact, and C = I + V D⁻¹ U is unchanged, so the handle's
+factor of C serves as it is.
+
+The inverse M = (D₀ + U₀ V₀)⁻¹ forms in those units, and A⁻¹ = S⁻¹ M S⁻¹ meets the
+variations of U and V in their own units. Only where two variations of D pair with each
+other are they scaled by S⁻², to meet M itself. Neither scaling balances U against V. A
+rank-one update reads A⁻¹ U and V A⁻¹ from its bordered system directly.
+
+Products of an unbalanced U₀ and V₀ can still leave the range of the dtype: an overflow
+makes the second derivative NaN or infinite, and a processor that flushes subnormal
+numbers to zero can lose an intermediate that underflows.
 
 ```python
 import jax
@@ -546,16 +558,19 @@ written as further least-squares queries with the operator held fixed.
 A named method that evaluates $f(A)\,b$ approximately has the derivative of its own
 approximation, which is planned like any other query.
 
-`stx.methods.LanczosFunction` and `stx.methods.ArnoldiFunction` build an orthonormal Krylov basis $Q_k$ and
-return $Q_k f(Q_k^{\mathsf H} A Q_k) Q_k^{\mathsf H} b$. The derivative holds $Q_k$
-fixed and differentiates that expression, with Fréchet divided differences of $f$ on
-the small projection (repeated nodes included); no Lanczos or Arnoldi iteration and no
-eigenvector is differentiated. This is the full derivative of $f(A)\,b$ when the basis
-is complete, or when the variation stays inside the held invariant subspace. Otherwise
-the directions outside the subspace are projected out; at early breakdown, and for a
-zero right-hand side, whose held subspace is empty, that loss can be large. Primal
-convergence alone does not certify that the derivative has converged: when you need
-derivatives in more directions, take more steps. The small projection may be formed
+`stx.methods.LanczosFunction` and `stx.methods.ArnoldiFunction` build an orthonormal
+Krylov basis $Q_k$ and return $Q_k f(Q_k^{\mathsf H} A Q_k) Q_k^{\mathsf H} b$. The
+derivative holds $Q_k$ fixed and differentiates that expression, with Fréchet divided
+differences of $f$ on the small projection (repeated nodes included); no Lanczos or
+Arnoldi iteration and no eigenvector is differentiated.
+
+This is the full derivative of $f(A)\,b$ when the basis is complete, or when the
+variation stays inside the held invariant subspace. Otherwise the directions outside the
+subspace are projected out; at early breakdown, and for a zero right-hand side, whose
+held subspace is empty, that loss can be large.
+
+Primal convergence alone does not certify that the derivative has converged: when you
+need derivatives in more directions, take more steps. The small projection may be formed
 under `Limits(max_dense_entries=0)`; $A$ is not formed.
 
 `stx.linalg.rational_action` holds the poles and weights fixed. Its derivative is exact for that
@@ -637,31 +652,36 @@ $\operatorname{tr} A$ or $\log\det A$, from the probes $z$ its key draws. Its
 derivative is one of three different quantities, and `plan.derivative_semantics` and
 `plan.explain()` report which one for each output.
 
-1. The derivative of the stochastic approximation, reported as `"approximation"`:
-   $\partial_A \hat f(A; z)$ with the key and probes fixed. `stx.methods.Hutchinson`
-   differentiates its probe average, and `stx.methods.SLQ` by default differentiates its finite
-   Gauss quadrature. This is the gradient of the function the plan returns for that key,
-   so it composes with any consumer.
-2. The derivative of the mathematical target, reported as `"target"`: an estimate of
-   $\partial_A f(A)$ that is not the derivative of the returned value.
-   `SLQ(derivative="logdet")` with `inner_method=None` gives the deterministic exact
-   target $\operatorname{tr}(K^{-1}\,\mathrm{d}K)$. With exact actions, HutchPP, XTrace
-   and XDiag hold their sketch basis $Q$ fixed and do not differentiate a QR
-   factorization. With $P = I - QQ^H$ and $g$ the residual probes,
-   $\operatorname{tr}(Q^H\,\mathrm{d}A\,Q) + \mathbb{E}[g^H P\,\mathrm{d}A\,P g] =
-   \operatorname{tr}(\mathrm{d}A)$ for a trace, and with each leave-one-out basis $Q$ and
-   sign probe $z$,
-   $\operatorname{diag}(QQ^H\,\mathrm{d}A) + \mathbb{E}[\bar z \odot (I - QQ^H)\,\mathrm{d}A\,z]
-   = \operatorname{diag}(\mathrm{d}A)$ for XDiag's diagonal, so their derivative is a
-   stochastic unbiased estimate of the target's derivative. When XTrace or XDiag sweep
-   every coordinate, the estimate and its derivative are exact and reported as
-   `"exact"`.
-3. A surrogate gradient, reported as `"surrogate"`: the target up to inner solver
-   tolerance. A named `inner_method` solves the inverse actions by an iteration, and
-   `SLQ(derivative="logdet", inner_method=...)` also samples Jacobi's trace on the same
-   probes, as `stx.methods.Auto()` does when it selects SLQ. A solve by an iterative method such
-   as `stx.methods.CG` is reported the same way, since its derivative solves to the same
-   tolerance.
+1.  The derivative of the stochastic approximation, reported as `"approximation"`:
+    $\partial_A \hat f(A; z)$ with the key and probes fixed. `stx.methods.Hutchinson`
+    differentiates its probe average, and `stx.methods.SLQ` by default differentiates
+    its finite Gauss quadrature. This is the gradient of the function the plan returns
+    for that key, so it composes with any consumer.
+
+2.  The derivative of the mathematical target, reported as `"target"`: an estimate of
+    $\partial_A f(A)$ that is not the derivative of the returned value.
+    `SLQ(derivative="logdet")` with `inner_method=None` gives the deterministic exact
+    target $\operatorname{tr}(K^{-1}\,\mathrm{d}K)$. With exact actions, HutchPP, XTrace
+    and XDiag hold their sketch basis $Q$ fixed and do not differentiate a QR
+    factorization.
+
+    With $P = I - QQ^H$ and $g$ the residual probes,
+    $\operatorname{tr}(Q^H\,\mathrm{d}A\,Q) + \mathbb{E}[g^H P\,\mathrm{d}A\,P g] =
+    \operatorname{tr}(\mathrm{d}A)$ for a trace, and with each leave-one-out basis $Q$
+    and sign probe $z$, $\operatorname{diag}(QQ^H\,\mathrm{d}A) + \mathbb{E}[\bar z
+    \odot (I - QQ^H)\,\mathrm{d}A\,z] = \operatorname{diag}(\mathrm{d}A)$ for XDiag's
+    diagonal, so their derivative is a stochastic unbiased estimate of the target's
+    derivative.
+
+    When XTrace or XDiag sweep every coordinate, the estimate and its derivative are
+    exact and reported as `"exact"`.
+
+3.  A surrogate gradient, reported as `"surrogate"`: the target up to inner solver
+    tolerance. A named `inner_method` solves the inverse actions by an iteration, and
+    `SLQ(derivative="logdet", inner_method=...)` also samples Jacobi's trace on the same
+    probes, as `stx.methods.Auto()` does when it selects SLQ. A solve by an iterative
+    method such as `stx.methods.CG` is reported the same way, since its derivative
+    solves to the same tolerance.
 
 Forward and reverse mode are transposes on every direction for all three.
 
