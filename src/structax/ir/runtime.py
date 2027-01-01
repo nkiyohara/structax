@@ -1,15 +1,17 @@
 """Running a program on a backend."""
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 
-from ..backends import Backend, snapshot
+from ..backends import Backend, capturing_graph, snapshot
 from ..backends.batching import column_call
-from ..backends.table import describe_target
+from ..backends.table import KernelTable, describe_target
 from ..errors import Unsupported
-from ..kernels.declare import routine
+from ..kernels.declare import KernelRef, routine
+from ..kernels.library import current_binding
 from .program import Instruction, Output, Program, Region, Value, instructions
 
 Array = Any
@@ -175,7 +177,8 @@ def run(
         for slot, array in values.items():
             if isinstance(array, (np.ndarray, np.generic)):
                 values[slot] = backend.bind_host_input(array, slot.dtype)
-        _execute(schedule.body, values, backend, schedule.releases, observe)
+        bound = _bound_steps(schedule, backend)
+        _execute(schedule.body, values, backend, schedule.releases, observe, bound)
         return values
 
     independent = program.independent
@@ -203,7 +206,76 @@ def run(
     return tuple(record.map(values.__getitem__) for record in program.results)
 
 
-def _execute(body, values, backend, releases, observe=None):
+@dataclass(frozen=True, slots=True)
+class _Step:
+    """An instruction's kernel and options, resolved against one library binding.
+
+    `binding` is what resolved the kernel, or None for a native routine.
+    """
+
+    kernel: Callable
+    options: dict[str, Any]
+    binding: Any
+    name: str
+    regions: bool
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class _BoundSteps:
+    """The steps that one program or region has resolved so far, in instruction order.
+
+    The schedule owns its latest instance, so the steps live no longer than the
+    program and a change of backend or library replaces them.
+    """
+
+    backend: Backend
+    table: KernelTable
+    active: Any
+    steps: list[_Step | None]
+
+    def matches(self, backend: Backend) -> bool:
+        """Whether resolving a kernel now would read the same backend, table and library."""
+        return (
+            self.backend is backend
+            and self.table is backend.kernels
+            and self.active is current_binding()
+        )
+
+    def __deepcopy__(self, memo):
+        return None
+
+    def __reduce__(self):
+        return type(None), ()
+
+
+def _bound_steps(schedule: Program | Region, backend: Backend) -> _BoundSteps | None:
+    """The cached steps of a schedule for this backend and the active library binding.
+
+    A plain kernel name resolves through the active binding, so the program and the
+    backend alone do not identify a step. Graph capture resolves each instruction as
+    it is traced. So does a backend whose table can still change.
+    """
+    table = backend.kernels
+    if not isinstance(table, KernelTable) or backend.is_compiling() or capturing_graph():
+        return None
+    bound = schedule.__dict__.get("_bound")
+    if bound is None or not bound.matches(backend):
+        bound = _BoundSteps(backend, table, current_binding(), [None] * len(schedule.body))
+        object.__setattr__(schedule, "_bound", bound)
+    return bound
+
+
+def _step(ins: Instruction, kernel: Callable, options: dict[str, Any], active) -> _Step | None:
+    """Keep a resolved kernel, unless only binding its library again can validate it."""
+    op = ins.op
+    binding = getattr(op, "binding", None) or active
+    if binding is None and isinstance(op, KernelRef) and op.library is not None:
+        return None
+    regions = any(isinstance(v, Region) for v in ins.inputs)
+    return _Step(kernel, options, binding, str(op), regions)
+
+
+def _execute(body, values, backend, releases, observe=None, bound=None):
     def function(region):
         captures = {v: values[v] for v in region.captures}
         if backend.is_compiling():
@@ -213,7 +285,8 @@ def _execute(body, values, backend, releases, observe=None):
 
         def call(*args):
             local = {**captures, **dict(zip(region.params, args, strict=True))}
-            _execute(region.body, local, backend, region.releases)
+            bound = _bound_steps(region, backend)
+            _execute(region.body, local, backend, region.releases, None, bound)
             values = tuple(local[v] for v in region.results)
             return (values[0] if len(values) == 1 else values), local[region.status]
 
@@ -229,10 +302,28 @@ def _execute(body, values, backend, releases, observe=None):
         call.empty_mapped = empty_mapped
         return call
 
-    for ins, release in zip(body, releases, strict=True):
-        operands = tuple(function(v) if isinstance(v, Region) else values[v] for v in ins.inputs)
-        result = routine(backend, ins.op)(*operands, **dict(ins.static))
-        values.update(zip(ins.outputs, _leaves(result), strict=True))
+    for i, (ins, release) in enumerate(zip(body, releases, strict=True)):
+        # An observer or a kernel can replace the table or the library between instructions.
+        current = bound is not None and bound.matches(backend)
+        step = bound.steps[i] if current else None
+        if step is None:
+            kernel, options, regions = routine(backend, ins.op), dict(ins.static), True
+            if current:
+                bound.steps[i] = _step(ins, kernel, options, bound.active)
+        else:
+            # A cached kernel runs only while its binding and captures are current.
+            if step.binding is not None:
+                step.binding.check_current(step.name)
+            kernel, options, regions = step.kernel, step.options, step.regions
+        if regions:
+            operands = [function(v) if isinstance(v, Region) else values[v] for v in ins.inputs]
+        else:
+            operands = [values[v] for v in ins.inputs]
+        result = kernel(*operands, **options)
+        if len(ins.outputs) == 1 and not isinstance(result, tuple):
+            values[ins.outputs[0]] = result
+        else:
+            values.update(zip(ins.outputs, _leaves(result), strict=True))
         if observe is not None:
             observe(ins, result)
         del operands, result
