@@ -23,6 +23,24 @@ from pathlib import Path
 
 TOLERANCES = {"rtol", "atol", "eps_multiple", "rel", "abs", "tol"}
 POSITIONAL = {"assert_allclose", "isclose", "allclose"}
+MUTATORS = {
+    "append",
+    "clear",
+    "extend",
+    "insert",
+    "pop",
+    "popitem",
+    "remove",
+    "reverse",
+    "setdefault",
+    "sort",
+    "update",
+    "__delitem__",
+    "__setitem__",
+    "__iadd__",
+    "__imul__",
+    "__ior__",
+}
 BLOCKING_DIRECTIVES = (
     "mark",
     "skip",
@@ -32,6 +50,7 @@ BLOCKING_DIRECTIVES = (
     "disabled collection",
     "vacuous comparison",
     "nonfinite bound",
+    "contract mutation",
 )
 
 
@@ -335,6 +354,21 @@ def helper_bindings(scope):
     return result
 
 
+def mutation_targets(node):
+    """Keep the entire write for comparison, including its new value."""
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+        if node.func.attr in MUTATORS:
+            yield node.func.value
+    elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.Delete)):
+        if isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name):
+            yield node.target
+        targets = node.targets if isinstance(node, (ast.Assign, ast.Delete)) else [node.target]
+        for target in targets:
+            for part in ast.walk(target):
+                if isinstance(part, ast.Subscript) and not isinstance(part.ctx, ast.Load):
+                    yield part.value
+
+
 @dataclass
 class Obligations:
     counts: dict = field(default_factory=lambda: defaultdict(Counter))
@@ -345,13 +379,17 @@ class Obligations:
     generator: bool = False
     sites: dict = field(default_factory=dict)
     module_calls: list = field(default_factory=list)
+    sources: set = field(default_factory=set)
+    case_sources: set = field(default_factory=set)
+    mutations: list = field(default_factory=list)
+    globals: set = field(default_factory=set)
 
     def record(self, kind, value, path):
         self.counts[kind][value] += 1
         self.execution[kind, value, path] += 1
 
 
-def obligations(scope, outer, render, local, visible):
+def obligations(scope, outer, render, local, visible, tolerance_dicts):
     """Record normalized expressions. Ignore locations, messages and formatting."""
     result = Obligations()
     facts = result.counts
@@ -359,6 +397,13 @@ def obligations(scope, outer, render, local, visible):
     managers = set()
     awaited = set()
     for node, path, owner in expressions(scope, render, names, visible):
+        if isinstance(node, ast.Global):
+            result.globals.update(node.names)
+        for target in mutation_targets(node):
+            while isinstance(target, ast.Subscript):
+                target = target.value
+            if isinstance(target, ast.Name):
+                result.mutations.append((target.id, path, render(node)))
         for target, value in assignments(node):
             if target.split(".")[-1] == "__test__" and not (
                 isinstance(value, ast.Constant) and value.value is True
@@ -420,6 +465,10 @@ def obligations(scope, outer, render, local, visible):
             facts["return"][render(node)] += 1
         elif isinstance(node, ast.Call):
             name = ast.unparse(node.func).split(".")[-1]
+            for kw in node.keywords:
+                if kw.arg is None and isinstance(kw.value, ast.Name):
+                    if kw.value.id in tolerance_dicts:
+                        result.sources.add(kw.value.id)
             site = operands(node, render)
             if owner is not None and owner is not node:
                 site = (operands(owner, render), site)
@@ -455,6 +504,9 @@ def obligations(scope, outer, render, local, visible):
                 source = node.args[1] if len(node.args) > 1 else options.get("argvalues")
                 if label is None or source is None:
                     continue
+                for part in ast.walk(source):
+                    if isinstance(part, ast.Name):
+                        result.case_sources.add(part.id)
                 values = resolve(source, outer)
                 if isinstance(values, (ast.List, ast.Tuple)):
                     for value in values.elts:
@@ -464,6 +516,9 @@ def obligations(scope, outer, render, local, visible):
                 else:
                     facts["parameter source"][ast.unparse(values)] += 1
         for name, value in bounds(node, names):
+            for part in ast.walk(value):
+                if isinstance(part, ast.Subscript) and isinstance(part.value, ast.Name):
+                    result.sources.add(part.value.id)
             if any(nonfinite(resolve(part, names)) for part in ast.walk(value)):
                 facts["nonfinite bound"][render(value)] += 1
             if isinstance(node, ast.Call) and (
@@ -697,6 +752,16 @@ def changes(before, after, rewritten=()):
 def collect(tree, render):
     module = tree["<module>"]
     constants = bindings(module, {})
+    # Augmented assignment invalidates constant resolution but still mutates
+    # the module binding. Track its identity separately from its literal value.
+    assigned = {key: value for stmt in module.body for key, value in assignments(stmt)}
+    tolerance_dicts = {
+        key
+        for key, value in (assigned | constants).items()
+        if isinstance(value, ast.Dict) and any(literal(k) in TOLERANCES for k in value.keys)
+    }
+    module_names = {}
+    sources = set()
     # Resolve the binding seen by a call, independent of import placement.
     # Nested functions inherit their enclosing function's namespace.
     environments = {}
@@ -706,7 +771,19 @@ def collect(tree, render):
         local = helper_bindings(scope)
         visible = environments.get(parent, {}) | local
         environments[name] = visible
-        results[name] = obligations(scope, constants, render, local, visible)
+        result = obligations(scope, constants, render, local, visible, tolerance_dicts)
+        results[name] = result
+        outer = module_names.get(parent, assigned.keys())
+        module_names[name] = outer if scope is module else (outer - local.keys()) | result.globals
+        # Decorators read the outer scope before parameters can shadow it.
+        sources.update(result.case_sources & outer)
+        sources.update(result.sources & module_names[name])
+    # New helpers and fixtures have no previous scope to compare. Keep their
+    # writes with the module even when the consumer is in a different scope.
+    for name, result in results.items():
+        for target, path, write in result.mutations:
+            if target in sources and target in module_names[name]:
+                results["<module>"].counts["contract mutation"][name, path, write] += 1
     # Keep each direct call as an execution obligation. Comparing the callee
     # separately preserves its checks without expanding recursive call graphs.
     reachable = {name for name, result in results.items() if result.execution}
@@ -1058,6 +1135,7 @@ def inspect_trees(base, head):
     patterns = collection_patterns(head)
     old_files, new_files = collection_files(base), collection_files(head)
     destinations = defaultdict(list)
+    new_modules = {}
     deletions = []
     paths = git("diff", "--name-only", "--no-renames", "-z", base, head, "--")
     for path in sorted(filter(None, paths.decode().split("\0"))):
@@ -1076,7 +1154,10 @@ def inspect_trees(base, head):
         removed = move_signatures(old, old.keys() - new.keys())
         if collected_path(path, patterns, new_files):
             for name, signature in move_signatures(new, new.keys() - old.keys()).items():
-                destinations[fixture_scope(path, new_files), signature].append(f"{path}::{name}")
+                destinations[fixture_scope(path, new_files), signature].append((path, name))
+        if not before:
+            new_modules[path] = after
+            continue
         for finding in compare(path, before, after, *catalogs):
             if finding.reason != "removed test":
                 yield finding
@@ -1087,10 +1168,15 @@ def inspect_trees(base, head):
     for finding, signature in deletions:
         matches = destinations[fixture_scope(finding.path, old_files), signature]
         if matches:
-            target = matches.pop()
-            yield Finding(finding.path, finding.scope, f"moved test to {target}", False)
+            target, name = matches.pop()
+            # A byte-identical module move carries its existing mutations with it.
+            if target in new_modules and new_modules[target] == source(base, finding.path):
+                del new_modules[target]
+            yield Finding(finding.path, finding.scope, f"moved test to {target}::{name}", False)
         else:
             yield finding
+    for path, after in new_modules.items():
+        yield from compare(path, b"", after, *catalogs)
 
 
 def summary(title, findings):
