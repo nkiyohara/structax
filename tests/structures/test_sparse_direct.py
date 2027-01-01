@@ -1173,3 +1173,58 @@ def test_composite_sparse_apply_native_precision():
     value = stx.compute(stx.apply(a @ a, np.ones(2, np.float32)), limits=LIMITS)
     assert value.dtype == np.float32
     np.testing.assert_array_equal(value, [4, 0])
+
+
+@pytest.mark.parametrize("props", [(stx.positive_definite,), (stx.hermitian,), ()])
+def test_sparse_one_shot_status(backend, props):
+    rhs = backend.array([1.0, 2.0])
+
+    def check(values, expected):
+        a = static_sparse(backend.array(values), (0, 0, 1, 1), (0, 1, 0, 1), (2, 2), *props)
+        factor = stx.factor(a, limits=LIMITS)
+        result = stx.results(stx.solve(a, rhs), limits=LIMITS)
+        assert int(factor.status) == expected
+        assert int(result.status) == expected
+        if expected == stx.Status.OK:
+            reference = np.linalg.solve(np.reshape(values, (2, 2)), [1.0, 2.0])
+            np.testing.assert_allclose(to_host_array(result.value), reference, atol=1e-12)
+        else:
+            assert np.isnan(to_host_array(result.value)).all()
+
+    for bad in (np.nan, np.inf):
+        check([bad, 1.0, 1.0, 3.0], stx.Status.UNRESOLVED)
+        check([4.0, bad, 1.0, 3.0], stx.Status.UNRESOLVED)
+    if props:
+        check([4.0, 2.0, 1.0, 3.0], stx.Status.VIOLATED)
+        largest = np.finfo(float).max
+        with np.errstate(over="ignore", invalid="ignore"):
+            check([complex(largest, largest), 1.0, 1.0, 3.0], stx.Status.UNRESOLVED)
+    if stx.positive_definite in props:
+        check([-4.0, 1.0, 1.0, 3.0], stx.Status.VIOLATED)
+    check([4.0, 1.0, 1.0, 3.0], stx.Status.OK)
+
+
+@pytest.mark.parametrize("props", [(stx.positive_definite,), (stx.hermitian,), ()])
+def test_sparse_one_shot_failed_gradient(autodiff_backend, props):
+    rhs = autodiff_backend.array([1.0, 2.0])
+
+    def loss(values):
+        a = static_sparse(values, (0, 0, 1, 1), (0, 1, 0, 1), (2, 2), *props)
+        result = stx.results(stx.solve(a, rhs), limits=LIMITS)
+        return result.value.sum(), (stx.factor(a, limits=LIMITS).status, result.status)
+
+    if autodiff_backend.name == "jax":
+        evaluate = jax.jit(jax.value_and_grad(loss, has_aux=True))
+    else:
+        import torch
+
+        def evaluate(values):
+            values.requires_grad_()
+            output = loss(values)
+            return output, torch.autograd.grad(output[0], values)[0]
+
+    for data in ([np.nan, 1.0, 1.0, 3.0], [4.0, np.inf, 1.0, 3.0]):
+        ((value, (factor, solve)), grad) = evaluate(autodiff_backend.array(data))
+        assert int(factor) == int(solve) == stx.Status.UNRESOLVED
+        assert np.isnan(to_host_array(value))
+        assert np.isnan(to_host_array(grad)).all()

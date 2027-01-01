@@ -303,21 +303,25 @@ def _factor_pattern(a, analysis):
     return {(inverse[i], inverse[j]): p for p, (i, j) in enumerate(zip(rows, cols, strict=True))}
 
 
-def _verify_hermitian(a, values, pattern):
+def _factor_values(a, dtype):
+    values = k.astype(stored_values(a, dtype=dtype, check_finite=True), dtype=dtype)
+    # Coalescing or taking a complex magnitude can overflow even for finite storage.
+    resolved = k.all(k.isfinite(k.abs(values)))
+    return k.where(resolved, values, 0), resolved
+
+
+def _verify_hermitian(a, values, pattern, resolved):
     pairs = sorted({(max(i, j), min(i, j)) for i, j in pattern})
     sentinel = len(pattern)
     padded = k.concatenate((values, k.zeros((1,), dtype=values.dtype, like=values)))
     lower = k.gather(padded, _indices(tuple(pattern.get(p, sentinel) for p in pairs), padded))
     upper = k.gather(padded, _indices(tuple(pattern.get(p[::-1], sentinel) for p in pairs), padded))
-    if not pairs:
-        return padded, verify_promise(hermitian, a, k.all(k.isfinite(values)))
-    scale = k.max(k.abs(values))
+    scale = k.max(k.abs(padded))
     # Halve before subtraction so the comparison is defined for large finite values.
     error = k.abs(k.sub(k.mul(lower, 0.5), k.mul(k.conj(upper), 0.5)))
-    holds = k.isfinite(scale) & k.all(
-        error <= k.mul(0.5 * structure_tolerance(a.shape[0], values.dtype), scale)
-    )
-    return padded, verify_promise(hermitian, a, holds)
+    holds = k.all(error <= k.mul(0.5 * structure_tolerance(a.shape[0], values.dtype), scale))
+    status = verify_promise(hermitian, a, k.where(resolved, holds, True))
+    return padded, status, resolved & holds
 
 
 def _elimination_work(ptr):
@@ -379,16 +383,19 @@ def _ldlt_analysis(a):
 def _factor_columns(a, *, cholesky):
     analysis = analyze_sparse(a) if cholesky else _ldlt_analysis(a)
     dtype = working_precision(a)
-    values = k.astype(stored_values(a, dtype=dtype, check_finite=True), dtype=dtype)
+    values, resolved = _factor_values(a, dtype)
     pattern = _factor_pattern(a, analysis)
-    padded, hermitian_status = _verify_hermitian(a, values, pattern)
+    padded, hermitian_status, can_check_pd = _verify_hermitian(a, values, pattern, resolved)
     padded = k.astype(padded, dtype=dtype)
     mapped = tuple(pattern.get(pair, len(pattern)) for pair in zip(analysis.rows, analysis.cols))
     initial = k.gather(padded, _indices(mapped, padded))
     empty = k.zeros((0,), dtype=dtype, like=values)
     entries, _, holds = _eliminate(initial, analysis, empty, "cholesky" if cholesky else "ldlt")
-    status = verify_promise(positive_definite, a, holds) if cholesky else require(holds)
-    entries = guard(entries, status, hermitian_status)
+    if cholesky:
+        status = verify_promise(positive_definite, a, k.where(can_check_pd, holds, True))
+    else:
+        status = require(holds)
+    entries = guard(entries, require(resolved), status, hermitian_status)
     triangular = SparseTriangular(entries, analysis.rows, analysis.cols, a.size, unit=not cholesky)
     permutation = _sparse_permutation(analysis.permutation, values)
     pivots = k.real(k.gather(entries, _indices(analysis.column_ptr[:-1], values)))
@@ -439,8 +446,10 @@ def sparse_ldlt_sqrt_factor(a: StaticSparse, forms: Any) -> Operator:
     basis, middle = factored_forms.congruent_product(forms[0])
     pivots = middle.values
     positive = pivots > 0
-    status = verify_promise(positive_definite, a, k.all(positive))
-    root = basis @ diag(guard(k.sqrt(k.where(positive, pivots, 1)), status))
+    _, resolved = _factor_values(a, working_precision(a))
+    resolved = resolved & k.all(k.isfinite(pivots))
+    status = verify_promise(positive_definite, a, k.where(resolved, k.all(positive), True))
+    root = basis @ diag(guard(k.sqrt(k.where(positive, pivots, 1)), require(resolved), status))
     return root @ root.H
 
 
@@ -501,7 +510,7 @@ def sparse_lu(a: StaticSparse) -> Operator:
     row_order, col_order, analysis = _lu_pattern(a.size[0], rows, cols, a.ordering, a.max_nnz)
     row_position, col_position = _inverse_order(row_order), _inverse_order(col_order)
     dtype = working_precision(a)
-    values = k.astype(stored_values(a, dtype=dtype, check_finite=True), dtype=dtype)
+    values, resolved = _factor_values(a, dtype)
     padded = k.concatenate((values, k.zeros((1,), dtype=dtype, like=values)))
     positions = {
         (row_position[i], col_position[j]): p
@@ -516,7 +525,7 @@ def sparse_lu(a: StaticSparse) -> Operator:
     lower = k.gather(padded, _indices(lower_slots, padded))
     upper = k.gather(padded, _indices(upper_slots, padded))
     lower, upper, valid = _eliminate(lower, analysis, upper, "lu")
-    status = require(valid)
+    status = require(resolved & valid)
     rows, cols = analysis.rows, analysis.cols
     lower_factor = SparseTriangular(guard(lower, status), rows, cols, a.size, unit=True)
     upper_factor = SparseTriangular(guard(upper, status), cols, rows, a.size, lower=False)
