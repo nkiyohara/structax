@@ -1,691 +1,50 @@
-"""Compositional relational-SSA verification prototype (Issue #143)."""
+"""Emit a relational Lean certificate from independent goals and a validated SSA trace."""
 
-from __future__ import annotations
-
-import re
-import subprocess
-from collections import Counter
-from dataclasses import dataclass
-from pathlib import Path
-from tempfile import TemporaryDirectory
-from typing import Literal, NamedTuple, TypeVar, Union
+from typing import TypeVar
 
 import numpy as np
 
-from ... import checks
-from ...errors import Unsupported
-from ...ir import Builder, Output, Value
-from ...ir import Program as IRProgram
-from ...ir.layout import InputLayout, InputSlot, bind_inputs
+from ...ir import Value
 from ...kernels.cost import Poly
-from ...operators import Operator, coefficient
-from ._block import _factor_tests
-from ._kernel import Factors, Graph, _size, _sizes, _static, require, row_slice, row_stack
-from ._kronecker import _ROW, _casts, _moved
-from ._kronecker import _leaves as _scalar_leaves
-from ._registers import Registers, ir_header, real_weight, shape_type
-from ._solve_gates import _starts_ok, divisor_test, result_gates
-from ._tensor import _shape as _ir_shape
+from ._registers import Registers, ir_header, shape_type
+from ._relational_encoder import encode_program as encode_program
+from ._relational_goals import (
+    ActionGoal,
+    BlockDiagHint,
+    DiagHint,
+    FactorHint,
+    KronActionHint,
+    OutputBundle,
+    OutputHint,
+    SchurHint,
+    SharedSolveGoal,
+    SolveGoal,
+    SolveHint,
+    WoodburyHint,
+    _gsh,
+    _in_mat,
+    goal_slots,
+    render_op_matrix,
+)
+from ._relational_goals import BlockDiagOp as BlockDiagOp
+from ._relational_goals import BlockOp as BlockOp
+from ._relational_goals import Goal as Goal
+from ._relational_goals import InputDiag as InputDiag
+from ._relational_goals import InputMatrix as InputMatrix
+from ._relational_goals import KronOp as KronOp
+from ._relational_goals import OpNode as OpNode
+from ._relational_goals import UpdateOp as UpdateOp
+from ._relational_goals import op_dim as op_dim
+from ._relational_goals import op_slots as op_slots
+from ._relational_replay import VerificationResult as VerificationResult
+from ._relational_replay import audit
+from ._relational_replay import verify_certificate as verify_certificate
+from ._relational_trace import ArithStep as ArithStep
+from ._relational_trace import KernelEntry, SSATrace, _ident, _req, _weight, validate_trace
+from ._relational_trace import PortSpec as PortSpec
+from ._relational_trace import ViewEntry as ViewEntry
 
 _T = TypeVar("_T")
-_AXIOMS = ("propext", "Classical.choice", "Quot.sound")
-_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
-_WT_RE = re.compile(r"^\(?(-?[0-9]+)(?:\s*/\s*([1-9][0-9]*))?\)?$")
-_VW_RE = re.compile(r"^(?:\.reshape|\.swap\s+[1-9][0-9]*\s+[1-9][0-9]*\s+[1-9][0-9]*)$")
-_KW = frozenset(
-    "abbrev admit axiom by def do else end false fun if import in inductive lemma let match "
-    "namespace native_decide open sorry structure then theorem true where with".split()
-)
-_REAL = (np.dtype("float32"), np.dtype("float64"))
-
-
-def _req(cond: bool, msg: str) -> None:
-    if not cond:
-        raise Unsupported(msg)
-
-
-def _ident(name: str, kind: str) -> str:
-    _req(bool(_ID_RE.fullmatch(name)) and name not in _KW, f"Invalid {kind} {name!r}")
-    return name
-
-
-def _weight(w: str | None, name: str) -> str:
-    m = _WT_RE.fullmatch(w.strip()) if w is not None else None
-    _req(m is not None, f"Invalid rational weight {w!r} on step {name!r}")
-    assert m is not None
-    n, d = int(m.group(1)), int(m.group(2)) if m.group(2) else 1
-    return f"({n} / {d})" if d != 1 else f"({n})"
-
-
-def _psh(v: Value) -> tuple[int, ...]:
-    _req(bool(sh := _ir_shape(v)) and all(c > 0 for c in sh), f"Expected positive shape, got {sh}")
-    return sh
-
-
-InputMatrix = NamedTuple("InputMatrix", [("slot", int), ("rows", int), ("cols", int)])
-InputDiag = NamedTuple("InputDiag", [("slot", int), ("size", int)])
-KronOp = NamedTuple("KronOp", [("left", InputMatrix), ("right", InputMatrix)])
-UpdateOp = NamedTuple(
-    "UpdateOp", [("base", "OpNode"), ("left", InputMatrix), ("right", InputMatrix)]
-)
-BlockOp = NamedTuple(
-    "BlockOp", [("a", "OpNode"), ("b", InputMatrix), ("c", InputMatrix), ("d", "OpNode")]
-)
-BlockDiagOp = NamedTuple("BlockDiagOp", [("a", "OpNode"), ("d", "OpNode")])
-OpNode = Union[InputMatrix, InputDiag, UpdateOp, BlockOp, BlockDiagOp, KronOp]
-SolveGoal = NamedTuple(
-    "SolveGoal", [("operator", OpNode), ("rhs_slot", int), ("rows", int), ("cols", int)]
-)
-
-
-class ActionGoal(NamedTuple):
-    operator: KronOp
-    operand_slot: int
-    in_rows: int
-    out_rows: int
-    cols: int
-
-
-SharedSolveGoal = NamedTuple("SharedSolveGoal", [("operator", OpNode), ("rhs_action", ActionGoal)])
-Goal = Union[SolveGoal, ActionGoal, SharedSolveGoal]
-
-
-def op_dim(n: OpNode) -> int:
-    if isinstance(n, InputMatrix):
-        _req(n.rows == n.cols, "Expected square matrix")
-        return n.rows
-    if isinstance(n, InputDiag):
-        return n.size
-    if isinstance(n, UpdateOp):
-        return op_dim(n.base)
-    _req(isinstance(n, (BlockOp, BlockDiagOp)), "KronOp is not a square solve operator")
-    assert isinstance(n, (BlockOp, BlockDiagOp))
-    return op_dim(n.a) + op_dim(n.d)
-
-
-def op_slots(n: OpNode) -> set[int]:
-    if isinstance(n, (InputMatrix, InputDiag)):
-        return {n.slot}
-    if isinstance(n, UpdateOp):
-        return op_slots(n.base) | {n.left.slot, n.right.slot}
-    if isinstance(n, BlockOp):
-        return op_slots(n.a) | {n.b.slot, n.c.slot} | op_slots(n.d)
-    if isinstance(n, BlockDiagOp):
-        return op_slots(n.a) | op_slots(n.d)
-    return {n.left.slot, n.right.slot}
-
-
-def goal_slots(g: Goal) -> set[int]:
-    if isinstance(g, SolveGoal):
-        return op_slots(g.operator) | {g.rhs_slot}
-    s = {g.operand_slot} if isinstance(g, ActionGoal) else goal_slots(g.rhs_action)
-    return op_slots(g.operator) | s
-
-
-def _gsh(g: Goal) -> tuple[int, int]:
-    if isinstance(g, SolveGoal):
-        return g.rows, g.cols
-    return (g.out_rows, g.cols) if isinstance(g, ActionGoal) else _gsh(g.rhs_action)
-
-
-def _in_mat(r: int, c: int, slot: int, env: str = "rho σ") -> str:
-    return f"toMat ({env} (s := rect {r} {c}) (reg inputs {slot}))"
-
-
-def render_op_matrix(n: OpNode, env: str = "rho σ") -> str:
-    """Render the independent Lean matrix expression of `n` over `inputs`."""
-    _r = lambda x: render_op_matrix(x, env)  # noqa: E731
-    if isinstance(n, InputMatrix):
-        return f"({_in_mat(n.rows, n.cols, n.slot, env)})"
-    if isinstance(n, InputDiag):
-        e = f"({env} (s := ⟨{n.size}, none⟩) (reg inputs {n.slot})) i 0"
-        return f"(Matrix.diagonal (fun i : Fin {n.size} => {e}))"
-    if isinstance(n, UpdateOp):
-        return f"({_r(n.base)} + {_r(n.left)} * {_r(n.right)})"
-    if isinstance(n, BlockOp):
-        return f"(Block.blocks {_r(n.a)} {_r(n.b)} {_r(n.c)} {_r(n.d)})"
-    if isinstance(n, BlockDiagOp):
-        return f"(Block.blocks {_r(n.a)} 0 0 {_r(n.d)})"
-    return f"(KroneckerPencil.kron {_r(n.left)} {_r(n.right)})"
-
-
-@dataclass(frozen=True, slots=True)
-class KernelEntry:
-    name: str
-    kind: Literal["factor", "solve", "diag_inv"]
-    step: int
-    regs: tuple[str, ...]
-    sites: tuple[int, ...]
-    guard: tuple[int, ...]
-    shape: tuple[int, ...]
-    ref_id: str = ""
-    witness: str = ""
-    substeps: tuple[int, ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
-class ViewEntry:
-    name: str
-    kind: Literal["eye", "split", "stack", "cast"]
-    step: int
-    regs: tuple[str, ...]
-    slots: tuple[str, ...]
-    shapes: tuple[tuple[int, ...], ...]
-    spec: str = ""
-
-
-@dataclass(frozen=True, slots=True)
-class ArithStep:
-    name: str
-    step: int
-    kind: Literal["mul", "add", "scale", "trans", "conj"]
-    operands: tuple[str, ...]
-    shape: tuple[int, ...]
-    weight: str | None = None
-    guard_step: int | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class PortSpec:
-    name: str
-    value_reg: str
-    tested_reg: str
-    finite_site: int
-    prior: tuple[int, ...]
-    guard: tuple[int, ...]
-    status: tuple[int, ...]
-    mask: tuple[int, ...]
-
-
-@dataclass(frozen=True, slots=True)
-class SSATrace:
-    input_slots: tuple[InputSlot, ...]
-    kernels: tuple[KernelEntry, ...]
-    views: tuple[ViewEntry, ...]
-    steps: tuple[ArithStep, ...]
-    ports: tuple[PortSpec, ...]
-    extra_sites: tuple[int, ...] = ()
-
-
-def validate_trace(trace: SSATrace) -> tuple[dict[str, tuple[int, ...]], dict[str, int]]:
-    """Validate kernel/view/step tables, distinct sites/witnesses, guards, and causal order."""
-    _req(bool(trace.input_slots) and bool(trace.ports), "Trace needs input slots and output ports")
-    shapes, rstep, rsites = dict[str, tuple[int, ...]](), dict[str, int](), dict[str, set[int]]()
-    for i, sl in enumerate(trace.input_slots):
-        _req(sl.index == i, f"Input slots must be 0..n-1, got {sl.index} at {i}")
-        shape_type(sl.shape)
-        shapes[f"in{i}"], rstep[f"in{i}"], rsites[f"in{i}"] = sl.shape, -1, set()
-    seen_s, fmap, wits, seen_p = set[int](), dict[str, KernelEntry](), set[str](), set[str]()
-    seen_st, def_s = set[int](), set(trace.extra_sites)
-
-    def claim(site: int, who: str) -> None:
-        _req(site >= 0 and site not in seen_s, f"Duplicate status site {site} ({who})")
-        seen_s.add(site)
-
-    def def_r(nm: str, sh: tuple[int, ...], sn: int, st: set[int]) -> None:
-        _req(_ident(nm, "register") not in shapes, f"Duplicate register {nm!r}")
-        shape_type(sh)
-        shapes[nm], rstep[nm], rsites[nm] = sh, sn, set(st)
-
-    def rd(nm: str, sn: int, who: str) -> tuple[tuple[int, ...], set[int]]:
-        _req(nm in shapes, f"{who} reads undefined register {nm!r}")
-        _req(rstep[nm] < sn, f"{who} at step {sn} reads future register {nm!r}")
-        return shapes[nm], rsites[nm]
-
-    def chk_g(g: tuple[int, ...], need: set[int], who: str) -> None:
-        gs = set(g)
-        _req(gs <= def_s, f"{who} guard has unknown/future sites {sorted(gs - def_s)}")
-        _req(need <= gs, f"{who} guard missing upstream sites {sorted(need - gs)}")
-
-    for es in trace.extra_sites:
-        claim(es, "extra")
-    for pt in trace.ports:
-        _req(_ident(pt.name, "output port") not in seen_p, f"Duplicate output port {pt.name!r}")
-        seen_p.add(pt.name)
-        claim(pt.finite_site, pt.name)
-    items: list[KernelEntry | ViewEntry | ArithStep] = [*trace.kernels, *trace.views, *trace.steps]
-    for it in sorted(items, key=lambda e: e.step):
-        sn = it.step
-        _req(sn >= 0 and sn not in seen_st, f"Invalid or duplicate step {sn}")
-        seen_st.add(sn)
-        if isinstance(it, KernelEntry):
-            _ident(it.name, f"{it.kind} kernel")
-            exp = {"factor": 2, "diag_inv": 1, "solve": 0}[it.kind]
-            _req(len(it.sites) == exp and len(it.regs) == 1, f"{it.kind} arity bad")
-            for s in it.sites:
-                claim(s, it.name)
-            sh, up = rd(it.regs[0], sn, f"{it.kind} {it.name!r}")
-            if it.kind == "factor":
-                ok_f = _ident(it.witness, "factor witness") not in wits and it.name not in fmap
-                _req(ok_f, f"Duplicate witness {it.witness!r}")
-                _req(sh == it.shape and sh[0] == sh[1], f"Factor {it.name!r} needs square mat")
-                wits.add(it.witness)
-                fmap[it.name] = it
-                chk_g(it.guard, up, f"Factor {it.name!r}")
-                def_s.update(it.sites)
-            elif it.kind == "solve":
-                _req(it.ref_id in fmap and len(it.substeps) == 2, f"Solve {it.name!r} bad ref")
-                fk, (ps, ls) = fmap[it.ref_id], it.substeps
-                ok = fk.step < ps < ls < sn and fk.shape[0] == it.shape[0] and sh == it.shape
-                _req(ok, f"Solve {it.name!r} bad order/shape")
-                chk_g(it.guard, up | set(fk.guard) | set(fk.sites), f"Solve {it.name!r}")
-                def_r(it.name, it.shape, sn, set(it.guard))
-            else:
-                _req(sh == (it.shape[0],) and it.shape[0] == it.shape[1], "DiagInv shape bad")
-                def_s.update(it.sites)
-                chk_g(it.guard, up | set(it.sites), f"DiagInv {it.name!r}")
-                def_r(it.name, it.shape, sn, set(it.guard))
-        elif isinstance(it, ViewEntry):
-            _ident(it.name, f"{it.kind} view")
-            rsh = [rd(r, sn, f"{it.kind} {it.name!r}") for r in it.regs]
-            up_v = set().union(*(u for _, u in rsh)) if rsh else set()
-            if it.kind == "eye":
-                _req(not rsh and len(it.slots) == 1, "Eye expects 0 inputs, 1 slot")
-            elif it.kind in ("split", "stack"):
-                s0, s1 = it.shapes if it.kind == "split" else (rsh[0][0], rsh[1][0])
-                tot = rsh[0][0] if it.kind == "split" else it.shapes[0]
-                _req(tot == (s0[0] + s1[0], s0[1]) and s0[1] == s1[1], f"{it.kind} mismatch")
-            else:
-                _req(bool(_VW_RE.fullmatch(it.spec)), f"Invalid cast view {it.spec!r}")
-            for sl_n, sh_v in zip(it.slots, it.shapes, strict=True):
-                def_r(sl_n, sh_v, sn, up_v)
-        else:
-            ar = 2 if it.kind in ("mul", "add") else 1
-            _req(len(it.operands) == ar, f"Step {it.name!r} expected {ar} operands")
-            if it.kind == "scale":
-                _weight(it.weight, it.name)
-            _req(it.guard_step is None or sn < it.guard_step, f"Step {it.name!r} bad guard_step")
-            ups = set().union(*(rd(o, sn, it.name)[1] for o in it.operands))
-            def_r(it.name, it.shape, it.guard_step if it.guard_step is not None else sn, ups)
-    for pt in trace.ports:
-        _req(pt.value_reg in shapes and pt.tested_reg in shapes, f"Port {pt.name!r} undefined reg")
-        _req(shapes[pt.value_reg] == shapes[pt.tested_reg], f"Port {pt.name!r} shape mismatch")
-    return shapes, rstep
-
-
-def _port_leaves(
-    graph: Graph, v: Value, cols: tuple[int, ...], sids: dict[Value, int], fin: Value
-) -> list[int]:
-    if _starts_ok(graph, v, cols):
-        return []
-    ok_s = _ir_shape(v) in ((), cols) and v.dtype == np.dtype("int32")
-    require(ok_s and v.per_column == (bool(v.shape) or v is fin), "status scope")
-    if v in sids:
-        return [sids[v]]
-    ins = graph.defs.get(v)
-    if not cols and ins is not None and ins.op == "max":
-        (sc,) = graph.read(v, "max", 1)
-        require(sc is fin, "a reduction of the final scalar test")
-        return _port_leaves(graph, sc, cols, sids, fin)
-    lhs, rhs = graph.read(v, "maximum", 2)
-    require(bool(v.shape) == bool(lhs.shape or rhs.shape), "column-preserving joins")
-    return _port_leaves(graph, lhs, cols, sids, fin) + _port_leaves(graph, rhs, cols, sids, fin)
-
-
-def encode_program(
-    program: IRProgram,
-    *,
-    input_slots: tuple[InputSlot, ...] | None = None,
-    layout: InputLayout | None = None,
-) -> SSATrace:
-    """Lower a real `structax.ir.Program` into `SSATrace` via shipped `Graph` matchers."""
-    ins_p = program.inputs
-    _req(bool(ins_p) and bool(program.results), "Program needs inputs and results")
-    _req(all(i.outputs for i in program.body), "Leftover zero-output instruction")
-    slots = input_slots or tuple(InputSlot(i, _psh(v), v.dtype) for i, v in enumerate(ins_p))
-    dt, i32 = slots[0].dtype, np.dtype("int32")
-    _req(len(slots) == len(ins_p) and dt in _REAL, "Input slots/dtype mismatch")
-    _req(all(s.dtype == dt for s in slots), "Expected one real dtype")
-    for i, (v, sl) in enumerate(zip(ins_p, slots, strict=True)):
-        _req(_psh(v) == sl.shape and v.dtype == sl.dtype, f"Input {i} mismatch")
-    graph, body, ins_s = Graph(program), program.body, set(ins_p)
-    sl_ok = all(
-        not v.repeats and (v.source is None or i.op == "guard") for v, i in graph.defs.items()
-    )
-    require(sl_ok, "a straight-line program")
-    step_of = {v: -1 for v in ins_p}
-    step_of.update({o: i for i, ins in enumerate(body) for o in ins.outputs})
-    readers = Counter(x for i in body for x in i.inputs)
-    for r in program.results:
-        readers.update(r.leaves())
-
-    def anc(root: Value) -> set[Value]:
-        seen, stk = set[Value](), [root]
-        while stk:
-            if (c := stk.pop()) not in seen:
-                seen.add(c)
-                stk.extend(graph.defs[c].inputs if c in graph.defs else ())
-        return seen
-
-    def ap(op: Operator, v: Value) -> Value:
-        return op.action(v, ap)
-
-    def audit_diag(idx_o: int, rec: Output, raw_s: Value, cmp_v: Value) -> set[Value]:
-        _req(layout is not None, "Residual diagnostics require layout to verify operator action")
-        assert layout is not None
-        nms = ("backward_error", "residual_norm", "rhs_norm")
-        _req(tuple(nm for nm, _ in rec.diagnostics) == nms, "Bad solve diagnostics")
-        d_outs = tuple(v for _, v in rec.diagnostics)
-        bem = graph.defs.get(d_outs[0])
-        _req(bem is not None and bem.op == "backward_error_metrics", "Bad backward_error_metrics")
-        assert bem is not None
-        _req(bem.outputs == d_outs and len(bem.inputs) in (3, 4), "Bad backward_error_metrics")
-        ax, b_arg = bem.inputs[0], bem.inputs[2]
-        tree = bind_inputs(layout, ins_p)
-        qs = tree if type(tree) is tuple else (tree,)
-        _req(idx_o < len(qs), "Output index exceeds layout")
-        q = qs[idx_o]
-        coef = coefficient(getattr(q, "operator", None))
-        q_vec = getattr(q, "vector", None)
-        _req(isinstance(coef, Operator) and isinstance(q_vec, Value), "Residual needs solve layout")
-        assert isinstance(coef, Operator) and isinstance(q_vec, Value)
-        _req(q_vec in ins_s and b_arg is q_vec and q_vec in anc(raw_s), "Residual must bind RHS")
-        with Builder((*ins_p, raw_s), default_dtype=dt) as tr_m:
-            ax_ref = ap(coef, raw_s)
-            m_ref = checks.backward_error_metrics(ax_ref, raw_s, q_vec, coef.norm_bounds().lower)
-            v_ref = m_ref[0] <= checks.solve_tolerance(int(raw_s.shape[0]), dt)
-        pre_used = set(graph.used)
-        matched = graph.match(
-            tr_m, ((ax_ref, ax), *zip(m_ref, d_outs, strict=True), (v_ref, cmp_v))
-        )
-        d_only = {v for v in matched.values() if v in graph.defs} - anc(raw_s) - {raw_s}
-        graph.used.intersection_update(pre_used)
-        return d_only
-
-    prim_recs, kept_recs = list[tuple[Output, Value]](), list[tuple[Output, Value]]()
-    for r in program.results:
-        _req(isinstance(r, Output) and isinstance(r.value, Value), "Expected Value output")
-        assert isinstance(r.value, Value)
-        if (ri := graph.defs.get(r.value)) is not None and ri.op == "where":
-            _req(not kept_recs, "Primary outputs must precede kept factor records")
-            prim_recs.append((r, r.value))
-        else:
-            kept_recs.append((r, r.value))
-    _req(bool(prim_recs), "Program output missing safety mask")
-    gates_l = [result_gates(graph, r, _psh(rv), dt) for r, rv in prim_recs]
-    diag_vals, res_sites, port_subjs = set[Value](), list[Value](), list[Value]()
-    for idx_o, ((rec, rv), gt) in enumerate(zip(prim_recs, gates_l, strict=True)):
-        subj = gt.subject
-        _req(_psh(subj) == _psh(rv), "Output subject shape mismatch")
-        if rec.diagnostics:
-            _req(bool(subj.guards), "Missing residual check guard")
-            raw_s, rs = graph.unguard(subj), subj.guards[-1]
-            _req(_psh(raw_s) == _psh(rv), "Unguarded subject shape mismatch")
-            (cmp_v,) = graph.read(rs, "check", 1, otherwise=2)
-            d_only = audit_diag(idx_o, rec, raw_s, cmp_v) | {rs}
-            res_sites.append(rs)
-            diag_vals.update(d_only)
-            graph.used.update(d_only)
-            subj = raw_s
-        port_subjs.append(subj)
-
-    casts = _casts(program, matched=frozenset(diag_vals))
-    _req(casts.keys().isdisjoint(ins_p), "Casts cannot alias inputs")
-    graph.used.update(cast_steps := _moved(casts))
-    sids: dict[Value, int] = {}
-
-    def assign(v: Value) -> int:
-        _req(v not in sids, "Duplicate status site binding")
-        sids[v] = len(sids) + 1
-        return sids[v]
-
-    tris = [i for i in body if i.op == "solve_triangular"]
-    p2ps = [i for i in body if i.op == "pivots_to_permutation"]
-    st_f = {"lower": True, "orientation": "plain", "unit": True}
-    st_b = {"lower": False, "orientation": "plain", "unit": False}
-    gds_in, slc = dict[Value, list[Value]](), dict[Value, list[tuple[int, int, int, Value]]]()
-    for idx, ins in enumerate(body):
-        _req(bool(ins.outputs), "Leftover zero-output instruction")
-        ov = ins.outputs[0]
-        if ins.op == "guard":
-            gds_in.setdefault(ins.inputs[0], []).append(ov)
-        elif ov not in diag_vals and ov not in graph.used and ins.op == "getitem":
-            if dict(ins.static).get("index") != _ROW:
-                slc.setdefault(ins.inputs[0], []).append(
-                    (*row_slice(graph, ov, ins.inputs[0]), idx, ov)
-                )
-    spl: dict[int, tuple[Value, tuple[int, int, int, Value], tuple[int, int, int, Value]]] = {}
-    for src, bkt in slc.items():
-        _req(len(bkt) == 2, f"Expected paired row slices, got {len(bkt)}")
-        (a0, e0, i0, _), (a1, e1, i1, _) = bkt
-        n0 = _psh(src)[0]
-        _req((a0 == 0 and e0 == a1 and e1 == n0) or (a1 == 0 and e1 == a0 and e0 == n0), "Split")
-        spl[min(i0, i1)] = (src, bkt[0], bkt[1])
-
-    vreg: dict[Value, str] = {v: f"in{i}" for i, v in enumerate(program.inputs)}
-    zvals, cnt = set[Value](), dict[str, int]()
-    kernels, views, steps = list[KernelEntry](), list[ViewEntry](), list[ArithStep]()
-    gd_lu: dict[Value, tuple[str, Value, Value, Value]] = {}
-    drow: dict[Value, tuple[str, Value]] = {}
-    kept_ok: dict[Value, frozenset[Value]] = {}
-    umap: dict[str, Literal["scale", "conj", "trans"]] = {
-        "neg": "scale",
-        "conj": "conj",
-        "transpose": "trans",
-    }
-
-    def fresh(p: str) -> str:
-        cnt[p] = cnt.get(p, 0) + 1
-        return f"{p}{cnt[p] - 1}"
-
-    def reg(v: Value) -> str:
-        _req(v in vreg, "Instruction reads unencoded register")
-        return vreg[v]
-
-    def gtuple(gs: tuple[Value, ...]) -> tuple[int, ...]:
-        _req(all(g in sids for g in gs), "Guard references unverified site")
-        return tuple(sorted({sids[g] for g in gs}))
-
-    for idx, ins in enumerate(body):
-        if all(o in diag_vals for o in ins.outputs):
-            continue
-        out, op = ins.outputs[0], ins.op
-        if out in casts:
-            cs, vreg[out] = casts[out], (nm := fresh("cast"))
-            ve = ViewEntry(nm, "cast", idx, (reg(cs.source),), (nm,), (_psh(out),), cs.view)
-            views.append(ve)
-        elif idx in spl:
-            src, (a0, e0, _, v0), (a1, e1, _, v1) = spl[idx]
-            cw, sp = _psh(src)[1], fresh("split")
-            slt, sht = (f"{sp}_u", f"{sp}_l"), ((e0 - a0, cw), (e1 - a1, cw))
-            views.append(ViewEntry(sp, "split", idx, (reg(src),), slt, sht, f"{a0},{a1}"))
-            vreg[v0], vreg[v1] = slt
-        elif op == "lu":
-            _req(not ins.static and len(ins.inputs) == 1 and len(ins.outputs) == 2, "Bad lu op")
-            (core,), (pk, piv) = ins.inputs, ins.outputs
-            sh = _psh(core)
-            _req(len(sh) == 2 and sh[0] == sh[1] and core.dtype == dt, "LU needs square real mat")
-            maps, gds = [i.outputs[0] for i in p2ps if i.inputs == (piv,)], gds_in.get(pk, [])
-            _req(len(maps) == 1 and len(gds) == 1, "One row map and one guarded copy per LU")
-            rows, gd = maps[0], gds[0]
-            ok_m = graph.read(rows, "pivots_to_permutation", 1) == (piv,)
-            ok_p = graph.unguard(gd) is pk and pk.dtype == gd.dtype == dt and _psh(pk) == _psh(gd)
-            ok_r = piv.dtype == rows.dtype == i32 and _psh(piv) == _psh(rows) == (sh[0],)
-            ok_a = ok_m and ok_p and _psh(pk) == sh and bool(gd.guards) and ok_r
-            _req(ok_a and readers[pk] == 2 and readers[piv] == 1, "Bad LU wiring")
-            fs, skip_g = gd.guards[-1], set(gd.guards) | set(core.guards) | set(res_sites)
-            fws = [i.outputs[0] for i in tris if i.inputs[:1] == (gd,) and _static(i, st_f)]
-            bks = [i.outputs[0] for y in fws for i in tris if i.inputs == (gd, y)]
-            cp = [s for b in bks for g in gds_in.get(b, ()) for s in g.guards if s not in skip_g]
-            fn = fresh("f")
-            _req(bool(cp), f"LU factor {fn} missing pivot check site")
-            _factor_tests(graph, Factors(core, pk, pk, gd, gd, rows, None), fs, cp[0])
-            graph.used.update(ins.outputs)
-            s_fs, s_ps = assign(fs), assign(cp[0])
-            gd_lu[gd] = (fn, rows, fs, cp[0])
-            wi, fg = sum(1 for k in kernels if k.kind == "factor"), gtuple(core.guards)
-            ke = KernelEntry(fn, "factor", idx, (reg(core),), (s_fs, s_ps), fg, sh, "", f"wF{wi}")
-            kernels.append(ke)
-            up = frozenset(s for s in core.guards if s in sids)
-            kept_ok[rows], kept_ok[gd] = up, up | {fs}
-            if core not in ins_s:
-                kept_ok[core] = up
-        elif op == "solve_triangular" and dict(ins.static).get("lower"):
-            gd, perm = graph.read(out, "solve_triangular", 2, **st_f)
-            _req(gd in gd_lu, "solve_triangular must read guarded LU factor")
-            fn, f_rows, f_fs, f_ps = gd_lu[gd]
-            rhs, r_in = graph.read(perm, "gather", 2)
-            _req(r_in is f_rows, "gather must read pivots_to_permutation of the same LU")
-            bks = [i.outputs[0] for i in tris if i.inputs == (gd, out)]
-            _req(len(bks) == 1, "Expected one upper solve_triangular per lower solve")
-            _req(graph.read(bks[0], "solve_triangular", 2, **st_b) == (gd, out), "Bad upper solve")
-            sol, rsh, bk = graph.guarded_result(bks[0]), _psh(rhs), bks[0]
-            ok_u = readers[perm] == readers[out] == readers[bk] == 1
-            ok_s = len(rsh) == 2 and all(v.dtype == dt and _psh(v) == rsh for v in (perm, out, bk))
-            _req(ok_u and {f_fs, f_ps} <= set(sol.guards) and ok_s, "Bad LU solve")
-            vreg[sol], sg, ps = (nm := fresh("sol")), gtuple(sol.guards), step_of[f_rows]
-            ke = KernelEntry(nm, "solve", step_of[sol], (reg(rhs),), (), sg, rsh, fn, "", (ps, idx))
-            kernels.append(ke)
-        elif op == "div":
-            rhs, row = graph.read(out, "div", 2)
-            (prot,) = graph.read(row, "getitem", 1, index=_ROW)
-            gd = graph.guarded_result(out)
-            _req(bool(gd.guards), "Diagonal division missing divisor guard")
-            if row not in drow:
-                pi = graph.defs.get(prot)
-                _req(pi is not None and pi.op == "where", "Expected protected divisor")
-                assert pi is not None
-                dv, sk = pi.inputs[1], set(rhs.guards) | set(pi.inputs[1].guards) | set(res_sites)
-                cands = [s for s in gd.guards if s not in sk]
-                _req(bool(cands), "Diagonal division missing divisor guard")
-                divisor_test(graph, dv, prot, cands[-1])
-                s_ds, dn, sz = assign(cands[-1]), fresh("dinv"), _psh(dv)[0]
-                dg = tuple(sorted({*gtuple(dv.guards), s_ds}))
-                ke = KernelEntry(dn, "diag_inv", step_of[row], (reg(dv),), (s_ds,), dg, (sz, sz))
-                kernels.append(ke)
-                drow[row] = (dn, cands[-1])
-            dn, ds = drow[row]
-            rsh = _psh(rhs)
-            ok_d = ds in gd.guards and rhs.dtype == out.dtype == dt and len(rsh) == 2
-            _req(ok_d and _psh(row) == (rsh[0], 1), "Bad div")
-            vreg[gd] = nm = fresh("s")
-            steps.append(ArithStep(nm, idx, "mul", (dn, reg(rhs)), _psh(gd), None, step_of[gd]))
-        elif out in cast_steps or out in graph.used:
-            continue
-        elif op == "eye":
-            graph.read(out, "eye", 0, dtype=dt, n=(nr := dict(ins.static).get("n")))
-            ns, vreg[out] = _size(nr), (nm := fresh("eye"))
-            _req((ns, ns) == _psh(out), "eye shape mismatch")
-            views.append(ViewEntry(nm, "eye", idx, (), (nm,), ((ns, ns),)))
-        elif op == "zeros" and out.dtype == dt:
-            graph.read(out, "zeros", 0, dtype=dt, shape=(sr := dict(ins.static).get("shape")))
-            _req(_sizes(sr) == _psh(out), "zeros shape mismatch")
-            zvals.add(out)
-        elif op == "concatenate":
-            u, lo = row_stack(graph, out)
-            vreg[out] = nm = fresh("stack")
-            views.append(ViewEntry(nm, "stack", idx, (reg(u), reg(lo)), (nm,), (_psh(out),)))
-        elif op in ("matmul", "add"):
-            a, b = graph.read(out, op, 2)
-            if op == "add" and (b in zvals or a in zvals):
-                keep, drop = (a, b) if b in zvals else (b, a)
-                _req(_psh(keep) == _psh(drop) == _psh(out), "Zero-fold shape mismatch")
-                vreg[out] = reg(keep)
-            else:
-                vreg[out] = nm = fresh("s")
-                ak: Literal["mul", "add"] = "mul" if op == "matmul" else "add"
-                steps.append(ArithStep(nm, idx, ak, (reg(a), reg(b)), _psh(out)))
-        elif op == "mul":
-            a, b = graph.read(out, "mul", 2)
-            cv, xv = (a, b) if (not a.shape and a in graph.defs) else (b, a)
-            _req(cv.dtype == dt, "Scalar multiplier dtype mismatch")
-            w, vreg[out] = real_weight(graph.literal(cv, cv.dtype), dt), (nm := fresh("s"))
-            steps.append(ArithStep(nm, idx, "scale", (reg(xv),), _psh(out), w))
-        elif op in umap:
-            (a,) = graph.read(out, op, 1)
-            _req(op != "transpose" or len(_psh(a)) == 2, "Only 2D transpose supported")
-            uw, vreg[out] = ("(-1)" if op == "neg" else None), (nm := fresh("s"))
-            steps.append(ArithStep(nm, idx, umap[op], (reg(a),), _psh(out), uw))
-        elif op == "guard":
-            vreg[out] = reg(graph.unguard(out))
-
-    extra_sids = tuple(assign(rs) for rs in res_sites)
-    for gt in gates_l:
-        assign(gt.final)
-    known_s = frozenset(sids)
-    for kr, kv in kept_recs:
-        _req(not kr.diagnostics and kv in kept_ok, "Unexpected or duplicate kept factor record")
-        _req(_scalar_leaves(graph, kr.status, known_s) == kept_ok.pop(kv), "Kept status mismatch")
-    _req(not kept_ok, "Missing kept factor result records")
-
-    ports: list[PortSpec] = []
-    for i, (gt, subj) in enumerate(zip(gates_l, port_subjs, strict=True)):
-        cols, fin = _ir_shape(gt.reported), gt.final
-        vs_4 = ((gt.prior,), gt.guarded.guards, (gt.reported,), (gt.mask,))
-        p_t = tuple(
-            tuple(sorted({s for v in vs for s in _port_leaves(graph, v, cols, sids, fin)}))
-            for vs in vs_4
-        )
-        ei = graph.defs[graph.defs[graph.defs[graph.defs[fin].inputs[0]].inputs[1]].inputs[1]]
-        tv = graph.defs[ei.inputs[0]].inputs[0] if ei.op == "all" else ei.inputs[0]
-        tv = subj if (tv is gt.subject and subj is not gt.subject) else tv
-        ports.append(PortSpec(f"out{i}", reg(subj), reg(tv), sids[fin], *p_t))
-    try:
-        graph.close()
-    except Unsupported as exc:
-        raise Unsupported(f"Unused/leftover instruction: {exc}") from exc
-    kernels.sort(key=lambda k: k.step)
-    trace = SSATrace(slots, tuple(kernels), tuple(views), tuple(steps), tuple(ports), extra_sids)
-    validate_trace(trace)
-    return trace
-
-
-class FactorHint(NamedTuple):
-    tag: str
-    solve_id: str
-    all_cols: bool = False
-
-
-class DiagHint(NamedTuple):
-    tag: str
-    inv_id: str
-    mul_reg: str
-    all_cols: bool = False
-
-
-class WoodburyHint(NamedTuple):
-    tag: str
-    eye_id: str
-    regs: tuple[str, str, str, str, str, str]
-    base_u: SolveHint
-    base_b: SolveHint
-    core: SolveHint
-    all_cols: bool = False
-    neg_left_from: str | None = None
-
-
-class SchurHint(NamedTuple):
-    tag: str
-    split_id: str
-    stack_id: str
-    regs: tuple[str, str, str, str, str, str]
-    coupling: SolveHint
-    forward: SolveHint
-    schur: SolveHint
-    all_cols: bool = False
-    schur_reg: str | None = None
-    a_reg: str | None = None
-
-
-class BlockDiagHint(NamedTuple):
-    tag: str
-    split_id: str
-    stack_id: str
-    upper: SolveHint
-    lower: SolveHint
-
-
-KronActionHint = NamedTuple(
-    "KronActionHint",
-    [("tag", str), ("regs", tuple[str, str, str]), ("casts", tuple[str, str, str])],
-)
-
-
-SolveHint = Union[FactorHint, DiagHint, WoodburyHint, SchurHint, BlockDiagHint]
-OutputHint = Union[SolveHint, KronActionHint]
-OutputBundle = NamedTuple(
-    "OutputBundle", [("goal", Goal), ("port_name", str), ("derivation", OutputHint)]
-)
 
 
 def emit_certificate(trace: SSATrace, outputs: tuple[OutputBundle, ...]) -> str:
@@ -921,7 +280,9 @@ def emit_certificate(trace: SSATrace, outputs: tuple[OutputBundle, ...]) -> str:
         hv = f"  have {pid} := block_diag_solves (M := machine) holds {ck} {hs} {hst} {pu} {pl}"
         return [*lu, *ll, hv], pid, f"{bd}.outStack.step"
 
-    proofs, concls, kron_ids = list[str](), list[str](), dict[int, tuple[str, str]]()
+    proofs, concls = list[str](), list[str]()
+    # Use the original factors and operand. Lean still checks the actual SSA register.
+    kron_proofs: dict[ActionGoal, tuple[str, str]] = {}
     for i, (bundle, pt) in enumerate(zip(outputs, trace.ports, strict=True)):
         _req(bundle.port_name == pt.name, f"Bundle {i} port {bundle.port_name!r} != {pt.name!r}")
         d_reg, cset, odefs = info(bundle.derivation)
@@ -962,7 +323,7 @@ def emit_certificate(trace: SSATrace, outputs: tuple[OutputBundle, ...]) -> str:
             hs_k = (f"hStart_{tag}", f"hTurn_{tag}", f"hFlat_{tag}")
             for h, fl in zip(hs_k, ("start", "turn", "flat"), strict=True):
                 casts.append((h, f"{kd}.{fl}.Holds machine σ"))
-            kron_ids[i] = (kid, kd)
+            kron_proofs[goal] = (kid, kd)
             hk_a = f"kron_action_holds (M := machine) holds {_c(f'{kd}.check machine')}"
             proofs.append(f"  have {kid} := {hk_a} {hs_k[0]} {hs_k[1]} {hs_k[2]}")
             op_m = render_op_matrix(goal.operator)
@@ -979,7 +340,7 @@ def emit_certificate(trace: SSATrace, outputs: tuple[OutputBundle, ...]) -> str:
                 ra = goal.rhs_action
                 ra_r = _in_mat(ra.in_rows, ra.cols, ra.operand_slot)
                 rhs_m = f"({render_op_matrix(ra.operator)} * {ra_r})"
-                sk = next(iter(kron_ids.values()), None)
+                sk = kron_proofs.get(ra)
                 _req(sk is not None, "SharedSolveGoal requires an earlier KronActionHint output")
                 assert sk is not None
                 sh1 = f"    have hSh_{i} := {sk[0]}; simp only [toMat, {sk[1]}] at hSh_{i}"
@@ -1023,35 +384,7 @@ def emit_certificate(trace: SSATrace, outputs: tuple[OutputBundle, ...]) -> str:
     h_h += f"    (Relational.Program.holds_iff program σ ({pr})).mpr rfl\n"
     thm = f"{rho_d}\n\ntheorem certified\n    " + "\n    ".join(params)
     thm += f" :\n    {concl_t} := by\n{h_h}" + "\n".join([*in_lines, *proofs, f"  exact ⟨{ftup}⟩"])
-    ax_s = ", ".join(f"``{ax}" for ax in _AXIOMS)
-    audit = (
-        "open Lean\nrun_cmd do\n  for decl in #[``certified] do\n"
-        '    unless (← getEnv).find? decl matches some (.thmInfo _) do throwError "bad {decl}"\n'
-        f"    for ax in ← collectAxioms decl do\n      unless #[{ax_s}].contains ax do\n"
-        '        throwError "unexpected dependency {ax}"\n'
-        'run_cmd IO.println s!"certified with Lean {Lean.versionString}"'
-    )
     hdr = [header, "open Structax.IR.KroneckerPencil (Machine Cast View skip)", prog_src]
     mid = ["def machine : Machine startScope finished := ⟨program⟩", *defs]
     asd = f"def allSites : List Site := {' ++ '.join(sparts)}"
-    return "\n\n".join([*hdr, *mid, asd, thm, audit]) + "\n"
-
-
-VerificationResult = NamedTuple(
-    "VerificationResult", [("ok", bool), ("returncode", int), ("stdout", str), ("stderr", str)]
-)
-
-
-def verify_certificate(
-    source: str, lean_root: str | Path, *, timeout: float = 240.0
-) -> VerificationResult:
-    """Compile and axiom-audit `source` with `lake env lean -DwarningAsError=true`."""
-    with TemporaryDirectory() as directory:
-        (path := Path(directory) / "PrototypeCert.lean").write_text(source, encoding="utf-8")
-        cmd = ["lake", "env", "lean", "-DwarningAsError=true", str(path)]
-        res = subprocess.run(
-            cmd, cwd=Path(lean_root).resolve(), text=True, capture_output=True, timeout=timeout
-        )
-    ok = res.returncode == 0 and not res.stderr and "certified with Lean" in res.stdout
-    ok = ok and "ready with Lean" in res.stdout
-    return VerificationResult(ok, res.returncode, res.stdout, res.stderr)
+    return "\n\n".join([*hdr, *mid, asd, thm]) + "\n" + audit()

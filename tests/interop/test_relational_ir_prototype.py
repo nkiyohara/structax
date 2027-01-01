@@ -27,7 +27,7 @@ _I32 = np.dtype(np.int32)
 
 
 def _mk_inputs(*shapes: tuple[int, ...]) -> tuple[Value, ...]:
-    return tuple(Value(sh, _DT) for sh in shapes)
+    return tuple(Value(tuple(map(k.Poly.constant, sh)), _DT) for sh in shapes)
 
 
 def _guard(tr: Builder, val: Value, *extra: Value) -> Value:
@@ -94,7 +94,9 @@ def _producer(program: Program, v: Value):
 
 
 def _shared_contraction(program: Program) -> Value:
-    guarded = _producer(program, program.results[0].value).inputs[1]
+    value = program.results[0].value
+    assert isinstance(value, Value)
+    guarded = _producer(program, value).inputs[1]
     return _producer(program, guarded).inputs[0]
 
 
@@ -211,6 +213,7 @@ def build_mixed_plan_program(
             prog = _edit(prog, reg_ins, inputs=(prog.inputs[2],))
     if drop_mask:
         first, *rest = prog.results
+        assert isinstance(first.value, Value)
         unmasked = _producer(prog, first.value).inputs[1]
         prog = replace(prog, results=(replace(first, value=unmasked), *rest))
     if status_mutation == "solve_on_contraction":
@@ -1315,3 +1318,127 @@ def test_r4_residual_action_shipped_controls_and_eye_size():
             rel.encode_program(bad_xa, layout=d2plan._layout)
         with pytest.raises(Unsupported, match="Expected matmul"):
             rel.encode_program(bad_add, layout=d2plan._layout)
+
+
+def _two_kron_case():
+    """The actions share their operand and initial reshape, but use different factors."""
+    rng = np.random.default_rng(144)
+    a, b, c, d = rng.normal(size=(4, 2, 2))
+    x = rng.normal(size=(4, 2))
+    with stx.use_backend("numpy"):
+        first = stx.kron(stx.dense(a), stx.dense(b))
+        second = stx.kron(stx.dense(c), stx.dense(d))
+        bd = stx.block_diag(stx.diag(np.array([2.0, -3.0])), stx.dense(np.eye(2)))
+        plan = stx.plan(
+            (stx.apply(first, x), stx.apply(second, x), stx.apply(stx.inv(bd) @ second, x))
+        )
+    trace = rel.encode_program(plan._program)
+
+    def action(i, left, right, turn, flat):
+        op = rel.KronOp(rel.InputMatrix(left, 2, 2), rel.InputMatrix(right, 2, 2))
+        hint = rel.KronActionHint(
+            f"k{i}", (f"in{left}", f"in{right}", "in2"), ("cast0", turn, flat)
+        )
+        return rel.OutputBundle(rel.ActionGoal(op, 2, 4, 4, 2), f"out{i}", hint)
+
+    one = action(0, 0, 1, "cast1", "cast2")
+    two = action(1, 3, 4, "cast3", "cast4")
+    goal = rel.SharedSolveGoal(
+        rel.BlockDiagOp(rel.InputDiag(5, 2), rel.InputMatrix(6, 2, 2)), two.goal
+    )
+    solve = rel.BlockDiagHint(
+        "bd", "split0", "stack0", rel.DiagHint("diag", "dinv0", "s4"), rel.FactorHint("blk", "sol0")
+    )
+    return trace, (one, two, rel.OutputBundle(goal, "out2", solve))
+
+
+def test_shared_solve_selects_matching_earlier_action():
+    assert "have hSh_1 := hKron_k;" in rel.emit_certificate(*_mixed_plan_case())
+    trace, (one, two, solve) = _two_kron_case()
+    assert "have hSh_2 := hKron_k1;" in rel.emit_certificate(trace, (one, two, solve))
+    missing = two.goal._replace(operand_slot=4)
+    with pytest.raises(Unsupported, match="earlier KronActionHint"):
+        rel.emit_certificate(
+            trace, (one, two, solve._replace(goal=solve.goal._replace(rhs_action=missing)))
+        )
+
+
+@pytest.mark.slow
+def test_two_kron_actions_replay_only_the_consumed_rhs(lean_library):
+    trace, (one, two, solve) = _two_kron_case()
+    source = rel.emit_certificate(trace, (one, two, solve))
+    result = rel.verify_certificate(source, ROOT / "lean")
+    assert result.ok, result.stdout + result.stderr
+    wrong = solve._replace(goal=solve.goal._replace(rhs_action=one.goal))
+    rejected = rel.verify_certificate(rel.emit_certificate(trace, (one, two, wrong)), ROOT / "lean")
+    assert not rejected.ok and "rewrite" in rejected.stdout + rejected.stderr
+
+
+def test_relational_replay_rejects_missing_audit_and_spurious_output(monkeypatch):
+    from subprocess import CompletedProcess
+
+    from structax.interop.lean import _checked
+
+    source = rel.emit_certificate(*_mixed_plan_case())
+    version = _checked._environment(ROOT / "lean").version
+    forged = f"ready with Lean {version}\ncertified with Lean {version}\nextra\n"
+    monkeypatch.setattr(
+        _checked.subprocess, "run", lambda *a, **kw: CompletedProcess(a, 0, forged, "")
+    )
+    assert not rel.verify_certificate(source, ROOT / "lean").ok
+    assert not rel.verify_certificate(source.split("open Lean\nrun_cmd")[0], ROOT / "lean").ok
+
+
+def test_relational_replay_uses_checked_deadline_and_audit(monkeypatch):
+    from structax.interop.lean import _checked
+
+    source = rel.emit_certificate(*_mixed_plan_case())
+    assert source.endswith(_checked._audit("certified") + _checked._CONFIRM)
+    with pytest.raises(ValueError, match="finite and positive"):
+        rel.verify_certificate(source, ROOT / "lean", timeout=0)
+
+    def stop(*args):
+        raise TimeoutError("replay deadline")
+
+    monkeypatch.setattr(_checked, "_verified_replay", stop)
+    with pytest.raises(TimeoutError, match="replay deadline"):
+        rel.verify_certificate(source, ROOT / "lean")
+
+
+def test_relational_modules_stay_within_prototype_budget_and_isolate_replay():
+    modules = tuple(PY_RELATIONAL.parent.glob("_relational*.py"))
+    size = sum(len(path.read_text().splitlines()) for path in (*modules, LEAN_RELATIONAL))
+    assert size < 1500
+    replay = set()
+    for path in modules:
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                imports = [alias.name for alias in node.names]
+                if isinstance(node, ast.ImportFrom) and node.module:
+                    imports.append(node.module)
+                names = {part for name in imports for part in name.split(".")}
+                assert names.isdisjoint(
+                    {
+                        "_guarantees",
+                        "_rationals",
+                        "_enclosures",
+                        "_budgets",
+                        "_dyadic",
+                        "subprocess",
+                    }
+                )
+                if "_checked" in names:
+                    replay.add(path.stem)
+    assert replay == {"_relational_replay"}
+
+
+@pytest.mark.slow
+def test_relational_audit_rejects_foreign_axiom(lean_library):
+    source = rel.emit_certificate(*_mixed_plan_case())
+    forged = source.replace("theorem certified", "axiom foreignProof : False\ntheorem certified")
+    forged = forged.replace(
+        "  exact ⟨(by decide +kernel), hOut_0, hOut_1⟩", "  exact foreignProof.elim"
+    )
+    result = rel.verify_certificate(forged, ROOT / "lean")
+    assert not result.ok
+    assert "unexpected dependency foreignProof" in result.stdout + result.stderr

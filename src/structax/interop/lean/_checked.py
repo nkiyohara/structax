@@ -109,6 +109,10 @@ class _Environment:
     def version(self) -> str:
         return self.toolchain.split(":v")[-1]
 
+    @property
+    def confirmation(self) -> str:
+        return f"ready with Lean {self.version}\nchecked with Lean {self.version}\n"
+
 
 def _environment(root: Path) -> _Environment:
     """Read the trusted project's pins afresh, including on every reload."""
@@ -159,7 +163,6 @@ def _check(source: str, environment: _Environment, timeout: float) -> None:
     deadline = monotonic() + timeout
     if not (environment.root / "Structax.lean").is_file():
         raise CheckerUnavailable("Expected a built Structax Lean project at lean_root")
-    version = environment.version
     with TemporaryDirectory() as directory:
         path = Path(directory) / "Check.lean"
         path.write_text(source, encoding="utf-8")
@@ -176,8 +179,8 @@ def _check(source: str, environment: _Environment, timeout: float) -> None:
             raise CheckerUnavailable("Checking a program requires Lake and Lean") from error
         except subprocess.TimeoutExpired as error:
             raise TimeoutError("Lean verification timed out") from error
-    ready = f"ready with Lean {version}"
-    expected = f"{ready}\nchecked with Lean {version}\n"
+    ready = f"ready with Lean {environment.version}"
+    expected = environment.confirmation
     messages = result.stdout.strip().splitlines()
     if result.returncode or result.stdout != expected or result.stderr:
         log = (result.stdout + result.stderr).replace(str(path), "Check.lean")
