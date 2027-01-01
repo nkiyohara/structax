@@ -34,6 +34,20 @@ def _cast(value: Any, like: Any) -> Any:
     return k.astype(value, dtype=like_dtype)
 
 
+def _per_row(value: Any, rows: int, like: Any) -> Any:
+    """Repeat a scalar or diagonal for each row, in the array library of `like`.
+
+    Selecting entries copies their bits. A product with ones would turn a subnormal
+    precision into zero where the processor flushes it, before any check could see it.
+    """
+    if isinstance(value, (np.ndarray, np.generic)) and value.dtype.kind in "fc":
+        dtype = array_dtype(like) if value.dtype.kind == array_dtype(like).kind else value.dtype
+        value = k.constant(like, value=value, dtype=dtype)
+    if not hasattr(value, "shape") or array_dtype(value).kind not in "fc":
+        return value * k.ones((rows,), like=like, dtype=like.dtype)
+    return k.where(k.ones((rows,), like=like, dtype=np.bool_), value, 0)
+
+
 def _diagonal_values(operator: Any, like: Any) -> Any:
     entries = _cast(operator.values, like)
     return k.conj(entries) if operator.orientation in ("adjoint", "conjugate") else entries
@@ -73,6 +87,58 @@ def _floor_exp(x: Any) -> Any:
     _, exp = k.frexp(k.where(k.isfinite(mag), mag, 0))
     normal_exp = k.where(_exact_nonzero(x), exp - 1, 0)
     return k.where(_is_subnormal(x), info.minexp - 1, normal_exp)
+
+
+def _subnormal_units(x: Any) -> Any:
+    """Each subnormal entry of a real array in units of the smallest one, and zero elsewhere.
+
+    The bits of a subnormal number count those units. Reading them as an integer gives a
+    normal number, also where every operation on the number itself would read zero.
+    """
+    x = stop_gradient(x)
+    # XLA can reorder the folded bits of a transposed constant, so view a vector.
+    flat = k.reshape(x, shape=(-1,))
+    bits = np.dtype(f"int{np.finfo(canonical_dtype(x)).bits}")
+    word = k.zeros((), dtype=bits, like=x).dtype
+    units = k.astype(k.abs(flat).view(word), dtype=canonical_dtype(x))
+    units = k.where(_is_subnormal(flat), k.where(flat.view(word) < 0, -units, units), 0)
+    return k.reshape(units, shape=x.shape)
+
+
+def _exponent(x: Any) -> Any:
+    """Exact floor(log2(|x|)) for finite nonzero entries, also subnormal ones, 0 for zero."""
+    x = stop_gradient(x)
+    parts = (k.real(x), k.imag(x)) if array_dtype(x).kind == "c" else (x,)
+    info = np.finfo(canonical_dtype(parts[0]))
+    units = k.abs(_subnormal_units(parts[0]))
+    for part in parts[1:]:
+        units = k.maximum(units, k.abs(_subnormal_units(part)))
+    return k.where(
+        _is_wholly_subnormal(x), _floor_exp(units) + info.minexp - info.nmant, _floor_exp(x)
+    )
+
+
+def _is_wholly_subnormal(x: Any) -> Any:
+    """Whether the larger component of each entry is subnormal."""
+    return _exact_nonzero(x) & (k.component_abs(x) < float(np.finfo(canonical_dtype(x)).tiny))
+
+
+def _scaled(x: Any, exponent: Any) -> Any:
+    """`ldexp(x, exponent)` that also reads subnormal entries where the processor flushes them.
+
+    The derivative is that of `ldexp`, at every entry.
+    """
+    info = np.finfo(canonical_dtype(x))
+    parts = (k.real(x), k.imag(x)) if array_dtype(x).kind == "c" else (x,)
+    moved = []
+    for part in parts:
+        units = _subnormal_units(part)
+        # JAX 0.10 gives an arbitrary result for a subnormal number. Hand over a zero in
+        # its place, which still carries the derivative, and add the exact value.
+        normal = k.where(units == 0, part, part - stop_gradient(part))
+        exact = k.ldexp(units, exponent + info.minexp - info.nmant)
+        moved.append(k.ldexp(normal, exponent) + exact)
+    return k.complex(*moved) if len(moved) == 2 else moved[0]
 
 
 def mask_nonfinite(gate: Gate, x: Any) -> tuple[Any, Gate]:
@@ -542,7 +608,7 @@ def prepare_whitener(
                 m_abs = k.component_abs(stop_gradient(matrix))
                 m_peak = k.max(k.where(k.isfinite(m_abs), m_abs, 0))
                 _, m_exp = k.frexp(k.where(m_peak > 0, m_peak, 1))
-                pd_matrix = k.ldexp(matrix, -k.where(m_peak > 0, m_exp - 1, 0))
+                pd_matrix = _scaled(matrix, -k.where(m_peak > 0, m_exp - 1, 0))
             else:
                 pd_matrix = matrix
             gate = gate.merge(pd_status(pd_matrix))
@@ -556,7 +622,7 @@ def prepare_whitener(
             _, d_exp = k.frexp(k.where(k.isfinite(diag_mag) & (diag_mag > 0), diag_mag, 1))
             half = (d_exp - 1) // 2
             half = k.where(half > half_cap, half_cap, k.where(half < -half_cap, -half_cap, half))
-            scaled = k.ldexp(matrix, -(half[:, None] + half[None, :]))
+            scaled = _scaled(matrix, -(half[:, None] + half[None, :]))
             root = k.cholesky(scaled)
             c = _adjoint(root) if noise is None else k.solve_triangular(root, eye, lower=True)
             scaled_c = k.ldexp(c, half[None, :] if noise is None else -half[None, :])
@@ -576,7 +642,7 @@ def prepare_whitener(
         fmax = float(real_info.max)
         if 0 <= literal <= fmax:
             rounded = float(real_dtype.type(literal))
-            if noise is None and (rounded >= tiny or (semidefinite and rounded == 0)):
+            if noise is None and (rounded > 0 or (semidefinite and rounded == 0)):
                 w = k.broadcast_to(k.constant(like, value=rounded, dtype=real_dtype), shape=(rows,))
                 return DiagonalWhitener(w), gate
             if noise is not None and tiny <= rounded <= hi_thresh:
@@ -586,7 +652,7 @@ def prepare_whitener(
                         k.constant(like, value=inv_w, dtype=real_dtype), shape=(rows,)
                     )
                     return DiagonalWhitener(w), gate
-    value = value * k.ones((rows,), like=like, dtype=like.dtype)
+    value = _per_row(value, rows, like)
     value, code = _checked_entries(value, semidefinite=semidefinite)
     gate = gate.merge(code)
     w = k.real(_cast(value, like))

@@ -1,6 +1,7 @@
 """Fixed-capacity conditioning, marginal deletion, and transformed recovery."""
 
 import shutil
+from fractions import Fraction
 
 import jax
 import jax.numpy as jnp
@@ -494,3 +495,585 @@ def test_subnormal_precision_jvp(autodiff_backend, dtype, value):
     _, (mean, variance) = jvp(moments, (a(value),), (a(1),))
     check(mean, 2.0)
     check(variance, -1.0)
+
+
+# Prior variance, design, target and noise variance of one scalar observation whose
+# standardized row or target leaves the range of the dtype.
+EXTREME_SCALES = [
+    (np.float64, 1e300, 1e-200, 1e300, 1e300),
+    (np.float64, 1e300, 1.0, 1e-300, 1e300),
+    (np.float64, 1e-300, 1e200, 1e100, 1e300),
+    (np.float64, 1e200, 1e-200, 1e-50, 1e-200),
+    (np.float32, 1e30, 1e-32, 1e32, 1e32),
+    (np.float32, 1e30, 1.0, 1e-30, 1e30),
+    (np.float32, 1e-30, 1e20, 1e10, 1e30),
+    (np.float32, 1e20, 1e-20, 1e-5, 1e-20),
+]
+
+ROOMY = stx.Limits(max_dense_entries=9)
+
+
+def scalar_posterior(c, h, y, r):
+    """Mean and variance under a zero prior mean, from rationals that cannot underflow."""
+    c, h, y, r = (Fraction(float(v)) for v in (c, h, y, r))
+    system = h * c * h + r
+    return float(c * h * y / system), float(c * r / system)
+
+
+@pytest.mark.parametrize(
+    "metric,dtype,c,h,y,r",
+    [("noise", *case) for case in EXTREME_SCALES]
+    + [(metric, *case) for metric in ("precision", "correlated") for case in EXTREME_SCALES[::4]],
+)
+def test_extreme_scales_reach_the_mean(backend, metric, dtype, c, h, y, r):
+    def a(x):
+        return backend.array(np.asarray(x, dtype=dtype))
+
+    prior = Gaussian.from_covariance(stx.diag(a([c, 1.0])), limits=ROOMY)
+    initial = prior.online(max_observations=3)
+    noise = {
+        "noise": {"noise": a([r])},
+        "precision": {"noise_precision": a([1 / r])},
+        "correlated": {"noise": stx.dense(a([[r]]))},
+    }[metric]
+    state = initial.condition(stx.dense(a([[h, 0]])), a([y]), **noise)
+    mean, variance = scalar_posterior(*(dtype(v) for v in (c, h, y, r)))
+    assert mean != 0 and state.status == stx.Status.OK
+    assert_close(state.mean(), [mean, 0], rtol=1e-5, atol=0)
+    assert_close(state.variance(), [variance, 1], rtol=1e-5, atol=0)
+
+    # Another slot changes the other coordinate alone, and leaves without a trace.
+    both = state.condition(stx.dense(a([[0, 1]])), a([3]), noise=a([2]))
+    assert_close(both.mean(), [mean, 1], rtol=1e-5, atol=0)
+    back = both.remove(1)
+    assert back.status == stx.Status.OK
+    assert_close(back.mean(), [mean, 0], rtol=1e-5, atol=0)
+    assert_close(both.remove(0).mean(), [0, 1], rtol=1e-5, atol=0)
+    assert_close(both.remove([0, 1]).variance(), [c, 1], rtol=1e-5, atol=0)
+
+
+@pytest.mark.parametrize("dtype,c,h,y,r", EXTREME_SCALES[::4])
+def test_extreme_scales_complex_and_channels(backend, dtype, c, h, y, r):
+    complex_dtype = np.result_type(dtype, np.complex64)
+
+    def a(x):
+        return backend.array(np.asarray(x, dtype=complex_dtype))
+
+    state = (
+        Gaussian.from_covariance(stx.diag(a([c])), mean=a(np.zeros((1, 2))), limits=ROOMY)
+        .online(max_observations=1)
+        .condition(stx.dense(a([[1j * h]])), a([[y, 1j * y]]), noise=a([r]))
+    )
+    mean, _ = scalar_posterior(*(dtype(v) for v in (c, h, y, r)))
+    # The gain carries the conjugate of the design.
+    assert state.status == stx.Status.OK
+    assert_close(state.mean(), [[-1j * mean, mean]], rtol=1e-5, atol=0)
+
+
+@pytest.mark.parametrize(
+    "dtype,c,h,y,r", [(np.float64, 1e300, 1e-200, 1e200, 1e300), EXTREME_SCALES[4]]
+)
+def test_extreme_scales_derivatives(autodiff_backend, dtype, c, h, y, r):
+    def a(x):
+        return autodiff_backend.array(np.asarray(x, dtype=dtype))
+
+    def mean(h, y, r):
+        state = Gaussian.from_covariance(stx.diag(a([c])), limits=ROOMY).online(max_observations=2)
+        return state.condition(stx.dense(h[None, None]), y[None], noise=r[None]).mean()[0]
+
+    def weighted(w):
+        state = Gaussian.from_covariance(stx.diag(a([c])), limits=ROOMY).online(max_observations=2)
+        return state.condition(stx.dense(a([[h]])), a([y]), noise_precision=w[None]).mean()[0]
+
+    arguments = (a(h), a(y), a(r))
+    if autodiff_backend.name == "jax":
+        gradients = jax.jit(jax.grad(mean, argnums=(0, 1, 2)))(*arguments)
+        slope = jax.jit(jax.grad(weighted))(a(1 / r))
+        batch = jax.jit(jax.vmap(mean, in_axes=(None, 0, None)))(a(h), a([y, -y / 2, 0]), a(r))
+    else:
+        import torch
+
+        gradients = torch.func.grad(mean, argnums=(0, 1, 2))(*arguments)
+        slope = torch.func.grad(weighted)(a(1 / r))
+        batch = torch.vmap(mean, in_dims=(None, 0, None))(a(h), a([y, -y / 2, 0]), a(r))
+    # The row is uninformative, so the mean is c h y / r to rounding.
+    c, h, y, r = (Fraction(float(dtype(v))) for v in (c, h, y, r))
+    value = c * h * y / r
+    for actual, expected in zip(
+        (*gradients, slope), (value / h, value / y, -value / r, c * h * y), strict=True
+    ):
+        assert_close(actual, float(expected), rtol=1e-5, atol=0)
+    assert_close(batch, [float(value), float(-value / 2), 0], rtol=1e-5, atol=0)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("compiler", ["eager", "aot_eager"])
+def test_extreme_scales_fullgraph(compiler):
+    torch = pytest.importorskip("torch")
+
+    def run(c, h, y, r):
+        state = Gaussian.from_covariance(stx.diag(c), limits=ROOMY).online(max_observations=2)
+        state = state.condition(stx.dense(h), y, noise=r)
+        return state.mean(), state.remove(0).variance(), state.status
+
+    c, y, r = (torch.tensor([1e300], dtype=torch.float64, requires_grad=i == 1) for i in range(3))
+    compiled = torch.compile(run, fullgraph=True, backend=compiler, isolate_recompiles=True)
+    mean, variance, status = compiled(c, torch.tensor([[1e-200]], dtype=c.dtype), y, r)
+    assert status == stx.Status.OK
+    assert_close(mean, [1e100], rtol=1e-12, atol=0)
+    assert_close(variance, [1e300], rtol=1e-12, atol=0)
+    assert_close(torch.autograd.grad(mean.sum(), y)[0], [1e-200], rtol=1e-12, atol=0)
+
+
+@pytest.mark.parametrize(
+    "dtype,scale,targets", [(np.float32, 1e30, [1e35, 1e-35]), (np.float64, 1e300, [1e300, 1e-300])]
+)
+def test_lost_channel_is_unresolved(autodiff_backend, dtype, scale, targets):
+    def a(x):
+        return autodiff_backend.array(np.asarray(x, dtype=dtype))
+
+    # No power of two brings both channels into range, and half of each target is the mean.
+    prior = Gaussian.from_covariance(stx.diag(a([scale])), mean=a(np.zeros((1, 2))), limits=ROOMY)
+    initial = prior.online(max_observations=1)
+    row = stx.dense(a([[1]]))
+
+    def loss(y, noise):
+        trial = initial.condition(row, y, noise=noise)
+        kept = stx.recover(trial, initial)
+        return kept.mean().sum() + kept.variance().sum()
+
+    y, noise = a([targets]), a([scale])
+    assert initial.condition(row, y, noise=noise).status == stx.Status.UNRESOLVED
+    if autodiff_backend.name == "jax":
+        gradients = jax.jit(jax.grad(loss, argnums=(0, 1)))(y, noise)
+    else:
+        import torch
+
+        gradients = torch.func.grad(loss, argnums=(0, 1))(y, noise)
+    for gradient in gradients:
+        assert_close(gradient, np.zeros(gradient.shape), rtol=0, atol=0)
+
+    # Each channel alone fits.
+    for target in targets:
+        alone = initial.condition(row, a([[target, 0]]), noise=noise)
+        assert alone.status == stx.Status.OK
+        assert_close(alone.mean(), [[target / 2, 0]], rtol=1e-5, atol=0)
+
+
+@pytest.mark.parametrize("dtype,c,h,y,r", EXTREME_SCALES[::4])
+def test_missing_and_zero_rows_beside_extreme_scales(backend, dtype, c, h, y, r):
+    def a(x):
+        return backend.array(np.asarray(x, dtype=dtype))
+
+    state = (
+        Gaussian.from_covariance(stx.diag(a([c])), limits=ROOMY)
+        .online(max_observations=3)
+        .condition(
+            stx.dense(a([[np.nan], [h], [0]])),
+            a([np.nan, y, y]),
+            noise_precision=a([0, 1 / r, 1]),
+        )
+    )
+    mean, variance = scalar_posterior(*(dtype(v) for v in (c, h, y, r)))
+    assert state.status == stx.Status.OK and state.count == 3
+    assert_close(state.mean(), [mean], rtol=1e-5, atol=0)
+    assert_close(state.variance(), [variance], rtol=1e-5, atol=0)
+    assert_close(state.remove([0, 2]).mean(), [mean], rtol=1e-5, atol=0)
+    assert_close(state.remove(1).mean(), [0], rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("case", ["independent", "correlated"])
+def test_small_components_survive_mixed_precisions(backend, case):
+    def a(x):
+        return backend.array(np.asarray(x, dtype=np.float64))
+
+    if case == "independent":
+        # The second row is far sharper than the first, which shares a coordinate with it.
+        # Elimination that starts with the sharp row cancels the first mean to rounding.
+        c, m = np.array([3.5e-10, 2.1e24, 4.7e-30]), np.zeros(3)
+        h = np.array([[-7.3e6, 0.0, 2.8e19], [0.0, 0.0, -5.1e-35]])
+        y, r = np.array([-4922.0, 2.6e-13]), np.diag([2.6e41, 1.2e-60])
+        noise = a(np.diagonal(r))
+    else:
+        # Whitening hides the second row behind the first. Its prediction alone moves
+        # the first coordinate, through the noise.
+        c, m = np.ones(2), np.array([0.0, 1e300])
+        h, y = np.array([[1e150, 0.0], [0.0, 1e-180]]), np.zeros(2)
+        r = np.array([[1e300, 5e299], [5e299, 1e300]])
+        noise = stx.dense(a(r))
+    prior = Gaussian.from_covariance(stx.diag(a(c)), mean=a(m), limits=ROOMY)
+    state = prior.online(max_observations=2).condition(stx.dense(a(h)), a(y), noise=noise)
+
+    exact = np.vectorize(lambda v: Fraction(float(v)), otypes=[object])
+    c, m, h, y, r = map(exact, (c, m, h, y, r))
+    (p, q), (_, s) = h @ (c[:, None] * h.T) + r
+    y = y - h @ m
+    dual = np.array([s * y[0] - q * y[1], p * y[1] - q * y[0]]) / (p * s - q * q)
+    assert state.status == stx.Status.OK
+    assert_close(state.mean(), (m + c * (dual @ h)).astype(float), rtol=1e-10, atol=0)
+
+
+def test_repeated_selection_mix_is_budgeted(backend):
+    def a(x):
+        return backend.array(np.asarray(x, dtype=np.float64))
+
+    wide = 1000
+    selection = stx.selection(backend.array(np.zeros(wide, dtype=int)), 1)
+    mixed = stx.dense(a(np.full((1, wide), 1 / wide))) @ selection
+
+    def update(observation, **limits):
+        prior = Gaussian.from_covariance(
+            stx.diag(a([2.0])), mean=a([0.0]), limits=stx.Limits(**limits)
+        )
+        initial = prior.online(max_observations=1)
+        return initial.condition(observation, a([1.0]), noise=a([1.0]))
+
+    for limits in (
+        {"max_dense_entries": 1, "max_stored_entries": 64},
+        {"max_dense_entries": wide - 1},
+        {"max_dense_entries": wide, "max_stored_entries": wide},
+    ):
+        with pytest.raises(stx.PlanningError, match="1000 dense entries"):
+            update(mixed, **limits)
+    for state in (
+        update(mixed, max_dense_entries=wide, max_stored_entries=wide + 64),
+        # Without a dense mix, the tight budget still suffices.
+        update(stx.dense(a([[1.0]])), max_dense_entries=1, max_stored_entries=64),
+    ):
+        assert_close(state.mean(), [2 / 3], rtol=1e-12, atol=0)
+
+
+@pytest.mark.parametrize("dtype,c,h,y,r", EXTREME_SCALES[::4])
+def test_extreme_scales_density(backend, dtype, c, h, y, r):
+    def a(x):
+        return backend.array(np.asarray(x, dtype=dtype))
+
+    state = Gaussian.from_covariance(stx.diag(a([c])), limits=ROOMY).online(max_observations=1)
+    state = state.condition(stx.dense(a([[h]])), a([y]), noise_precision=a([1 / r]))
+    # The deviation dwarfs the mean, so only the normalizer remains at the origin.
+    for law in (state, state.as_gaussian()):
+        assert_close(law.log_prob(a([0])), -0.5 * np.log(2 * np.pi * c), rtol=1e-5, atol=0)
+
+
+@pytest.mark.parametrize("metric", ["noise", "noise_precision"])
+@pytest.mark.parametrize("entries", [(1.0, 16.0, 0.5), (2.0, 5.0, 0.0), (1e-4, 1e4, 0.0)])
+def test_derivatives_at_zero_entries(autodiff_backend, metric, entries):
+    """A power of two must move a zero input and its derivative alike."""
+    if autodiff_backend.name == "jax":
+        xp, modes = jnp, (jax.jacfwd, jax.jacrev)
+    else:
+        import torch as xp
+
+        modes = (xp.func.jacfwd, xp.func.jacrev)
+
+    def a(x):
+        return autodiff_backend.array(np.asarray(x, dtype=np.float64))
+
+    first, second, off = entries
+    design, target = a([[0, 0], [1.0, 0], [0, 0.75]]), a([1.0, 0, 0])
+    center, origin, eye = a([0, 0.3]), a([0.2, -0.4]), a(np.eye(2))
+    matrix = a([[first, off, 0], [off, second, 0], [0, 0, 8.0]])
+    swap = [a([[0, 1, 0], [1, 0, 0], [0, 0, 0]]), a([[0, 0, 1], [0, 0, 0], [1, 0, 0]])]
+    spread, tilt = a(np.diag([0.5, 32.0])), a([[0, 1], [1, 0]])
+
+    def inputs(t):
+        # Six design entries, three targets, two noise and one prior covariance, two means.
+        return (
+            design + xp.reshape(t[:6], (3, 2)),
+            target + t[6:9],
+            matrix + t[9] * swap[0] + t[10] * swap[1],
+            spread + t[11] * tilt,
+            center + t[12:],
+        )
+
+    def window(t):
+        h, y, noise, c, m = inputs(t)
+        prior = Gaussian.from_covariance(
+            stx.dense(c, stx.positive_definite), mean=m, limits=stx.Limits(max_dense_entries=16)
+        )
+        state = prior.online(max_observations=4)
+        state = state.condition(stx.dense(h), y, **{metric: stx.dense(noise)})
+        covariance = stx.compute(stx.apply(state.as_gaussian().covariance, eye))
+        return state.mean(), state.variance(), covariance, state.log_prob(origin)
+
+    def dense(t):
+        h, y, noise, c, m = inputs(t)
+        precision = xp.linalg.inv(noise) if metric == "noise" else noise
+        information = xp.linalg.inv(c) + h.T @ precision @ h
+        covariance = xp.linalg.inv(information)
+        mean = m + covariance @ h.T @ precision @ (y - h @ m)
+        error = origin - mean
+        density = (xp.linalg.slogdet(information)[1] - error @ information @ error) / 2
+        return mean, xp.diagonal(covariance), covariance, density - np.log(2 * np.pi)
+
+    zero = a(np.zeros(14))
+    for actual, expected in zip(window(zero), dense(zero), strict=True):
+        assert_close(actual, expected, rtol=1e-8, atol=1e-10)
+    for mode in modes:
+        run = jax.jit(mode(window)) if xp is jnp else mode(window)
+        for actual, expected in zip(run(zero), mode(dense)(zero), strict=True):
+            expected = to_host_array(expected)
+            assert_close(actual, expected, rtol=1e-6, atol=1e-8 * np.abs(expected).max())
+
+
+# Prior variance, design, target and precision in units of the smallest normal number
+# where negative. Some are subnormal, but the mean is not.
+SUBNORMAL_INPUTS = [
+    (2.0, -0.75, 1.0, 1.0),
+    (8.0, 0.5, -0.875, 1.0),
+    (2.0, 1.0, 1.0, -0.75),
+    (1.0, -0.01, 1e4, 1.0),
+    (1e30, 1.0, 1e30, -0.06),
+    (1e30, -0.01, 1e10, 1.0),
+    (1e30, 1e-10, -0.01, 1e-10),
+    (1e30, -0.3, 1e30, -0.3),
+]
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("case", SUBNORMAL_INPUTS)
+def test_subnormal_inputs_reach_the_mean(backend, dtype, case):
+    """Processors that read subnormal numbers as zero must not lose them."""
+
+    def a(x):
+        return backend.array(np.asarray(x, dtype=dtype))
+
+    def run(c, h, y, w):
+        prior = Gaussian.from_covariance(stx.diag(a([c, 1])), limits=ROOMY)
+        empty = prior.online(max_observations=2)
+        return empty.condition(stx.dense(h), y, noise_precision=w)
+
+    unit = Fraction(float(np.finfo(dtype).tiny))
+    c, h, y, w = (float(-Fraction(v) * unit if v < 0 else v) for v in case)
+    c, h, y, w = (float(dtype(v)) for v in (c, h, y, w))
+    exact = [Fraction(v) for v in (c, h, y, w)]
+    mean = exact[0] * exact[1] * exact[2] * exact[3] / (1 + exact[0] * exact[1] ** 2 * exact[3])
+    arrays = (a([[h, 0]]), a([y]))
+    updates = [lambda h, y, w: run(c, h, y, w)]
+    if backend.name == "jax":
+        updates.append(jax.jit(updates[0]))
+    for update in updates:
+        for precision in (a([w]), a(w)):
+            state = update(*arrays, precision)
+            if mean >= unit:
+                assert state.status == stx.Status.OK
+                assert_close(state.mean(), [float(mean), 0], rtol=1e-3, atol=0)
+            elif state.status == stx.Status.OK:
+                assert_close(state.mean(), [0, 0], rtol=0, atol=float(unit))
+        # An exact zero in the place of each subnormal number has an exact answer.
+        healthy = (a([[max(0, case[1]), 0]]), a([max(0, case[2])]), a([max(0, case[3])]))
+        state = update(*healthy)
+        assert state.status == stx.Status.OK
+        assert_close(state.mean(), [0, 0], rtol=0, atol=0)
+    python = run(c, *arrays, w)
+    assert python.status == run(c, *arrays, a([w])).status
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_removal_uncovers_a_subnormal_row(backend, dtype):
+    def a(x):
+        return backend.array(np.asarray(x, dtype=dtype))
+
+    c, tiny = (1e25 if dtype == np.float32 else 1e280), np.finfo(dtype).tiny
+    initial = Gaussian.from_covariance(stx.diag(a([c])), limits=ROOMY).online(max_observations=2)
+    h, y = float(dtype(tiny / 128)), 1e3
+    state = initial.condition(stx.dense(a([[h], [1]])), a([y, 3]), noise=a([1, c]))
+    # The second slot hides the first one, which alone holds the whole mean.
+    for law, mean in ((state, 1.5), (state.remove(0), 1.5), (state.remove(1), c * h * y)):
+        assert law.status == stx.Status.OK
+        assert_close(law.mean(), [mean], rtol=1e-3, atol=0)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_subnormal_mix_of_a_selection(backend, dtype):
+    def a(x):
+        return backend.array(np.asarray(x, dtype=dtype))
+
+    c, tiny = (1e25 if dtype == np.float32 else 1e280), np.finfo(dtype).tiny
+    h = float(dtype(tiny / 128))
+    initial = Gaussian.from_covariance(stx.diag(a([1, 1, c])), limits=ROOMY).online(
+        max_observations=2
+    )
+
+    def update(mix, picked):
+        rows = stx.dense(a([mix])) @ stx.selection(backend.array(np.array(picked)), 3)
+        return initial.condition(rows, a([1e3]), noise=a([1]))
+
+    state = update([0, h], [0, 2])
+    assert state.status == stx.Status.OK
+    assert_close(state.mean(), [0, 0, c * h * 1e3], rtol=1e-3, atol=0)
+    # The sum of two entries is out of sight, unless a normal entry hides it.
+    assert update([h, h], [2, 2]).status == stx.Status.UNRESOLVED
+    assert update([1, h], [0, 0]).status == stx.Status.OK
+
+
+def test_subnormal_noise_correlation(backend):
+    def a(x):
+        return backend.array(np.asarray(x, dtype=np.float32))
+
+    # Small variances, whose covariance is subnormal but far from negligible.
+    unit = 2.0**-124
+    prior = Gaussian.from_covariance(stx.diag(a([unit, unit])), limits=ROOMY)
+    noise = np.array([[1, 0.125], [0.125, 1]])
+    state = prior.online(max_observations=2).condition(
+        stx.dense(a(np.eye(2))), a([1, 0]), noise=stx.dense(a(noise * unit))
+    )
+    assert state.status == stx.Status.OK
+    assert_close(state.mean(), np.linalg.solve(np.eye(2) + noise, [1, 0]), rtol=1e-5, atol=0)
+
+
+@pytest.mark.torch
+def test_subnormal_inputs_fullgraph():
+    torch = pytest.importorskip("torch")
+    tiny = torch.finfo(torch.float32).tiny
+
+    def run(c, h, y, w):
+        state = Gaussian.from_covariance(stx.diag(c), limits=ROOMY).online(max_observations=1)
+        state = state.condition(stx.dense(h), y, noise_precision=w)
+        return state.mean(), state.status
+
+    c, y = torch.tensor([8.0]), torch.tensor([0.875 * tiny], requires_grad=True)
+    compiled = torch.compile(run, fullgraph=True, backend="aot_eager", isolate_recompiles=True)
+    mean, status = compiled(c, torch.tensor([[0.5]]), y, torch.ones(1))
+    assert status == stx.Status.OK
+    assert_close(mean, [0.875 * tiny * 4 / 3], rtol=1e-5, atol=0)
+    assert_close(torch.autograd.grad(mean.sum(), y)[0], [4 / 3], rtol=1e-5, atol=0)
+
+
+@pytest.mark.parametrize(
+    "dtype,h,y,r,mean",
+    [
+        (np.float64, 1.0, 1e308, 1.0, 5e307),
+        (np.float64, 1.0, 1.5e308, 2.0, 5e307),
+        (np.float64, 2.3e-308, 1e308, 1.0, 2.3),
+        (np.float32, 1.0, 2e38, 1.0, 1e38),
+        (np.float32, 1.0, 3e38, 2.0, 1e38),
+        (np.float32, 1.0, 2.0, 1.0, 1.0),
+    ],
+)
+def test_noise_scaling_keeps_the_ends_of_the_range(backend, dtype, h, y, r, mean):
+    def a(x):
+        return backend.array(np.asarray(x, dtype=dtype))
+
+    initial = Gaussian.from_covariance(stx.diag(a([1])), limits=ROOMY).online(max_observations=1)
+    for noise in ({"noise": a([r])}, {"noise_precision": a([1 / r])}):
+        state = initial.condition(stx.dense(a([[h]])), a([y]), **noise)
+        assert state.status == stx.Status.OK
+        assert_close(state.mean(), [mean], rtol=1e-5, atol=0)
+
+
+def test_zero_precision_slot_adds_no_rounding(backend):
+    def a(x):
+        return backend.array(np.asarray(x, dtype=np.float32))
+
+    # Only the slot without precision sees the last coordinate, through a large row.
+    prior = Gaussian.from_covariance(
+        stx.diag(a([1.5e-3, 2.3e-2, 1.7e-3])), mean=a([-195.0, 0, 0]), limits=ROOMY
+    )
+    rows = stx.dense(a([[783.0, 116.0, -2069.0], [6.2e-4, -8.2e-3, 0]]))
+    state = prior.online(max_observations=3).condition(
+        rows, a([0, -6325.0]), noise_precision=a([0, 4.9e6])
+    )
+    assert state.status == stx.Status.OK
+    assert_close(state.mean()[2], 0, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("m,y", [(0.75, 2.25), (0.75, 4.0), (-0.75, 4.0), (0.0, 2.25)])
+def test_subnormal_prior_mean_joins_the_sum(backend, dtype, m, y):
+    def a(x):
+        return backend.array(np.asarray(x, dtype=dtype))
+
+    tiny = float(np.finfo(dtype).tiny)
+
+    def run(m, y):
+        prior = Gaussian.from_covariance(stx.diag(a([1])), mean=m, limits=ROOMY)
+        state = prior.online(max_observations=1).condition(stx.dense(a([[1]])), y, noise=a([1]))
+        return state.mean(), state.status
+
+    # The second channel is large, and must not hide the first one.
+    for run_ in (run, jax.jit(run)) if backend.name == "jax" else (run,):
+        mean, status = run_(a([m * tiny]), a([y * tiny]))
+        assert status == stx.Status.OK
+        assert_close(mean, [(m + y) / 2 * tiny], rtol=1e-5, atol=0)
+        mean, status = run_(a([[m * tiny, 1]]), a([[y * tiny, 2]]))
+        assert status == stx.Status.OK
+        assert_close(mean, [[(m + y) / 2 * tiny, 1.5]], rtol=1e-5, atol=0)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("correlated", [False, True])
+def test_orthogonal_rows_cancel_exactly(backend, dtype, correlated):
+    def a(x):
+        return backend.array(np.asarray(x, dtype=dtype))
+
+    initial = Gaussian.from_covariance(
+        stx.diag(a(np.ones(2))), limits=stx.Limits(max_dense_entries=4)
+    ).online(max_observations=2)
+
+    def run(h, y):
+        noise = stx.dense(a(np.eye(2))) if correlated else 1.0
+        state = initial.condition(stx.dense(h), y, noise=noise)
+        fewer = state.remove(1)
+        return state.mean(), state.status, fewer.mean(), fewer.status
+
+    # A zero between normal terms is exact, both in the coupling and in the mean.
+    h, y = a([[1, 1], [1, -1]]), a([1, 1])
+    for run_ in (run, jax.jit(run)) if backend.name == "jax" else (run,):
+        mean, status, fewer, fewer_status = run_(h, y)
+        assert status == fewer_status == stx.Status.OK
+        assert_close(mean, [2 / 3, 0], rtol=1e-5, atol=1e-6)
+        assert_close(fewer, [1 / 3, 1 / 3], rtol=1e-5, atol=0)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_omitted_subnormal_mix_row(backend, dtype):
+    def a(x):
+        return backend.array(np.asarray(x, dtype=dtype))
+
+    h = np.finfo(dtype).tiny / 2
+    initial = Gaussian.from_covariance(
+        stx.diag(a(np.ones(2))), limits=stx.Limits(max_dense_entries=4)
+    ).online(max_observations=2)
+    rows = stx.dense(a([[h, h], [0.5, 0.5]])) @ stx.selection(backend.array(np.array([0, 0])), 2)
+    state = initial.condition(rows, a([0, 1]), noise_precision=a([0, 1]))
+    assert state.status == stx.Status.OK
+    assert_close(state.mean(), [0.5, 0], rtol=1e-5, atol=0)
+    # The same row still matters once it has a precision.
+    state = initial.condition(rows, a([1e10, 1]), noise_precision=a([1, 1]))
+    assert state.status == stx.Status.UNRESOLVED
+
+
+@pytest.mark.parametrize(
+    "dtype,size", [(np.float32, 1e10), (np.float64, 1e100), (np.float64, 1e140)]
+)
+@pytest.mark.parametrize("m", [0.0, 0.75])
+def test_large_derivative_at_a_tiny_mean(autodiff_backend, dtype, size, m):
+    backend = autodiff_backend
+
+    def a(x):
+        return backend.array(np.asarray(x, dtype=dtype))
+
+    m = m * float(np.finfo(dtype).tiny)
+
+    prior = Gaussian.from_covariance(stx.diag(a([size])), mean=a([m]), limits=ROOMY)
+    initial = prior.online(max_observations=1)
+
+    def update(x):
+        return initial.condition(stx.dense(x[None, None]), a([size]), noise=a([1]))
+
+    def mean(x):
+        return update(x).mean()[0]
+
+    assert update(a(0)).status == stx.Status.OK
+    # The mean is m + size * x * (size - x * m) / (1 + size * x^2).
+    if backend.name == "jax":
+        _, forward = jax.jit(lambda x: jax.jvp(mean, (x,), (a(1),)))(a(0))
+        reverse = jax.jit(jax.grad(mean))(a(0))
+    else:
+        import torch
+
+        _, forward = torch.func.jvp(mean, (a(0),), (a(1),))
+        reverse = torch.func.grad(mean)(a(0))
+    assert_close(forward, size**2, rtol=1e-5, atol=0)
+    assert_close(reverse, size**2, rtol=1e-5, atol=0)
