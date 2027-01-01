@@ -4322,7 +4322,7 @@ sparse factorizations, parallel scans, sampling and derivatives run on the GPU.<
 structured solve on one CPU core, with the commands to reproduce them.</p>
 <h2 id="lean">Lean<a class="headerlink" href="#lean" title="Permanent link">&para;</a></h2>
 <p><code>structax.interop.lean</code> relates plans to Lean 4 theorems. It needs no extra package,
-and ordinary planning and execution do not use it. It provides three kinds of
+and ordinary planning and execution do not use it. It provides two kinds of
 evidence, described in <a href="../../concepts/lean-proofs/#verification-paths">verification paths</a>.</p>
 <table>
 <thead>
@@ -4333,11 +4333,6 @@ evidence, described in <a href="../../concepts/lean-proofs/#verification-paths">
 </tr>
 </thead>
 <tbody>
-<tr>
-<td>Offline audit of a plan's proof obligations</td>
-<td><code>lean.prove(plan)</code></td>
-<td>Exports Lean source; compiling it checks the certificates</td>
-</tr>
 <tr>
 <td>Exact agreement of a frozen program with its query</td>
 <td><code>lean.check</code> and <code>lean.plan</code> with <code>require="exact"</code></td>

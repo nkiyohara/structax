@@ -2214,10 +2214,21 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#rule-guarantees-and-offline-proof-coverage" class="md-nav__link">
+  <a href="#rule-guarantees-and-theorem-citations" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Rule guarantees and offline proof coverage
+        Rule guarantees and theorem citations
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#lean-verification-in-v080" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Lean verification in v0.8.0
       </span>
     </span>
   </a>
@@ -3470,10 +3481,21 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#rule-guarantees-and-offline-proof-coverage" class="md-nav__link">
+  <a href="#rule-guarantees-and-theorem-citations" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Rule guarantees and offline proof coverage
+        Rule guarantees and theorem citations
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#lean-verification-in-v080" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Lean verification in v0.8.0
       </span>
     </span>
   </a>
@@ -3878,7 +3900,7 @@ computed eigenvalues to supply inertia. Minimum certificates then check
 eigenvalue resolution before counting signs. Both flags default to false.
 Rule names no longer determine either policy. Rebuild saved plans after
 changing the declarations.</p>
-<h3 id="rule-guarantees-and-offline-proof-coverage">Rule guarantees and offline proof coverage<a class="headerlink" href="#rule-guarantees-and-offline-proof-coverage" title="Permanent link">&para;</a></h3>
+<h3 id="rule-guarantees-and-theorem-citations">Rule guarantees and theorem citations<a class="headerlink" href="#rule-guarantees-and-theorem-citations" title="Permanent link">&para;</a></h3>
 <p><code>fusion</code>, <code>pullback</code>, <code>tangent</code> and <code>variation</code> now accept the optional keyword
 <code>guarantee=</code>. Declare <code>"numerical"</code> or <code>"stochastic"</code> when a rule takes its
 algorithm from query fields. By default, concrete approximate methods and
@@ -3886,12 +3908,19 @@ approximate producers supply that classification. The base class <code>Method</c
 forwards a choice to a subquery and no longer implies an approximation on
 its own. Review custom forwarding reductions that perform an iteration themselves.
 Rebuild saved plans after changing rule declarations.</p>
-<p>For offline Lean audits, inspect <code>Obligation.role</code> and <code>Obligation.upstream</code>.
-<code>Proof.coverage.delegations</code> lists references that require another obligation.
-Count these separately from <code>algebraic</code> and <code>definitional</code> references.
-New differential citations need a reviewed theorem domain for their query.
-For an out-of-tree citation without one, <code>lean.prove</code> reports an audit gap
-for the affected output and derivative mode.</p>
+<p>For a rule citation, inspect <code>Obligation.role</code> and <code>Obligation.upstream</code>.
+New differential citations need a reviewed theorem domain for their query.</p>
+<h3 id="lean-verification-in-v080">Lean verification in v0.8.0<a class="headerlink" href="#lean-verification-in-v080" title="Permanent link">&para;</a></h3>
+<p>The offline <code>lean.prove</code> API and its <code>Proof</code> records have been removed.
+Use <code>lean.check(plan, lean_root=root)</code> to verify an existing NumPy plan or
+<code>lean.plan(query, lean_root=root)</code> to search for a verified plan. Both need a
+built Lean project. They request a bound by default. Pass <code>require="exact"</code>
+for exact agreement under the stated premises.</p>
+<p>Inspect <code>checked.source</code> and <code>checked.guarantees</code> for the accepted forward
+program and <code>checked.run(query).bounds</code> for one call. Unsupported requests
+fail. There is no replacement for derivative certificates or partial exports.
+To inspect citations without Lean, use <code>plan.rules_used</code> and <code>lean.theorems()</code>.
+See <a href="../../concepts/lean-proofs/#verification-paths">verification paths</a>.</p>
 <h3 id="portable-kernel-captures">Portable kernel captures<a class="headerlink" href="#portable-kernel-captures" title="Permanent link">&para;</a></h3>
 <p>Portable kernel fingerprints now include captured closure cells, function
 defaults, <code>functools.partial</code> arguments and captured NumPy arrays across both
