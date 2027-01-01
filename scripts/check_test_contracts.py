@@ -7,11 +7,14 @@ changes for which syntax alone cannot establish the direction of the change.
 
 import argparse
 import ast
+import math
 import re
 import subprocess
+import tomllib
 from collections import Counter, defaultdict
 from copy import deepcopy
 from dataclasses import dataclass, field
+from fnmatch import fnmatchcase
 from fractions import Fraction
 from functools import cache
 from html import escape
@@ -27,6 +30,8 @@ BLOCKING_DIRECTIVES = (
     "xfail",
     "silenced exception",
     "disabled collection",
+    "vacuous comparison",
+    "nonfinite bound",
 )
 
 
@@ -157,7 +162,7 @@ def expressions(scope, render=ast.unparse, names=None, visible=None):
     yield from walk(scope, (), None)
 
 
-def bounds(node):
+def bounds(node, names):
     if isinstance(node, ast.arguments):
         args = [*node.posonlyargs, *node.args]
         pairs = zip(reversed(args), reversed(node.defaults))
@@ -170,6 +175,10 @@ def bounds(node):
         for arg in node.keywords:
             if arg.arg in TOLERANCES:
                 yield arg.arg, arg.value
+            elif arg.arg is None and isinstance(mapping := resolve(arg.value, names), ast.Dict):
+                for key, value in zip(mapping.keys, mapping.values):
+                    if literal(key) in TOLERANCES:
+                        yield literal(key), value
 
 
 def bindings(scope, outer):
@@ -195,13 +204,43 @@ def bindings(scope, outer):
             continue
         if isinstance(target, ast.Name) and writes[target.id] == 1:
             value = resolve(statement.value, names)
-            if number(value) is not None:
+            if (
+                number(value) is not None
+                or isinstance(value, (ast.List, ast.Tuple, ast.Dict))
+                or nonfinite(value)
+            ):
                 names[target.id] = value
     return names
 
 
 def resolve(node, names):
-    return names.get(node.id, node) if isinstance(node, ast.Name) else node
+    if isinstance(node, ast.Name):
+        return names.get(node.id, node)
+    if isinstance(node, ast.Subscript) and (key := literal(node.slice)):
+        mapping = resolve(node.value, names)
+        if isinstance(mapping, ast.Dict):
+            for dict_key, value in reversed(list(zip(mapping.keys, mapping.values))):
+                if literal(dict_key) == key:
+                    return value
+    return node
+
+
+def nonfinite(node):
+    if isinstance(node, ast.UnaryOp):
+        return nonfinite(node.operand)
+    if isinstance(node, ast.Constant) and isinstance(node.value, float):
+        return not math.isfinite(node.value)
+    if isinstance(node, ast.Name):
+        return node.id.lower() in {"inf", "infinity", "nan"}
+    if isinstance(node, ast.Attribute):
+        return node.attr.lower() in {"inf", "infinity", "nan"}
+    if isinstance(node, ast.Call) and ast.unparse(node.func) == "float" and len(node.args) == 1:
+        return (literal(node.args[0]) or "").strip().lower().lstrip("+-") in {
+            "inf",
+            "infinity",
+            "nan",
+        }
+    return False
 
 
 def parameter_range(node, names):
@@ -305,6 +344,7 @@ class Obligations:
     calls: dict = field(default_factory=lambda: defaultdict(list))
     generator: bool = False
     sites: dict = field(default_factory=dict)
+    module_calls: list = field(default_factory=list)
 
     def record(self, kind, value, path):
         self.counts[kind][value] += 1
@@ -332,6 +372,27 @@ def obligations(scope, outer, render, local, visible):
             managers.add(node.context_expr)
         elif isinstance(node, ast.Assert):
             expr = node.test
+            for part in ast.walk(expr):
+                if isinstance(part, ast.Compare):
+                    lefts = [part.left, *part.comparators[:-1]]
+                    for left, op, right in zip(lefts, part.ops, part.comparators):
+                        if (
+                            isinstance(op, (ast.Eq, ast.Is, ast.LtE, ast.GtE))
+                            and ast.dump(left) == ast.dump(right)
+                            and not any(isinstance(n, ast.Call) for n in ast.walk(right))
+                        ):
+                            facts["vacuous comparison"][render(part)] += 1
+                        if isinstance(op, (ast.Lt, ast.LtE, ast.Gt, ast.GtE)) and any(
+                            nonfinite(resolve(n, names))
+                            for operand in (left, right)
+                            for n in ast.walk(operand)
+                        ):
+                            facts["nonfinite bound"][render(part)] += 1
+                if (
+                    isinstance(part, ast.Call)
+                    and ast.unparse(part.func).split(".")[-1] == "isfinite"
+                ):
+                    facts["finite check"][render(part)] += 1
             if (
                 isinstance(expr, ast.Compare)
                 and len(expr.ops) == 1
@@ -365,6 +426,12 @@ def obligations(scope, outer, render, local, visible):
             result.sites[site] = render(node.func)
             if isinstance(node.func, ast.Name) and local.get(name) == {"definition": 1}:
                 result.calls[name].append((path, node in awaited))
+            elif (
+                isinstance(node.func, ast.Name)
+                and name not in local
+                and visible.get(name) == {"definition": 1}
+            ):
+                result.module_calls.append((name, site, path, node in awaited))
             if name.startswith("assert_"):
                 result.record("check", site, path)
             if name == "raises":
@@ -382,16 +449,28 @@ def obligations(scope, outer, render, local, visible):
                     target = target.value
             if name in {"skip", "skipif", "xfail", "importorskip"}:
                 facts[name][ast.unparse(node)] += 1
-            if name == "parametrize" and len(node.args) >= 2:
-                values = node.args[1]
+            if name == "parametrize":
+                options = {kw.arg: kw.value for kw in node.keywords}
+                label = node.args[0] if node.args else options.get("argnames")
+                source = node.args[1] if len(node.args) > 1 else options.get("argvalues")
+                if label is None or source is None:
+                    continue
+                values = resolve(source, outer)
                 if isinstance(values, (ast.List, ast.Tuple)):
                     for value in values.elts:
-                        facts["case"][render(value)] += 1
+                        facts["case"][render(label), render(resolve(value, outer))] += 1
                 elif (items := parameter_range(values, outer)) is not None:
-                    facts["range"][ast.unparse(node.args[0]), items] += 1
+                    facts["range"][ast.unparse(label), items] += 1
                 else:
                     facts["parameter source"][ast.unparse(values)] += 1
-        for name, value in bounds(node):
+        for name, value in bounds(node, names):
+            if any(nonfinite(resolve(part, names)) for part in ast.walk(value)):
+                facts["nonfinite bound"][render(value)] += 1
+            if isinstance(node, ast.Call) and (
+                isinstance(value, ast.Subscript) or any(kw.arg is None for kw in node.keywords)
+            ):
+                if number(resolve(value, names)) is not None:
+                    facts["literal tolerance"][name, site] += 1
             # Defaults and decorators see the enclosing scope.
             source = outer if isinstance(node, ast.arguments) else names
             if isinstance(node, ast.arguments):
@@ -442,7 +521,9 @@ def relaxed_assertion(previous, expr):
 def bound_changes(key, before, after, rewritten):
     parameter, site, _ = key
     if parameter not in TOLERANCES and not after:
-        # A change of comparison or operands is handled by relaxed_assertion.
+        # A different check cannot stand in for a finite numerical guarantee.
+        if any(not symbols for symbols, _, _ in before):
+            yield f"removed finite {parameter} at {site}", True
         return
     if after.total() < before.total():
         yield f"removed explicit {parameter} at {site}", True
@@ -590,6 +671,9 @@ def changes(before, after, rewritten=()):
             yield f"changed {key}", False
     if added("return"):
         yield "new return path", bool(before.execution or changed_reference("return"))
+    for key in ("helper call", "finite check", "literal tolerance"):
+        for value in removed(key):
+            yield f"removed {key}: {value}", True
     for value in removed("raises"):
         yield f"removed exception expectation: {value}", True
     lost = sum(removed(k).total() for k in ("assert", "check"))
@@ -623,6 +707,29 @@ def collect(tree, render):
         visible = environments.get(parent, {}) | local
         environments[name] = visible
         results[name] = obligations(scope, constants, render, local, visible)
+    # Keep each direct call as an execution obligation. Comparing the callee
+    # separately preserves its checks without expanding recursive call graphs.
+    reachable = {name for name, result in results.items() if result.execution}
+    while True:
+        prior = len(reachable)
+        for name, result in results.items():
+            if any(child in reachable for child, *_ in result.module_calls) or any(
+                f"{name}.<locals>.{child}" in reachable for child in result.calls
+            ):
+                reachable.add(name)
+        if len(reachable) == prior:
+            break
+    for result in results.values():
+        for child, site, path, awaited in result.module_calls:
+            if (
+                child in reachable
+                and not results[child].generator
+                and (
+                    isinstance(tree[child], ast.FunctionDef)
+                    or (isinstance(tree[child], ast.AsyncFunctionDef) and awaited)
+                )
+            ):
+                result.record("helper call", site, path)
     # Project a nested check onto its direct call path, from the inside out.
     # Merely constructing a coroutine or generator never runs its body.
     for name, result in reversed(results.items()):
@@ -646,7 +753,14 @@ def collect(tree, render):
             caller.sites.update(result.sites)
             for key, binding in result.helpers.items():
                 caller.helpers.setdefault(key, binding)
-            for kind in ("assert", "check", "raises", "importorskip", *BLOCKING_DIRECTIVES):
+            for kind in (
+                "assert",
+                "check",
+                "raises",
+                "importorskip",
+                "helper call",
+                *BLOCKING_DIRECTIVES,
+            ):
                 caller.counts[kind].update(result.counts[kind])
             # A final return completes the helper normally. Retain all earlier
             # exits, even when they return the same value as the final one.
@@ -727,20 +841,256 @@ def source(ref, path):
     return b""
 
 
+RETIREMENT = re.compile(
+    r"Retires-Test:\s+(tests/(?:[\w.-]+/)*[\w.-]+\.py)::"
+    r"((?:[^\W\d]\w*\.)*test_\w+)\s+#([1-9]\d*)"
+)
+
+
+def retirements(base, head):
+    messages = git("log", "--format=%B", f"{base}..{head}").decode(errors="replace")
+    for line in messages.splitlines():
+        if line.lstrip().startswith("Retires-Test:"):
+            match = RETIREMENT.fullmatch(line)
+            if match and not {"..", "."}.intersection(match[1].split("/")):
+                yield Finding(match[1], match[2], f"retired test #{match[3]}", False)
+            else:
+                yield Finding("<commit>", "<message>", f"malformed retirement: {line}")
+
+
+def move_signatures(tree, names):
+    """Index the module once even when an entire file is relocated."""
+    module = tree["<module>"]
+    # Pytest can invoke fixtures by string or implicitly, and import-time
+    # statements can mutate cases, tolerances or collection. Preserve the
+    # ordered module context even when no test body names these statements.
+    context = []
+    positions = {}
+    dependencies = defaultdict(list)
+    for stmt in module.body:
+        if isinstance(stmt, DEFINITIONS):
+            # Decorators read module state at definition time.
+            positions[stmt.name] = len(context)
+        if not (
+            isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and stmt.name.startswith("test_")
+            and not any(
+                isinstance(node, (ast.Name, ast.Attribute))
+                and ast.unparse(node).split(".")[-1] == "fixture"
+                for decorator in stmt.decorator_list
+                for node in ast.walk(decorator)
+            )
+        ):
+            context.append(ast.dump(stmt))
+        for key in writes(stmt):
+            dependencies[key].append(stmt)
+    bindings = helper_bindings(module)
+    module_context = tuple(context)
+    return {
+        name: (module_context, positions.get(name.split(".")[0]), signature)
+        for name in sorted(names)
+        if name.split(".")[-1].startswith("test_")
+        and (signature := move_signature(tree, name, dependencies, bindings)) is not None
+    }
+
+
+def move_signature(tree, name, dependencies, module_bindings):
+    """Require identical executable syntax and the same reachable module bindings."""
+    test = tree[name]
+    if not isinstance(test, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return None
+    module = tree["<module>"]
+    owners = [module]
+    parent = ""
+    for part in name.split(".")[:-1]:
+        parent = f"{parent}.{part}" if parent else part
+        if not part.startswith("Test") or not isinstance(tree[parent + "."], ast.ClassDef):
+            return None
+        owners.append(tree[parent + "."])
+    context = []
+    pending = [test]
+    for owner in owners:
+        bindings = module_bindings if owner is module else helper_bindings(owner)
+        if "__test__" in bindings or any(k.endswith(".__test__") for k in bindings):
+            return None
+        if isinstance(owner, ast.ClassDef):
+            if "__init__" in bindings or "__new__" in bindings:
+                return None
+            # Preserve class markers, fixtures and methods reached through self.
+            members = [
+                stmt
+                for stmt in owner.body
+                if not (isinstance(stmt, DEFINITIONS) and stmt.name.startswith("test_"))
+            ]
+            parts = [*owner.decorator_list, *owner.bases, *owner.keywords, *members]
+            pending.extend(parts)
+            context.append(tuple(map(ast.dump, parts)))
+    if bindings[test.name] != {"definition": 1}:
+        return None
+    seen = set()
+    required = {"pytestmark", "setup_module", "setup_function"}
+    required.update(arg.arg for arg in ast.walk(test.args) if isinstance(arg, ast.arg))
+    while pending:
+        node = pending.pop()
+        required.update(n.id for n in ast.walk(node) if isinstance(n, ast.Name))
+        for key in sorted(required - seen):
+            seen.add(key)
+            for definition in dependencies[key]:
+                pending.append(definition)
+                context.append(ast.dump(definition))
+    normalized = deepcopy(test)
+    normalized.name = "test_moved"
+    return ast.dump(normalized), tuple(context)
+
+
+def required_entries(data):
+    """Index literal cases and generator clauses without executing either script."""
+    tree = ast.parse(data)
+    constants = {}
+    entries = set()
+
+    def record(group, values):
+        if isinstance(values, (ast.Set, ast.List, ast.Tuple)):
+            for item in values.elts:
+                record_item(group, item)
+        elif isinstance(values, ast.BinOp) and isinstance(values.op, ast.BitOr):
+            record(group, values.left)
+            record(group, values.right)
+        else:
+            record_item(group, values)
+
+    def record_item(group, item):
+        refs = {n.id for n in ast.walk(item) if isinstance(n, ast.Name)}
+        bindings = tuple((key, constants[key]) for key in sorted(refs & constants.keys()))
+        entries.add((group, ast.unparse(item), bindings))
+
+    for stmt in tree.body:
+        if isinstance(stmt, ast.FunctionDef):
+            constants[stmt.name] = ast.unparse(stmt)
+        for key, value in assignments(stmt):
+            if key == "REQUIRED":
+                if isinstance(value, ast.Dict):
+                    for group, cases in zip(value.keys, value.values):
+                        record(ast.unparse(group) if group else "**", cases)
+                else:
+                    record(key, value)
+            elif key.startswith("REQUIRED["):
+                record(key, value)
+            else:
+                constants[key] = ast.unparse(value)
+    return entries
+
+
+# Pytest defaults plus the unconditional cache directory exclusion.
+EXCLUDED_DIRS = (
+    "*.egg",
+    ".*",
+    "_darcs",
+    "build",
+    "CVS",
+    "dist",
+    "node_modules",
+    "venv",
+    "{arch}",
+    "__pycache__",
+)
+
+
+def collection_patterns(head):
+    config = tomllib.loads(source(head, "pyproject.toml").decode())
+    pytest = config.get("tool", {}).get("pytest", {})
+    options = pytest.get("ini_options", pytest)
+    patterns = options.get("norecursedirs", [])
+    if isinstance(patterns, str):
+        patterns = patterns.split()
+    return (*EXCLUDED_DIRS, *patterns)
+
+
+def collection_files(ref):
+    """Index fixture scopes and virtual environment markers without checking out code."""
+    entries = git("ls-tree", "-rz", ref, "--", "tests", "conftest.py")
+    files = {}
+    for entry in entries.split(b"\0"):
+        if entry:
+            metadata, path = entry.split(b"\t", 1)
+            if path.endswith((b"conftest.py", b"pyvenv.cfg", b"conda-meta/history")):
+                files[Path(path.decode())] = metadata
+    return files
+
+
+def fixture_scope(path, files):
+    return tuple(
+        (parent, files[config])
+        for parent in Path(path).parents
+        if (config := parent / "conftest.py") in files
+    )
+
+
+def collected_path(path, patterns, files):
+    target = Path(path)
+    for directory in target.parents:
+        if directory / "pyvenv.cfg" in files or directory / "conda-meta/history" in files:
+            return False
+        if any(fnmatchcase(directory.name, p) or directory.match(p) for p in patterns):
+            return False
+    return target.match("test_*.py")
+
+
 def inspect_trees(base, head):
     base, head = (
         git("rev-parse", "--verify", "--end-of-options", ref + "^{commit}").decode().strip()
         for ref in (base, head)
     )
     catalogs = Catalog(base), Catalog(head)
+    retired = {}
+    for declaration in retirements(base, head):
+        if declaration.blocking:
+            yield declaration
+            continue
+        path, name = declaration.path, declaration.scope
+        if name in dict(scopes(ast.parse(source(head, path)))):
+            yield Finding(path, name, "retired test still exists")
+        elif name not in dict(scopes(ast.parse(source(base, path)))):
+            yield Finding(path, name, "retirement absent from both trees", False)
+        else:
+            retired[path, name] = declaration
+
+    patterns = collection_patterns(head)
+    old_files, new_files = collection_files(base), collection_files(head)
+    destinations = defaultdict(list)
+    deletions = []
     paths = git("diff", "--name-only", "--no-renames", "-z", base, head, "--")
     for path in sorted(filter(None, paths.decode().split("\0"))):
         if path.startswith(
             ("scripts/", ".github/", "tests/support/", "tests/architecture/", "lean/")
         ) or path in {"tests/conftest.py", "pyproject.toml"}:
             yield Finding(path, "<file>", "changed review surface", False)
-        if path.startswith("tests/") and path.endswith(".py"):
-            yield from compare(path, source(base, path), source(head, path), *catalogs)
+        if path == "scripts/check_test_results.py":
+            removed = required_entries(source(base, path)) - required_entries(source(head, path))
+            for group, entry, refs in sorted(removed):
+                yield Finding(path, "REQUIRED", f"removed REQUIRED {group}: {entry} {refs}", False)
+        if not path.startswith("tests/") or not path.endswith(".py"):
+            continue
+        before, after = source(base, path), source(head, path)
+        old, new = (dict(scopes(ast.parse(data))) for data in (before, after))
+        removed = move_signatures(old, old.keys() - new.keys())
+        if collected_path(path, patterns, new_files):
+            for name, signature in move_signatures(new, new.keys() - old.keys()).items():
+                destinations[fixture_scope(path, new_files), signature].append(f"{path}::{name}")
+        for finding in compare(path, before, after, *catalogs):
+            if finding.reason != "removed test":
+                yield finding
+            elif (path, finding.scope) in retired:
+                yield retired[path, finding.scope]
+            else:
+                deletions.append((finding, removed.get(finding.scope)))
+    for finding, signature in deletions:
+        matches = destinations[fixture_scope(finding.path, old_files), signature]
+        if matches:
+            target = matches.pop()
+            yield Finding(finding.path, finding.scope, f"moved test to {target}", False)
+        else:
+            yield finding
 
 
 def summary(title, findings):
