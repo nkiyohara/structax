@@ -56,7 +56,7 @@ def check_archives(directory):
     return wheel
 
 
-OFFLINE_PROOF = """
+OFFLINE_CHECK = """
 import os
 import shutil
 import sys
@@ -82,13 +82,22 @@ with stx.use_backend("numpy"):
     else:
         raise AssertionError("The checker is unavailable in this installation")
     assert stx.plan(query) is ordinary
+    # The wheel includes the project pins, but checking still needs a Lean process.
+    project = Path(stx.__file__).parent / "interop" / "_lean"
+    try:
+        lean.check(ordinary, lean_root=project)
+    except stx.Unsupported as error:
+        assert "requires Lake and Lean" in str(error)
+    else:
+        raise AssertionError("A missing checker must never issue an executable")
     operator = stx.diag(np.array([2., 4.]), stx.positive_definite)
     plan = stx.plan(stx.solve(operator, np.ones(2)))
-    proof = lean.prove(plan)
-    assert proof.full_plan and not proof.missing
-    assert "Structax.Closure.inv_diagonal" in proof.theorems
-    assert all(name in lean.theorems() for name in proof.theorems)
-    print(stx.__version__, len(lean.theorems()), proof.theorems)
+    declared = lean.theorems()
+    citations = {rule.proof for rule in plan.rules_used}
+    assert "Structax.Closure.inv_diagonal" in citations
+    assert citations <= declared
+    assert "Structax.CheckedSolve.bounds_of_solve" in declared
+    print(stx.__version__, len(declared), sorted(citations))
 """
 
 
@@ -105,7 +114,7 @@ def main():
         subprocess.run(
             ["uv", "pip", "install", "--python", str(python), str(wheel)], cwd=work, check=True
         )
-        subprocess.run([str(python), "-I", "-c", OFFLINE_PROOF], cwd=work, check=True)
+        subprocess.run([str(python), "-I", "-c", OFFLINE_CHECK], cwd=work, check=True)
         if args.extensions_report:
             subprocess.run(
                 ["uv", "pip", "install", "--python", str(python), "pytest>=8", "filelock>=3.12"],

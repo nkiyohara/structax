@@ -860,3 +860,56 @@ def test_verified_woodbury_example(lean_library, monkeypatch):
     assert isinstance(selected, lean.VerifiedPlan) and selected.outputs == (0, 1)
     assert [a.outcome for a in selected.report.attempts][-1] == "accepted"
     assert len(selected.report.attempts) > 1
+
+
+@pytest.mark.slow
+def test_only_selection_retries_a_rejected_woodbury_pair(lean_library):
+    queries = _pair()
+    rules = _rules([exact_solve, flipped], [exact_logdet])
+    plan = stx.plan(queries, limits=LIMIT, rules=rules)
+    assert "flipped" in {rule.name for rule in plan.rules_used}
+    with pytest.raises(ProofRejected, match="Joint.check"):
+        _preselected(plan)
+    selected = _select(queries, rules=rules)
+    rejected, accepted = selected.report.attempts
+    assert (rejected.outcome, accepted.outcome) == ("rejected", "accepted")
+    assert "flipped" in rejected.rules and "exact_solve" in accepted.rules
+    assert selected.outputs == (0, 1)
+    assert selected.guarantees == (lean.Guarantee.EXACT,) * 2
+    _agree(queries, selected.results(queries))
+
+
+@pytest.mark.parametrize("middle", ["rectangular", "singular"])
+def test_complex_woodbury_rewrite_stays_outside_checked_scope(middle, never_executed):
+    rng = np.random.default_rng(17 if middle == "rectangular" else 9)
+
+    def draw(shape):
+        return rng.normal(size=shape) + 1j * rng.normal(size=shape)
+
+    if middle == "rectangular":
+        u, c, v = draw((6, 1)), draw((1, 2)), draw((6, 2))
+        weight, offset = 0.5 - 0.25j, 0.2j
+    else:
+        u, v = draw((6, 2)), draw((6, 2))
+        c = np.diag([1 + 0.4j, 0j])
+        weight, offset = 0.5 + 0.25j, 0.3j
+    d = np.arange(2.0, 8.0) + offset
+    b = draw(6)
+    update = stx.dense(u) @ stx.dense(c) @ stx.dense(v).H
+    if middle == "singular":
+        core = np.eye(2) + v.conj().T @ np.linalg.solve(np.diag(d), u) @ (weight * c)
+        assert np.linalg.matrix_rank(c) == 1
+        assert np.linalg.matrix_rank(np.diag(d)) == 6
+        assert np.linalg.matrix_rank(core) == 2
+        query = stx.solve(weight * update + stx.diag(d), b)
+    else:
+        query = stx.solve(stx.diag(d) + weight * update, b)
+    plan = stx.plan(query, limits=LIMIT)
+    (step,) = plan.rewrite_steps
+    assert step.rule is woodbury and step.choice == (1 if middle == "rectangular" else 0)
+    actual = plan.results(query)
+    assert actual.ok
+    expected = np.linalg.solve(np.diag(d) + weight * (u @ c @ v.conj().T), b)
+    np.testing.assert_allclose(actual.value, expected, rtol=1e-12, atol=1e-12)
+    with pytest.raises(Unsupported, match="As a low-rank update solve: Expected an unweighted sum"):
+        _preselected(plan)

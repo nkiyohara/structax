@@ -669,3 +669,96 @@ def test_mutating_rhs_cannot_certify_a_different_solve(accepted, monkeypatch, wi
     assert np.isnan(after.results[0].value[:, 0]).all()
     assert after.bounds[0][1:] == before.bounds[0][1:]
     assert after.bounds[1:] == before.bounds[1:]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("product", ["matmul", "kronecker"])
+def test_checked_scope_after_factoring_nonadjacent_summands(product, lean_library):
+    from structax.generic.identities import factor_out_kronecker, factor_out_product
+    from structax.interop.lean._templates import checked_imports
+
+    def matrix(m, n):
+        return np.arange(m * n, dtype=float).reshape(m, n)
+
+    if product == "matmul":
+        a, b, c, d = matrix(5, 2), matrix(2, 7), matrix(5, 7), matrix(2, 7)
+        left = stx.dense(a)
+        op = left @ stx.dense(b) + stx.dense(c) + left @ stx.dense(d)
+        expected = factor_out_product
+        dense = a @ b + c + a @ d
+        statement = """
+example (A : Matrix (Fin 5) (Fin 2) ℝ) (B D : Matrix (Fin 2) (Fin 7) ℝ)
+    (C : Matrix (Fin 5) (Fin 7) ℝ) : A * B + C + A * D = A * (B + D) + C := by
+"""
+    else:
+        a, b, c, d = matrix(4, 4), matrix(3, 3), matrix(12, 12), matrix(3, 3)
+        left = stx.dense(a)
+        op = stx.kron(left, stx.dense(b)) + stx.dense(c) + stx.kron(left, stx.dense(d))
+        expected = factor_out_kronecker
+        dense = np.kron(a, b) + c + np.kron(a, d)
+        statement = """
+open scoped Kronecker
+example (A : Matrix (Fin 4) (Fin 4) ℝ) (B D : Matrix (Fin 3) (Fin 3) ℝ)
+    (C : Matrix (Fin 4 × Fin 3) (Fin 4 × Fin 3) ℝ) :
+    A ⊗ₖ B + C + A ⊗ₖ D = A ⊗ₖ (B + D) + C := by
+"""
+    x = np.ones(op.shape[1])
+    query = stx.apply(op, x)
+    plan = stx.plan(query)
+    (step,) = plan.rewrite_steps
+    assert step.rule is expected and step.rule.proof in lean.theorems()
+    # Validate the selected rule even where the executable checker lacks this rewrite.
+    source = (
+        checked_imports("Algebra") + statement + f"  rw [{step.rule.proof}.1, add_right_comm]\n"
+    )
+    _checked._check(source + _checked._CONFIRM, _checked._environment(LEAN), 120)
+    np.testing.assert_array_equal(plan(query), dense @ x)
+    if product == "kronecker":
+        with pytest.raises(Unsupported, match="No checked dense action for Kronecker"):
+            lean.check(plan, require="exact", lean_root=LEAN)
+    else:
+        unfactored = stx.plan(query, rules=stx.api.default_rules.without(expected.name))
+        checked = lean.check(unfactored, require="exact", lean_root=LEAN)
+        np.testing.assert_array_equal(checked.results(query).value, dense @ x)
+
+
+@pytest.mark.slow
+def test_checked_singleton_solve_requires_a_nonzero_divisor(lean_library):
+    d = np.array([3.0])
+    query = stx.solve(stx.diag(d), np.ones((1, 1)))
+    checked = lean.check(stx.plan(query), lean_root=LEAN)
+    assert "theorem checked : Solves entry status" in checked.source
+    assert "theorem kernel : Structax.IR.MBridge.Solve.Kernel entry" in checked.source
+    run = checked.run(query)
+    assert run.bound_established == ((True,),)
+    np.testing.assert_array_equal(run.results[0].value, [[1 / 3]])
+    d[0] = 0
+    failed = checked.run(query)
+    assert failed.bounds == ((None,),)
+    np.testing.assert_array_equal(failed.results[0].status, [2])
+    assert np.isnan(failed.results[0].value).all()
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("kind", ["unused", "axiom", "definition"])
+def test_checked_solve_audits_the_bound_theorem(kind, lean_library, monkeypatch):
+    emit = _checked.solve_source
+
+    def altered(layout, program):
+        source = emit(layout, program)
+        if kind == "unused":
+            return source + "\ntheorem weakened (extra : False) : True := trivial\n"
+        if kind == "axiom":
+            return source.replace(
+                "theorem bounded :", "axiom illicit : ∀ p : Prop, p\ntheorem bounded :"
+            ).replace("bounds_of_solve checked", "illicit _")
+        return source.replace("theorem bounded :", "def bounded :")
+
+    monkeypatch.setattr(_checked, "solve_source", altered)
+    reason = {
+        "unused": "Variable name `extra` is not explicitly referenced",
+        "axiom": "unexpected dependency illicit",
+        "definition": "expected theorem bounded",
+    }[kind]
+    with pytest.raises(ProofRejected, match=reason):
+        lean.check(stx.plan(_diagonal_solve()), lean_root=LEAN)

@@ -5,10 +5,8 @@ from collections import defaultdict
 from pathlib import Path
 from xml.etree import ElementTree
 
-SSA = "tests.architecture.test_ssa_interpretation"
 TYPED_IR = "tests.architecture.test_typed_ir"
 WOODBURY = "tests.architecture.test_woodbury_ir"
-DIAGONAL_DERIVATIVE = "tests.interop.test_diagonal_derivative_proof"
 SELECTED = "tests.interop.test_verified_woodbury"
 CERTIFIED = "tests.interop.test_woodbury_certificates"
 PENCIL = "tests.interop.test_verified_kronecker_pencil"
@@ -144,9 +142,6 @@ REQUIRED = {
         ),
     },
     "lean": {
-        (DIAGONAL_DERIVATIVE, "test_audit_records_actual_inputs[forward]"),
-        (DIAGONAL_DERIVATIVE, "test_audit_records_actual_inputs[reverse]"),
-        (DIAGONAL_DERIVATIVE, "test_diagonal_derivative_rejects_wrong_tangent"),
         *(
             (SELECTED, f"test_default_request_is_refused_before_any_search[{order}]")
             for order in ("solve-logdet", "logdet-solve", "solve")
@@ -194,7 +189,11 @@ REQUIRED = {
         (SELECTED, "test_fused_outputs_keep_their_own_statuses"),
         (SELECTED, "test_valid_and_failed_columns_share_one_selected_run"),
         (SELECTED, "test_reload_rechecks_the_selected_program_and_false_claims"),
-        (SELECTED, "test_selection_stays_apart_from_export_and_preselected_checks"),
+        (SELECTED, "test_only_selection_retries_a_rejected_woodbury_pair"),
+        *(
+            (SELECTED, f"test_complex_woodbury_rewrite_stays_outside_checked_scope[{middle}]")
+            for middle in ("rectangular", "singular")
+        ),
         (SELECTED, "test_resource_limit_inside_lean_is_no_verdict"),
         (SELECTED, "test_verified_woodbury_example"),
         *(
@@ -221,17 +220,15 @@ REQUIRED = {
         (BOUNDARIES, "test_reviewed_emission_paths"),
         (BOUNDARIES, "test_certificate_separation"),
         (WOODBURY, "test_exchanged_failure_codes"),
-        (EVIDENCE, "test_guarantee_axes"),
+        (EVIDENCE, "test_execution_guarantee_axes"),
         (EVIDENCE, "test_guarantee_reporting"),
-        (EVIDENCE, "test_per_output_evidence"),
-        (EVIDENCE, "test_export_requires_one_declaration_per_root"),
-        (EVIDENCE, "test_export_requires_theorem"),
+        (EVIDENCE, "test_execution_evidence_per_output"),
         (EVIDENCE, "test_reversed_query_order"),
-        (EVIDENCE, "test_validate_root_metadata"),
+        (EVIDENCE, "test_validate_execution_root_metadata"),
         (EVIDENCE, "test_diagonal_evidence_is_scoped_to_its_root"),
-        (EVIDENCE, "test_require_measured_baseline"),
+        (EVIDENCE, "test_require_measured_execution_baseline"),
         *(
-            (EVIDENCE, f"test_refuse_altered_evidence[{mutation}]")
+            (EVIDENCE, f"test_refuse_altered_execution_evidence[{mutation}]")
             for mutation in (
                 "missing",
                 "duplicate",
@@ -512,7 +509,6 @@ REQUIRED = {
         (MIXED, "test_premises_are_satisfiable_and_theorems_use_standard_axioms"),
         (MBRIDGE, "test_pinned_definitions_survive_the_shared_lowering"),
         (MBRIDGE, "test_each_output_derives_its_specification_through_both_paths"),
-        (MBRIDGE, "test_bound_export_requires_the_bridge_theorem"),
         (MBRIDGE, "test_woodbury_sites_share_strict_static_matching"),
         (MBRIDGE, "test_ir_diagonal_solve_composes_with_the_rational_check"),
         (MBRIDGE, "test_checked_plan_derives_both_specifications"),
@@ -611,29 +607,38 @@ REQUIRED = {
             (TYPED_IR, f"test_malformed_boundary_is_rejected_before_lean[{mutation}]")
             for mutation in ("column", "nan", "guard", "constant", "dtype", "scope")
         ),
-        (LEAN, "test_unused_premise_is_an_error"),
-        (LEAN, "test_caller_supplies_the_singleton_solve_condition"),
+        (LEAN, "test_rule_citations_do_not_certify_a_fourier_program"),
+        (LEAN, "test_unsupported_trace_keeps_its_unitary_premise"),
+        (LEAN, "test_checked_action_does_not_certify_other_network_roots"),
         *(
-            (LEAN, f"test_generated_proofs_cannot_mute_a_diagnostic[{option}]")
+            (LEAN, f"test_check_preserves_the_selected_fact_derivation[{reverse}]")
+            for reverse in (False, True)
+        ),
+        *(
+            (LEAN, f"test_rule_lookup_is_local_to_the_selected_library[{keyword}]")
+            for keyword in ("theorem", "lemma")
+        ),
+        (UNIFIED, "test_checked_singleton_solve_requires_a_nonzero_divisor"),
+        *(
+            (UNIFIED, f"test_checked_solve_audits_the_bound_theorem[{kind}]")
+            for kind in ("unused", "axiom", "definition")
+        ),
+        *(
+            (LEAN, f"test_checked_source_cannot_mute_a_diagnostic[{option}]")
             for option in ("linter.unusedVariables", "warningAsError")
         ),
         *(
-            (LEAN, f"test_factoring_past_an_unrelated_summand[{product}]")
+            (UNIFIED, f"test_checked_scope_after_factoring_nonadjacent_summands[{product}]")
             for product in ("matmul", "kronecker")
         ),
-        (SSA, "test_compiled_renderings_agree_with_the_index_equation"),
-        (SSA, "test_renderers_use_shared_decoder"),
-        (SSA, "test_symbolic_ignored_axes_after_a_multiaxis_reduction"),
-        (SSA, "test_literal_uses_recorded_float32_bits_and_no_entries_of_like"),
-        (SSA, "test_finite_literal_that_overflows_its_storage_is_rejected"),
         (PRODUCTS, "test_product_example"),
         (PRODUCTS, "test_surrogate_residual_cannot_certify_the_original_solve"),
         (PRODUCTS, "test_mixed_outputs_share_observations_but_keep_every_edge"),
         (PRODUCTS, "test_cheaper_product_missing_a_factor_is_rejected"),
         (PRODUCTS, "test_missing_or_changed_observations_cannot_pass"),
-        (PRODUCTS, "test_product_gaps_and_correlated_probes_stay_explicit"),
+        (PRODUCTS, "test_checked_product_requires_runtime_checks_and_refuses_correlated_probes"),
         *(
-            (PRODUCTS, f"test_product_of_two_rounded_values_after_reload[{dtype}]")
+            (PRODUCTS, f"test_checked_reload_tracks_both_rounded_reciprocals[{dtype}]")
             for dtype in ("float32", "float64")
         ),
         *(
@@ -644,7 +649,7 @@ REQUIRED = {
             (PRODUCTS, f"test_unbound_product_is_refused_before_lean[{part}]")
             for part in ("slice", "mask", "finite", "unit")
         ),
-        (BOUNDS, "test_bound_coverage_records_emission_and_per_root_gaps"),
+        (BOUNDS, "test_checked_bounds_cover_only_the_requested_solve"),
         (BOUNDS, "test_solve_and_product_implications"),
         (BOUNDS, "test_error_algebra_examples"),
         (BOUNDS, "test_error_algebra_rejects_exchanged_or_missing_premises"),
@@ -654,7 +659,7 @@ REQUIRED = {
         *(
             (BOUNDS, f"{test}[{dtype}]")
             for test in (
-                "test_returned_bits_bound_the_actual_error_after_reload",
+                "test_checked_reload_bounds_the_error_in_returned_solve_bits",
                 "test_stored_words_give_exact_values_in_either_mode",
                 "test_flushed_diagonal_solve_has_no_false_zero_residual",
             )

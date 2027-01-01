@@ -12,6 +12,7 @@ from structax.generic.closure_diag import diagonal_outer
 from structax.interop import lean
 from structax.interop.lean import _checked, _dispatch, _observations
 from structax.ir import ask, run
+from structax.operators import Product
 from structax.queries import DiagonalEntries
 
 ROOT = Path(__file__).resolve().parents[2] / "lean"
@@ -145,6 +146,7 @@ def test_mixed_outputs_share_observations_but_keep_every_edge(lean_library, monk
 
 
 def _drop_factor(query: DiagonalEntries):
+    assert isinstance(query.operator, Product)
     return ask(stx.diagonal(query.operator.factors[0]))
 
 
@@ -432,3 +434,81 @@ def test_lean_rejects_a_broken_direct_comparison(
         monkeypatch.setattr(_checked, "product_source", broken)
         with pytest.raises(_checked.ProofRejected, match=f"(?i){failure}"):
             lean.check(plan, lean_root=ROOT)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_checked_reload_tracks_both_rounded_reciprocals(dtype, lean_library, tmp_path):
+    with stx.use_backend("numpy"):
+        d, e = np.array([-3, 7], dtype), np.array([5, 9], dtype)
+        query = _inverse_product(d, e)
+        path = tmp_path / "product.json"
+        original = stx.plan(query)
+        before = lean.check(original, lean_root=ROOT)
+        stx.serialization.save_plan(original, path)
+        plan = stx.serialization.load_plan(path)
+        checked = lean.check(plan, lean_root=ROOT)
+        assert checked.source == before.source and checked.fingerprint == before.fingerprint
+        assert "theorem bounded : Bounds query program status" in checked.source
+        assert checked.rational_entries == 5 * d.size
+        answer = checked.run(query)
+        ((bound,),) = answer.bounds
+        (result,) = answer.results
+        assert answer.fingerprint == checked.fingerprint
+        assert result.ok and result.value.dtype == dtype
+        np.testing.assert_array_equal(result.value, (1 / e) * (1 / d))
+        assert isinstance(bound, lean.ProductBound)
+        a, b = bound.operands
+        body = checked.program().body
+        sites = tuple(i for i, ins in enumerate(body) if ins.op in ("div", "mul"))
+        assert (a.index, b.index, bound.index) == sites
+        assert [body[i].op for i in sites] == ["div", "div", "mul"]
+        assert (a.operands[0].index, b.operands[0].index) == (0, 1)
+        for operand, values in ((a, e), (b, d)):
+            assert operand.operation == "reciprocal"
+            exact = [1 / x for x in _exact(values)]
+            error = max(abs(x - y) for x, y in zip(exact, _exact(1 / values), strict=True))
+            assert operand.error == operand.local_error == error > 0
+            assert operand.norm_upper == max(map(abs, exact))
+        observed = _exact(result.value)
+        rounded = [x * y for x, y in zip(_exact(1 / d), _exact(1 / e), strict=True)]
+        exact = [1 / (x * y) for x, y in zip(_exact(d), _exact(e), strict=True)]
+        local = max(abs(x - y) for x, y in zip(observed, rounded, strict=True))
+        assert bound.local_error == local > 0
+        linear = a.error * b.norm_upper + a.norm_upper * b.error
+        assert bound.error - local - linear == a.error * b.error > 0
+        actual = max(abs(x - y) for x, y in zip(observed, exact, strict=True))
+        assert actual == bound.direct_error <= bound.error
+        assert max(map(abs, exact)) <= bound.norm_upper
+
+        d[:] = [2, 4]
+        e[:] = [4, 8]
+        assert checked.run(query).bounds[0][0].error == 0
+        # An underflowed zero is finite. The exact product is still positive.
+        d[0] = e[0] = np.ldexp(1.0, np.finfo(dtype).maxexp - 2)
+        with np.errstate(under="ignore"):
+            tiny = checked.run(query)
+        assert tiny.results[0].value[0] == 0
+        true_error = 1 / Fraction(float(d[0])) ** 2
+        assert tiny.bounds[0][0].local_error == tiny.bounds[0][0].error == true_error > 0
+        e[0] = 4
+        for invalid in (0, np.nan, np.inf, np.nextafter(dtype(0), dtype(1))):
+            d[0] = invalid
+            with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+                failed = checked.run(query)
+            assert failed.bounds == ((None,),)
+            assert failed.results[0].status == stx.Status.UNRESOLVED
+            assert np.isnan(failed.results[0].value).all()
+
+
+def test_checked_product_requires_runtime_checks_and_refuses_correlated_probes(monkeypatch):
+    monkeypatch.setattr(_checked, "_check", lambda *args: pytest.fail("reached Lean"))
+    with stx.use_backend("numpy"):
+        q = _inverse_product(np.array([3.0]), np.array([5.0]))
+        with pytest.raises(stx.Unsupported, match="runtime checks"):
+            lean.check(stx.plan(q, verify_residuals=False), lean_root=ROOT)
+        trace = stx.trace(stx.dense(np.eye(4)), method=stx.methods.XTrace(4), key=np.array(0))
+        with pytest.raises(stx.Unsupported, match="Output 0"):
+            lean.check(stx.plan(trace), lean_root=ROOT)
+        with pytest.raises(stx.Unsupported, match="Output 0"):
+            lean.plan(trace, lean_root=ROOT)
