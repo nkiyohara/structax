@@ -81,13 +81,16 @@ def _is_zero(x):
     return (x == 0) & ~subnormal
 
 
+def _reference_device(like):
+    # NumPy 2 exposes "cpu", which is not a JAX device or sharding.
+    device = getattr(like, "device", None)
+    return None if isinstance(device, str) else device
+
+
 def _constant(like=None, *, value, dtype):
     """A literal that XLA does not combine with other literals. In JAX 0.10 it replaces
     a (b x) by (a b) x, where a b can underflow, and (x + a) − a by x."""
-    device = getattr(like, "device", None)
-    if isinstance(device, str):
-        device = None
-    literal = jnp.asarray(value, dtype=dtype, device=device)
+    literal = jnp.asarray(value, dtype=dtype, device=_reference_device(like))
     if literal.ndim or literal.dtype.kind not in "fc" or value in (-1, 0, 1):
         return literal
     return jax.lax.optimization_barrier(literal)
@@ -747,7 +750,7 @@ class JAX(Backend):
     def selection_indices(self, indices, largest, *, like):
         if largest > np.iinfo(jax.dtypes.canonicalize_dtype(indices.dtype)).max:
             raise ValueError("JAX needs jax_enable_x64 for indices outside the 32-bit range")
-        return self.put_on_device(indices, getattr(like, "device", None))
+        return self.put_on_device(indices, _reference_device(like))
 
     @staticmethod
     def put_on_device(value, device):
@@ -790,7 +793,7 @@ class JAX(Backend):
     @staticmethod
     def asarray(x, *, like=None, dtype=None):
         # A concrete device on a transformed input can conflict with batch sharding.
-        device = None if isinstance(x, jax.core.Tracer) else JAX.device_of(like)
+        device = None if isinstance(x, jax.core.Tracer) else _reference_device(like)
         return jnp.asarray(x, dtype=dtype, device=device)
 
     def accumulation_dtype(self, dtype, *, like):

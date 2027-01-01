@@ -512,3 +512,65 @@ def test_closure_pair_local_hermitian_check_rejects_large_block_masking(backend,
     sol = stx.results(stx.solve(factored, rhs), limits=LIMITS, verify_residuals=False)
     assert int(sol.status) == stx.Status.VIOLATED
     assert np.isnan(to_host_array(sol.value)).all()
+
+
+@pytest.mark.parametrize("kind", ["cholesky", "ldlt", "lu"])
+def test_nonfinite_closure_status(backend, kind):
+    matrix = np.array([[4.0, 1.0], [1.0, 3.0]])
+
+    def operator(data):
+        return _as_static(data, convert=backend.array)
+
+    closure = sparse_factor_closure(operator(matrix), kind=kind)
+    for entry in (np.nan, np.inf):
+        for column in (0, 1):
+            bad = matrix.copy()
+            bad[0, column] = entry
+            assert int(closure.factor(operator(bad)).status) == stx.Status.UNRESOLVED
+
+    asymmetric = np.array([[4.0, 2.0], [1.0, 3.0]])
+    indefinite = np.array([[-4.0, 1.0], [1.0, 3.0]])
+    assert int(closure.factor(operator(asymmetric)).status) == (
+        stx.Status.OK if kind == "lu" else stx.Status.VIOLATED
+    )
+    assert int(closure.factor(operator(indefinite)).status) == (
+        stx.Status.VIOLATED if kind == "cholesky" else stx.Status.OK
+    )
+    assert int(closure.factor(operator(matrix)).status) == stx.Status.OK
+
+
+@pytest.mark.parametrize("kind", ["cholesky", "ldlt"])
+def test_nonfinite_closure_scale(backend, kind):
+    largest = np.finfo(float).max
+    matrix = np.array([[complex(largest, largest)]])
+    closure = sparse_factor_closure(_as_static(matrix, convert=backend.array), kind=kind)
+    with np.errstate(over="ignore"):
+        assert int(closure.factor(backend.array(matrix.ravel())).status) == stx.Status.UNRESOLVED
+
+
+@pytest.mark.parametrize("kind", ["cholesky", "ldlt", "lu"])
+def test_nonfinite_closure_jit_gradient(kind):
+    matrix = np.array([[4.0, 1.0], [1.0, 3.0]])
+    closure = sparse_factor_closure(_as_static(matrix, convert=jnp.asarray), kind=kind)
+
+    healthy = jnp.asarray(matrix.ravel())
+    fallback = closure.factor(healthy)
+
+    def loss(values):
+        result = closure.factor(values)
+        recovered = stx.recover(result, fallback)
+        return recovered.operator.matvec(jnp.ones(2)).sum(), result.status
+
+    def entries(values):
+        return closure.factor(values).factorization.factors[1].values
+
+    evaluate = jax.jit(jax.value_and_grad(loss, has_aux=True))
+    np.testing.assert_array_equal(evaluate(healthy)[1], np.ones(4))
+    for index, entry in [(0, jnp.nan), (2, jnp.inf)]:
+        bad = healthy.at[index].set(entry)
+        (_, status), grad = evaluate(bad)
+        assert int(status) == stx.Status.UNRESOLVED
+        np.testing.assert_array_equal(grad, np.zeros(4))
+        masked, tangent = jax.jvp(entries, (bad,), (jnp.ones_like(bad),))
+        assert np.isnan(masked).all()
+        np.testing.assert_array_equal(tangent, np.zeros_like(masked))

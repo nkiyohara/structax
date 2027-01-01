@@ -457,3 +457,23 @@ def test_scaling_preserves_failed_kernel_status(backend, code):
             col_sums=backend.array(np.ones(2)),
         )
         assert result.status == code
+
+
+@pytest.mark.parametrize("kind", ["dense", "log", "circulant"])
+def test_numpy_marginals_default_jax(kind):
+    rows = np.arange(1.0, 5.0)
+    if kind == "circulant":
+        cols = np.full(4, 2.5)
+        options = dict(kernel=stx.circulant(np.array([2.0, 1.0, 1.0, 1.0])))
+    else:
+        cols = np.full(5, 2.0)
+        kernel = np.arange(1.0, 21.0).reshape(4, 5)
+        if kind == "dense":
+            options = dict(kernel=stx.dense(kernel))
+        else:
+            options = dict(log_kernel=np.log(kernel))
+    result = matrix_scaling.results(rows, cols, **options, rtol=1e-12)
+    assert result.ok
+    assert isinstance(result.value.log_u, jax.Array)
+    np.testing.assert_allclose(result.value.matvec(np.ones_like(cols)), rows, rtol=1e-11)
+    np.testing.assert_allclose(result.value.rmatvec(np.ones_like(rows)), cols, rtol=1e-11)
