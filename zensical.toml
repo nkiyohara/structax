@@ -56,6 +56,7 @@ nav = [
     "guide/curvature.md",
     "guide/state-space-and-control.md",
     "guide/frameworks-and-backends.md",
+    "guide/benchmarks.md",
     "guide/extending.md",
     "guide/migration.md",
   ] },

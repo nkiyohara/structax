@@ -31,53 +31,7 @@ uv run --inexact python scripts/run_tests.py smoke
 | Timings against dense JAX | `uv run python -m benchmarks.run` |
 | Lean | see [Lean proofs](#lean-proofs) |
 
-## Test layout and CI
-
-Tests follow the library domains: `core`, `algebra`, `egraph`, `planner`, `rules`,
-`structures`, `functions`, `distributions`, `domains` and `backends`. Repository contracts, documentation and Lean
-checks live in `architecture`. Shared builders, fixtures and independent references
-live in `tests/support`; import these with `from support.<topic> import ...`.
-Test modules use `test_<topic>.py`, never release or ticket identifiers, and do not
-import other test modules. Pytest uses importlib mode and adds `tests` to its path.
-
-The default suite keeps representative numerical, backend and derivative cases.
-Full column fuzzers, large size checks, complete application examples and additional Cartesian combinations carry
-`slow` markers; the scheduled Nightly stress tests workflow runs them daily and can
-also be dispatched manually. Preserve the original cases when adding a smaller
-representative, and check both collections with `uv run pytest --collect-only -q -m ""`.
-
-CI compares committed tests before installing project dependencies. Reproduce it with
-`git show BASE:scripts/check_test_contracts.py | python3 -I - BASE HEAD`, replacing
-`BASE` with the base commit. The check reads Git objects and never imports the
-candidate tests. It blocks removed tests and literal cases, wider numeric tolerances,
-new skips and selected weaker assertions. It also reports changes that need context,
-including computed bounds and edits to shared test infrastructure. A rename can
-look like removal. Coordinate intentional contract changes with the code owner
-and keep a regression test for the original behavior. Review the workflow itself
-when it changes, since it selects the comparison revision and runs the check.
-On version branch pushes the comparison starts at the common ancestor with
-`main`. When GitHub supplies a previous head, the same checker also compares
-the two branch revisions to catch changes to newly added tests. The cumulative
-review notes appear in the workflow summary. For the migration from
-v0.3 the summary separately lists all changes before enforcement began.
-
-The required `architecture` job checks every regular Python shard from the current
-CI run. Each shard uploads a JUnit report and a manifest of the tests collected
-after filtering and the tests selected for that shard. All shards of a version
-must agree on the collection, select every item exactly once and report one
-JUnit case per selected item, including skips. Module-level skips during
-collection appear in pytest output and have no selected item. The job combines
-the cases for each version and checks the mandatory fuzz cases against both
-the candidate and base lists. Missing, skipped, duplicate and unsuccessful
-mandatory cases fail the check. Separate producers cover PyTorch, optional
-integrations, Lineax and installed-wheel extensions.
-
-The extended matrix (Python 3.12, 3.14 and 3.15) and the `slow` suites run in
-`ci-full.yml` on `main` pushes, `v*` release tags, a daily schedule, manual
-dispatch and pull requests labeled `run-full`. Its `full-matrix` job resolves
-the comparison base and checks the regular shards independently.
-This establishes what the runner reported. A test still needs an independent
-expected value or a control that would fail if the behavior disappeared.
+## Edit and test loop
 
 For a short edit cycle, run the smoke command above and the affected modules
 or node IDs, for example `uv run --inexact pytest -qx tests/core/test_factor.py`.
@@ -85,51 +39,15 @@ The smoke tests exercise operator laws, error handling, reuse, JIT and gradients
 extension contracts and an exhaustive planner comparison. Keep the complete
 checks for integration.
 
-Python 3.11 runs 12 regular shards. Each other version runs seven. Reproduce
-the first Python 3.11 shard in the default environment with
-
-```sh
-uv run --python 3.11 python scripts/run_tests.py ci:1/12 -n 4 --dist worksteal \
-  --junitxml=results.xml --shard-manifest manifest.json
-```
-
-Each shard takes a contiguous slice of the collected items. Cuts follow cumulative
-duration and favor a function boundary within 5% of the target shard duration.
-`tests/test_durations.json` records seconds per node ID for Python 3.11, 3.12 and 3.13.
-Other runtimes use the closest minor, preferring the lower one on ties. New items
-use their file's median or the global median for a new file. An empty table gives
-all items equal weight.
-
-To refresh all three tables, choose successful runs for the same `main` commit.
-Download the Python 3.11 and 3.13 shards from CI (`ci.yml`) and the Python 3.12
-shards from CI Full Matrix & Slow (`ci-full.yml`) into one fresh directory.
-Commit the resulting JSON. Routine pull requests need no refresh.
-
-```sh
-gh run download CI_RUN_ID --pattern 'junit-3.*' --pattern 'manifest-3.*' --dir reports
-gh run download FULL_RUN_ID --pattern 'junit-3.12-*' --pattern 'manifest-3.12-*' --dir reports
-python3 scripts/update_test_durations.py reports
-```
-
-The script checks for at least 95% timing coverage per table. Inspect queue
-times and peak resident memory on CI. Require all checks to pass and each
-version's slowest shard to take at most 25 minutes and at most 1.3 times
-that version's mean shard time.
-
-For local runs and the slow suites, five groups remain available. Use
-`uv run --inexact python scripts/run_tests.py rules -n 4 --dist worksteal`
-in an environment without PyTorch. Substitute `operators` for the core, algebra
-and e-graph tests, `structures` for structured operator tests, `functions` for
-matrix-function, spectral and constrained tests, or `remaining` for everything
-else except the documentation job. The last group includes new test directories
-automatically. Named groups also accept file shards such as `functions:1/4`.
-
 Set `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1` and `MKL_NUM_THREADS=1`
 to avoid nested CPU thread pools. Worker cleanup retains reusable plans and JAX executables
 while resident memory stays below 2 GiB, then clears the caches at module boundaries
 (or after an individual test when a large module crosses the budget on Linux).
 Workers share an ephemeral compilation cache, created empty for each pytest session
 and removed at its end. The dedicated docs job runs all examples with `-m ""`.
+
+The [CI and test runbook](#appendix-ci-and-test-runbook) describes the named test
+groups, the shards and the checks that CI runs.
 
 ## How Structax is built
 
@@ -164,6 +82,21 @@ when it plans, never forms a matrix beyond the limits, and never returns `OK` fo
 direct solve without checking its residual against the operator as written, unless you
 pass `verify_residuals=False`, which drops that residual check while the kernels' own
 checks remain. If a change seems to need an exception, open an issue first.
+
+## Test layout
+
+Tests follow the library domains: `core`, `algebra`, `egraph`, `planner`, `rules`,
+`structures`, `functions`, `distributions`, `domains` and `backends`. Repository contracts, documentation and Lean
+checks live in `architecture`. Shared builders, fixtures and independent references
+live in `tests/support`; import these with `from support.<topic> import ...`.
+Test modules use `test_<topic>.py`, never release or ticket identifiers, and do not
+import other test modules. Pytest uses importlib mode and adds `tests` to its path.
+
+The default suite keeps representative numerical, backend and derivative cases.
+Full column fuzzers, large size checks, complete application examples and additional Cartesian combinations carry
+`slow` markers; the scheduled Nightly stress tests workflow runs them daily and can
+also be dispatched manually. Preserve the original cases when adding a smaller
+representative, and check both collections with `uv run pytest --collect-only -q -m ""`.
 
 ## Adding a rule
 
@@ -237,7 +170,7 @@ The library stays free of `sorry`, `admit` and new axioms. The
 [Lean proofs](https://nkiyohara.github.io/structax/latest/concepts/lean-proofs/) page
 explains what the theorems state.
 
-For [release verification](ARCHITECTURE.md#verification-requirements-for-v040),
+For [release verification](ARCHITECTURE.md#verification-requirements),
 retain the inputs, conclusions and failure cases of the fixed workloads.
 Write reference statements from the original queries independently of the
 translator. Review changes to the comparator, premises, toolchain and
@@ -310,17 +243,6 @@ Conventions for pages:
 Write for people: short sentences, plain names, and no claim that something works under
 `jit`, `grad` or `vmap`, or with another library, until a test shows it.
 
-## Roadmap
-
-- Extend `lean.check` and `lean.plan` to more queries. Keep each
-  checker internal and test both the supported guarantee and its refusal cases.
-- Retire the offline coverage and gap audit in `lean.prove`
-  ([#138](https://github.com/nkiyohara/structax/issues/138)).
-- A proved translation from operators to Lean matrices, in place of the trusted one.
-- Nested matrix-function derivatives beyond a saved unitary eigenbasis.
-- GPU-native JAX `schur` and `hessenberg`, through platform-dependent kernels with no
-  transfer to the host.
-
 ## Before you open a pull request
 
 - [ ] `uv run pytest` passes, and so do the PyTorch, Flax or documentation tests if you
@@ -334,5 +256,107 @@ Write for people: short sentences, plain names, and no claim that something work
 - [ ] The change keeps the [contracts](https://nkiyohara.github.io/structax/latest/concepts/contracts/).
 - [ ] Nothing application-specific is in the code, the tests or the commit history.
 
+## Roadmap
+
+- Extend `lean.check` and `lean.plan` to more queries. Keep each
+  checker internal and test both the supported guarantee and its refusal cases.
+- Retire the offline coverage and gap audit in `lean.prove`
+  ([#138](https://github.com/nkiyohara/structax/issues/138)).
+- A proved translation from operators to Lean matrices, in place of the trusted one.
+- Nested matrix-function derivatives beyond a saved unitary eigenbasis.
+- GPU-native JAX `schur` and `hessenberg`, through platform-dependent kernels with no
+  transfer to the host.
+
+## License
+
 By contributing, you agree that your contribution is licensed under the Apache License
 2.0, as the rest of Structax is.
+
+## Appendix: CI and test runbook
+
+Read this appendix when you change existing tests, the CI workflows or the recorded test
+durations, or when you need a named test group.
+
+### Comparing tests with the base revision
+
+CI compares committed tests before installing project dependencies. Reproduce it with
+`git show BASE:scripts/check_test_contracts.py | python3 -I - BASE HEAD`, replacing
+`BASE` with the base commit. The check reads Git objects and never imports the
+candidate tests. It blocks removed tests and literal cases, wider numeric tolerances,
+new skips and selected weaker assertions. It also reports changes that need context,
+including computed bounds and edits to shared test infrastructure. A rename can
+look like removal. Coordinate intentional contract changes with the code owner
+and keep a regression test for the original behavior. Review the workflow itself
+when it changes, since it selects the comparison revision and runs the check.
+On version branch pushes the comparison starts at the common ancestor with
+`main`. When GitHub supplies a previous head, the same checker also compares
+the two branch revisions to catch changes to newly added tests. The cumulative
+review notes appear in the workflow summary. For the migration from
+v0.3 the summary separately lists all changes before enforcement began.
+
+### The `architecture` job
+
+The required `architecture` job checks every regular Python shard from the current
+CI run. Each shard uploads a JUnit report and a manifest of the tests collected
+after filtering and the tests selected for that shard. All shards of a version
+must agree on the collection, select every item exactly once and report one
+JUnit case per selected item, including skips. Module-level skips during
+collection appear in pytest output and have no selected item. The job combines
+the cases for each version and checks the mandatory fuzz cases against both
+the candidate and base lists. Missing, skipped, duplicate and unsuccessful
+mandatory cases fail the check. Separate producers cover PyTorch, optional
+integrations, Lineax and installed-wheel extensions.
+
+### The extended matrix and the slow suites
+
+The extended matrix (Python 3.12, 3.14 and 3.15) and the `slow` suites run in
+`ci-full.yml` on `main` pushes, `v*` release tags, a daily schedule, manual
+dispatch and pull requests labeled `run-full`. Its `full-matrix` job resolves
+the comparison base and checks the regular shards independently.
+This establishes what the runner reported. A test still needs an independent
+expected value or a control that would fail if the behavior disappeared.
+
+### Named groups for local runs
+
+For local runs and the slow suites, five groups remain available. Use
+`uv run --inexact python scripts/run_tests.py rules -n 4 --dist worksteal`
+in an environment without PyTorch. Substitute `operators` for the core, algebra
+and e-graph tests, `structures` for structured operator tests, `functions` for
+matrix-function, spectral and constrained tests, or `remaining` for everything
+else except the documentation job. The last group includes new test directories
+automatically. Named groups also accept file shards such as `functions:1/4`.
+
+### Shards
+
+Python 3.11 runs 12 regular shards. Each other version runs seven. Reproduce
+the first Python 3.11 shard in the default environment with
+
+```sh
+uv run --python 3.11 python scripts/run_tests.py ci:1/12 -n 4 --dist worksteal \
+  --junitxml=results.xml --shard-manifest manifest.json
+```
+
+Each shard takes a contiguous slice of the collected items. Cuts follow cumulative
+duration and favor a function boundary within 5% of the target shard duration.
+`tests/test_durations.json` records seconds per node ID for Python 3.11, 3.12 and 3.13.
+Other runtimes use the closest minor, preferring the lower one on ties. New items
+use their file's median or the global median for a new file. An empty table gives
+all items equal weight.
+
+### Refreshing the test durations
+
+To refresh all three tables, choose successful runs for the same `main` commit.
+Download the Python 3.11 and 3.13 shards from CI (`ci.yml`) and the Python 3.12
+shards from CI Full Matrix & Slow (`ci-full.yml`) into one fresh directory.
+Commit the resulting JSON. Routine pull requests need no refresh.
+
+```sh
+gh run download CI_RUN_ID --pattern 'junit-3.*' --pattern 'manifest-3.*' --dir reports
+gh run download FULL_RUN_ID --pattern 'junit-3.12-*' --pattern 'manifest-3.12-*' --dir reports
+python3 scripts/update_test_durations.py reports
+```
+
+The script checks for at least 95% timing coverage per table. Inspect queue
+times and peak resident memory on CI. Require all checks to pass and each
+version's slowest shard to take at most 25 minutes and at most 1.3 times
+that version's mean shard time.

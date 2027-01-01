@@ -103,6 +103,8 @@ be inferred. Keep arrays out of layout metadata.
 
 ## Execution and extension
 
+### Kernels and backends
+
 * Each backend publishes a sealed table of native routines. Each provider
   lists its declarations in `KERNELS = Kernels(...)`. A decorator creates
   the declaration. Only explicit composition adds it to a library.
@@ -119,12 +121,9 @@ be inferred. Keep arrays out of layout metadata.
 * Recursive numerical functions use `@k.subprogram`. Pass arrays positionally
   and hashable options by keyword. Share bodies of equal static signature,
   charge the work on every invocation and preserve status propagation.
-* The independent package in `tests/fixtures/foreign_scale` demonstrates
-  candidate ordering, a tight formation budget, a dense reference, a plan
-  checkpoint and concurrent environments. Removing its provider must make
-  the corresponding plan fail. The companion package in
-  `tests/fixtures/foreign_update` includes a residual-only portable kernel,
-  nested differentiation and explicit codecs for cross-process restoration.
+
+### Operators, factored forms and equivalences
+
 * `Operator` exposes traversal and optional numerical capabilities. New
   composites implement `action` and `action_variation` through the supplied
   operand callbacks. A missing cost can be derived by tracing an implementation.
@@ -139,6 +138,9 @@ be inferred. Keep arrays out of layout metadata.
   including residuals, verification and individual output statuses. The
   explicit `select_dag` interface reports bounded incumbents separately
   from optimality over the generated set.
+
+### Limits, objectives and plan selection
+
 * A rule may use `ir.trace.checked_input` before division or a logarithm
   only when a separate check rejects every substituted entry. Candidate
   ranking then follows the original operand, as it does for a status guard.
@@ -158,6 +160,22 @@ be inferred. Keep arrays out of layout metadata.
   derivative independent of the selection. Key plans by the effective slots, with
   distinct keys for forward and empty joint. Keep immutable request metadata
   separate from the shared assembly and validate it on reload.
+
+### Extension fixtures and detectors
+
+* The independent package in `tests/fixtures/foreign_scale` demonstrates
+  candidate ordering, a tight formation budget, a dense reference, a plan
+  checkpoint and concurrent environments. Removing its provider must make
+  the corresponding plan fail. The companion package in
+  `tests/fixtures/foreign_update` includes a residual-only portable kernel,
+  nested differentiation and explicit codecs for cross-process restoration.
+* Check root exports and their order against the current release's inventory
+  in `test_public_api.py`. Every detector needs an allowed
+  example and a mutation it rejects. Keep old failures distinct from features
+  that do not exist yet.
+
+### Selection with a checker
+
 * `planner.verification` takes a checker callback. Only an explicit request
   in `interop.lean` binds the diagonal solve, product, Woodbury, Kronecker pencil
   or mixed tensor obligations. Choose the contract from the query and the requested
@@ -176,10 +194,21 @@ be inferred. Keep arrays out of layout metadata.
   repeated operand edges separately, including the product of both error
   bounds and the local multiplication error. Missing observations invalidate
   dependent outputs. An emitted theorem alone cannot discharge a runtime check.
+
+### Checkers for diagonal and dense action programs
+
 * Decode the shared Lean SSA fragment in `interop.lean._operations`. Check the
   result type and axes before choosing a representation. Keep query semantics
   independent. A symbolic equation without a proof remains a gap. The checked
   diagonal contracts also require evidence about status and observation sites.
+* `Structax.IR.DiagonalKernel` binds a reciprocal kernel's result as a
+  diagonal register ahead of the inputs. `Expr` gains no pointwise division.
+  The kernel equation is a premise only when the divisor check passes, and
+  the guarded kernel discharges it. `Structax.IR.MBridge.compose` joins exact
+  agreement on a successful column with the rational test on the returned
+  bits. It never takes the test alone as sufficient: the exact entries come
+  from `Program.run` on the returned register through `IR.Agrees`, and the
+  coefficient and RHS from the original inputs.
 * The dense action checker lowers the input layout and the frozen final program
   independently. `Structax.IR` owns the dense operator laws, register types,
   normalization and soundness proof. Keep the tested arithmetic register
@@ -187,6 +216,9 @@ be inferred. Keep arrays out of layout metadata.
   the column observations. Python still validates their SSA encoding, the
   NaN sentinel, the common dtype and core kernel identity. Only a successful
   kernel check can issue an executable. Recheck the binding before every run.
+
+### Checkers for Woodbury and block solves
+
 * The Woodbury solve checker reuses the same scoped registers in two regions.
   The first computes the small system and its projected RHS. One pivoted
   solve binds the additional result available to the second. Require a
@@ -221,6 +253,9 @@ be inferred. Keep arrays out of layout metadata.
   block equation and checks that each use reads the checks of its factors.
   A regular pivot factor is a premise. The Schur factor is only used for its
   substitution.
+
+### Checkers for Kronecker pencils and mixed tensor plans
+
 * `Structax.IR.KroneckerPencil` binds each array cast of a two-term Kronecker
   pencil as a start register. A `View` states which entry every index reads.
   The checker compares it with the one that its role fixes: the grid of the
@@ -246,18 +281,6 @@ be inferred. Keep arrays out of layout metadata.
   arrays. Never read the shared register for it: `intermediate_alone` shows that
   evidence about the contraction says nothing about the solve. A solve without
   stability evidence has no bound and reports `UNRESOLVED`.
-* `Structax.IR.DiagonalKernel` binds a reciprocal kernel's result as a
-  diagonal register ahead of the inputs. `Expr` gains no pointwise division.
-  The kernel equation is a premise only when the divisor check passes, and
-  the guarded kernel discharges it. `Structax.IR.MBridge.compose` joins exact
-  agreement on a successful column with the rational test on the returned
-  bits. It never takes the test alone as sufficient: the exact entries come
-  from `Program.run` on the returned register through `IR.Agrees`, and the
-  coefficient and RHS from the original inputs.
-* Check root exports and their order against the current release's inventory
-  in `test_public_api.py`. Every detector needs an allowed
-  example and a mutation it rejects. Keep old failures distinct from features
-  that do not exist yet.
 
 ### Numerical certification
 
@@ -278,6 +301,8 @@ columns. A numerical bound makes no claim about the producing program.
 
 ### Lean verification boundaries
 
+#### Import boundary and shared core
+
 * **One-way dependency.** No module outside `interop.lean` may import it or
   name it. This includes the other interop adapters, imports inside functions,
   type-only imports, attributes and strings such as `getattr(interop, "lean")`.
@@ -292,6 +317,13 @@ columns. A numerical bound makes no claim about the producing program.
   independently of the SSA. Use the shared operation decoder, register
   emitter and status templates. Review changes to internal checker entry
   points and to `structax.interop.lean.__all__` with the code owner.
+* **One status lowering.** `interop.lean._status` lowers the initial status,
+  pointwise joins and scalar reduction for the diagonal and Woodbury
+  checkers. Each checker names only its observation sites. Static arguments
+  are compared by type and value.
+
+#### Frozen diagonal specifications
+
 * **CheckedSolve.lean and CheckedProduct.lean** are frozen diagonal
   specifications. The gate follows imports from the Comparator challenge
   at the pinned revision, using Lean's header parser on that revision.
@@ -313,6 +345,9 @@ columns. A numerical bound makes no claim about the producing program.
   enters through its frozen `read` and `budget`. Each checked output emits and
   audits its `tight` theorem beside `bounded`. State whether a perturbation
   applies to the composed coefficient or to one of its shared factors.
+
+#### Error bounds and numerical evidence
+
 * **Error algebra.** `ErrorBounds.Stability`, `ErrorBounds.TwoSided` and
   `ErrorBounds.Composition` add to the frozen `ErrorBounds` modules and change none of
   them. Keep `NormBounds` apart from `MinSingular` and `Coercivity`, and from
@@ -323,12 +358,12 @@ columns. A numerical bound makes no claim about the producing program.
   premise that a rule refuses to drop. Rules are structures and definitions, since a new
   syntax tree would need an interpreter outside `Structax.IR`. A budget binds no program. A
   checker that uses one still has to establish the program, its operands and its status.
-* **Positive diagonal plus a Gram.** `interop.lean._gram` reuses the program proof of the
-  low-rank solve and adds `ErrorBounds.WoodburyCertificate.of_query`, audited as `bounded`.
-  Admit it only when both factors of the update read one input slot. Evaluate the residual
-  of the original system on the returned bits through a `Budget`. Never use the residual of
-  the core, the success flag or an entry of the Gram as evidence. Keep the premises of exact
-  kernels with the exact agreement, since the bound does not need them.
+* **ErrorBounds** proves implications under explicit numerical assumptions.
+  Check the premises again for each call and column. A threshold such as
+  `solve_tolerance` or a multiple of dimension times machine epsilon can
+  guide acceptance. Reporting a bound requires a separate proof and
+  observations of the returned bits. Keep probabilistic evidence outside
+  deterministic certificates and runs.
 * **Dyadic checker.** `ErrorBounds.Dyadic` defines Boolean checks on bit patterns and proves
   that `true` implies bounds on real norms. `interop.lean._dyadic` evaluates the same
   conditions on Python integers. Keep the two in step, and keep every witness untrusted:
@@ -339,6 +374,15 @@ columns. A numerical bound makes no claim about the producing program.
   module. `KernelReplayed` is issued in one place, after the Lean kernel has reduced the
   check on the literal bits with `decide +kernel` and the axiom audit has passed.
   `native_decide`, compiled Lean and an external program remain `IndependentlyChecked`.
+
+#### Gram updates and definite solves
+
+* **Positive diagonal plus a Gram.** `interop.lean._gram` reuses the program proof of the
+  low-rank solve and adds `ErrorBounds.WoodburyCertificate.of_query`, audited as `bounded`.
+  Admit it only when both factors of the update read one input slot. Evaluate the residual
+  of the original system on the returned bits through a `Budget`. Never use the residual of
+  the core, the success flag or an entry of the Gram as evidence. Keep the premises of exact
+  kernels with the exact agreement, since the bound does not need them.
 * **Definite solves.** `interop.lean._shifted_cholesky` applies the dyadic checks to a dense
   or banded solve. `ErrorBounds.ShiftedCholesky.certifies` is proved for every set of bits
   before execution, and each call evaluates its checks. The contract covers the returned
@@ -347,21 +391,16 @@ columns. A numerical bound makes no claim about the producing program.
   definiteness. Compare both stored triangles by their words, and take the residual from
   the original matrix, never the shifted one. Beyond `MAX_ORDER` or `MAX_PRODUCTS` a
   separate checker of tier `Diagnostic` admits the query, so that every request refuses it.
-* **One status lowering.** `interop.lean._status` lowers the initial status,
-  pointwise joins and scalar reduction for the diagonal and Woodbury
-  checkers. Each checker names only its observation sites. Static arguments
-  are compared by type and value.
+
+#### Offline audit
+
 * **`lean.prove(plan)`** exports source for offline coverage and gap auditing
   by root. [#138](https://github.com/nkiyohara/structax/issues/138) tracks
   retirement in v0.8.0. `Proof.check(lean_root)` compiles trusted source and returns
   accepted theorem names by root. A successful audit neither binds an
   executable nor establishes a numerical bound.
-* **ErrorBounds** proves implications under explicit numerical assumptions.
-  Check the premises again for each call and column. A threshold such as
-  `solve_tolerance` or a multiple of dimension times machine epsilon can
-  guide acceptance. Reporting a bound requires a separate proof and
-  observations of the returned bits. Keep probabilistic evidence outside
-  deterministic certificates and runs.
+
+#### Guarantees and evidence
 
 Each checked object's `guarantees` tuple follows its selected roots in query
 order. `Guarantee.EXACT` covers forward algebra and status wiring under the
@@ -399,7 +438,7 @@ kernel. The per-call rational checks of a `Checked` program run in Python. Only
 `DyadicCertificate.replay` issues `KernelReplayed`. Diagnostic evidence
 satisfies no request.
 
-### Verification requirements for v0.4.0
+### Verification requirements
 
 Use the [ca243bb workloads](https://github.com/nkiyohara/structax/tree/ca243bb/tests/architecture)
 as the baseline for [release review](https://github.com/nkiyohara/structax/issues/41).
@@ -418,10 +457,7 @@ Record one entry per requested public output and verification path. Keep
 internal values separate. Report references, exported obligations, Lean
 acceptance, executable binding, caller premises, runtime evidence, arithmetic,
 error bounds and derivative scope independently. Publish unsupported cases
-with reasons. At the baseline each Woodbury pair passed its dedicated check
-for both outputs. The generic exporter emitted zero complete certificates for
-each pair and the selector did not support the query. The selector now supports
-both pairs under `require="exact"`. Preserve the successful
+with reasons. Preserve the successful
 checks and record future improvements on the path that made them.
 
 Track the original query independently of lowering. Preserve input aliases,
@@ -442,11 +478,7 @@ checks automatic. The Woodbury verifier matches residuals using the same
 `checks.backward_error_metrics` and `checks.solve_tolerance` as the execution
 path. Their numerical correctness remains a trust assumption.
 
-Track shared factorization contracts and block elimination in
-[#50](https://github.com/nkiyohara/structax/issues/50), Woodbury selection in
-[#51](https://github.com/nkiyohara/structax/issues/51), Kronecker pencils in
-[#52](https://github.com/nkiyohara/structax/issues/52) and mixed tensor plans in
-[#53](https://github.com/nkiyohara/structax/issues/53) after v0.4.0. General
+General
 derivative and rounding proofs have no target release. The AD requirements
 and the five extension checks stay in force.
 
@@ -493,7 +525,7 @@ unverified capability returns `None`. Require a positive answer for a requested
 mode. A symbolic derivative cost can still be inspected on an eager backend.
 This does not enable execution of the derivative there.
 
-## Provider changes for v0.4
+## Provider contracts
 
 A reduction may supply `linearize(varied, fixed)` for a nested operator.
 Every reduction for that class must agree on the callback. The selected
@@ -513,10 +545,8 @@ instructions at the requested iteration budget. This estimates work for a
 fixed budget, without predicting convergence. Use a named factory to insist on
 a specific approximation. Stored plans must be rebuilt for the new provider.
 
-## Extension contracts for v0.3.3
+## Extension contracts
 
-The maintainer approved the selection, persistence and transform contracts
-at `a2186a8` on 2026-12-12. See [#14](https://github.com/nkiyohara/structax/issues/14).
 Subsequent shared interface changes need explicit review, a general use case,
 a migration note and regression tests. Keep provider
 selection explicit in every execution environment.
@@ -546,7 +576,7 @@ selection explicit in every execution environment.
    A method's `required_dtypes` adds precision requirements independently of
    the final query dtype.
 
-### Ownership and migration
+### Ownership
 
 - Universal query identities live in `generic/`. Structural representations
   provide read-only views used by the expression language and search. An absent
@@ -560,12 +590,10 @@ selection explicit in every execution environment.
   Selection through a diagonal uses both concrete providers. Its optional rule
   belongs in `integrations/selected_diagonal.py`. Only the default assembly
   and explicit integration requests enable it.
-- Replace imports of the former internal registry and rule bundles with
-  `structax.api.default_rules`. Rebuild executable plans made against an older
-  implementation. Only the chosen codecs authorize record constructors. Adding a class to a
+- Only the chosen codecs authorize record constructors. Adding a class to a
   module or importing it cannot authorize checkpoint loading.
 
-### Migration to v0.4
+### Interfaces for extension code
 
 The development version uses a single representation for each extension contract.
 
@@ -586,36 +614,8 @@ The development version uses a single representation for each extension contract
   differentiation. Keep per-call status and device placement through
   `map_leading`. The PyTorch implementation executes independent lanes
   sequentially when their stopping conditions can differ.
-* Write `Gaussian.from_low_rank(B, mean=mu, rank=r)`. The factor comes first and
-  the mean is a keyword. v0.4.0 took `(mean, factor)`. Both can be 2-D arrays of
-  matching height, so a second positional argument raises `TypeError` and is
-  never reinterpreted. `log_prob` of such a law is now the density on its
-  affine support, where it raised `ValueError` before.
 * A cost model implements `price(cost)`, taking one `ExecutionCost` record.
   Every planning pass rejects negative, nonnumeric and nonfinite prices.
-* Regenerate older saved plans from the original queries. Plan schema 3
-  records objective, source paths, effective slots and prices. Operators
-  keep schema 2. Sparse ordering uses the provider's qualified name.
-  Tensor networks must explicitly record their scalar storage.
-
-### Scope of the five examples
-
-`structax.api.experimental.rules` adds the three experimental query and
-method examples. `log_pdet` has moved to the default library, and is public
-as `stx.linalg.log_pdet`. The chain family is independent. These examples exercise
-interfaces for the five open feature issues.
-
-| Example | Verified contract | Remaining scope |
-|---|---|---|
-| #5 | `log_pdet(B, rank=r)` describes B Bᴴ and is available as `stx.linalg.log_pdet` with default rules. One thin SVD serves the pseudoinverse and the support projector too. The fixed-rank variation allows repeated positive singular values. `Gaussian.from_low_rank` uses it for densities, conditioning and divergences on an affine support. | Second derivatives, and distances between laws on different supports |
-| #16 | The lazy Hermitian projector selects every eigenvalue in [lo, hi), including complete multiplicities. Its rank is the dimension of the selected subspace. | `stx.linalg.spectral_projector` adds rank selection, gap checks and first derivatives. Second derivatives remain. |
-| #7 | Real dense SPD refinement retains one Cholesky factor. Corrections use at least the requested residual precision and preserve the query output dtype. | General solver policy and precision reports |
-| #12 | `exp_action` returns unweighted exp(t A)b for each time in input order. Compatible requests share one priced Lanczos basis and projected eigensystem. Each time has its own status. A nonzero time requires a resolved invariant subspace. | General approximation bounds, φ-functions and non-Hermitian actions |
-| #19 | A triangle supplies signed incidence data with an exact zero boundary composition and adjoint actions. | Weighted complexes, Hodge projectors and proofs |
-
-Continue the independently scheduled work on higher derivatives (#4), precision
-and execution targets (#7), mapping (#10), numerical evidence (#31) and domain
-isolation (#41). The ordinary objective is forward.
 
 ## Running and protecting the checks
 
@@ -661,3 +661,60 @@ with the Python, Torch, docs and Lean jobs. Configure code owner review in
 the repository ruleset. Policy changes need independent review or explicit
 maintainer review in a solo-maintainer repository. CODEOWNERS records review
 ownership. GitHub branch protection is administered separately.
+
+## Historical notes
+
+These notes record decisions and migrations of earlier releases. The sections above
+state the contracts in force.
+
+### v0.3.3: approval of the extension contracts
+
+The maintainer approved the selection, persistence and transform contracts
+at `a2186a8` on 2026-12-12. See [#14](https://github.com/nkiyohara/structax/issues/14).
+
+### v0.3.3: scope of the five examples
+
+`structax.api.experimental.rules` adds the three experimental query and
+method examples. `log_pdet` has moved to the default library, and is public
+as `stx.linalg.log_pdet`. The chain family is independent. These examples exercise
+interfaces for the five open feature issues.
+
+| Example | Verified contract | Remaining scope |
+|---|---|---|
+| #5 | `log_pdet(B, rank=r)` describes B Bᴴ and is available as `stx.linalg.log_pdet` with default rules. One thin SVD serves the pseudoinverse and the support projector too. The fixed-rank variation allows repeated positive singular values. `Gaussian.from_low_rank` uses it for densities, conditioning and divergences on an affine support. | Second derivatives, and distances between laws on different supports |
+| #16 | The lazy Hermitian projector selects every eigenvalue in [lo, hi), including complete multiplicities. Its rank is the dimension of the selected subspace. | `stx.linalg.spectral_projector` adds rank selection, gap checks and first derivatives. Second derivatives remain. |
+| #7 | Real dense SPD refinement retains one Cholesky factor. Corrections use at least the requested residual precision and preserve the query output dtype. | General solver policy and precision reports |
+| #12 | `exp_action` returns unweighted exp(t A)b for each time in input order. Compatible requests share one priced Lanczos basis and projected eigensystem. Each time has its own status. A nonzero time requires a resolved invariant subspace. | General approximation bounds, φ-functions and non-Hermitian actions |
+| #19 | A triangle supplies signed incidence data with an exact zero boundary composition and adjoint actions. | Weighted complexes, Hodge projectors and proofs |
+
+Continue the independently scheduled work on higher derivatives (#4), precision
+and execution targets (#7), mapping (#10), numerical evidence (#31) and domain
+isolation (#41). The ordinary objective is forward.
+
+### v0.4.0: migration
+
+- Replace imports of the former internal registry and rule bundles with
+  `structax.api.default_rules`. Rebuild executable plans made against an older
+  implementation.
+- Write `Gaussian.from_low_rank(B, mean=mu, rank=r)`. The factor comes first and
+  the mean is a keyword. v0.4.0 took `(mean, factor)`. Both can be 2-D arrays of
+  matching height, so a second positional argument raises `TypeError` and is
+  never reinterpreted. `log_prob` of such a law is now the density on its
+  affine support, where it raised `ValueError` before.
+- Regenerate older saved plans from the original queries. Plan schema 3
+  records objective, source paths, effective slots and prices. Operators
+  keep schema 2. Sparse ordering uses the provider's qualified name.
+  Tensor networks must explicitly record their scalar storage.
+
+### v0.4.0: verification baseline and follow-up
+
+At the baseline each Woodbury pair passed its dedicated check
+for both outputs. The generic exporter emitted zero complete certificates for
+each pair and the selector did not support the query. The selector now supports
+both pairs under `require="exact"`.
+
+Track shared factorization contracts and block elimination in
+[#50](https://github.com/nkiyohara/structax/issues/50), Woodbury selection in
+[#51](https://github.com/nkiyohara/structax/issues/51), Kronecker pencils in
+[#52](https://github.com/nkiyohara/structax/issues/52) and mixed tensor plans in
+[#53](https://github.com/nkiyohara/structax/issues/53) after v0.4.0.

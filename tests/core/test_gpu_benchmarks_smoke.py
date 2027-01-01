@@ -63,7 +63,7 @@ def test_structured_plan(bench, case):
 def test_published_measurements(bench):
     root = Path(bench.__file__).resolve().parents[1]
     raw = root / "benchmarks/results/rtx3090.jsonl"
-    guide = (root / "docs/guide/frameworks-and-backends.md").read_text()
+    guide = (root / "docs/guide/benchmarks.md").read_text()
     pages = [(root / name).read_text() for name in ("README.md", "docs/index.md")]
     expected = set()
     for case, methods in bench.CASES.items():
@@ -121,6 +121,61 @@ def test_grad_accuracy_does_not_mask_nan(bench):
     assert np.isnan(summary["errors"][1])
 
 
+def _check_cpu_scaling(front_pages, guide, figure, record):
+    """The front pages, the guide and the figure state the times in `record`."""
+    from benchmarks.figure import scaling_figure
+
+    assert record["dtype"] == "float64" and record["rank"] == 50
+    assert record["repeat"] == {"structax": 5, "dense": 2}
+    assert re.fullmatch(r"[0-9a-f]{40}", record["commit"]) and record["commit"] in guide
+    assert f"JAX {record['jax_version']} and Python {record['python_version']}" in guide
+    assert f"one core of an {record['cpu_model'].removesuffix(' 24-Core Processor')}" in guide
+    structax, dense = record["seconds"]["structax"], record["seconds"]["dense"]
+    for page in front_pages:
+        prose = re.sub(r"[${}]", "", " ".join(page.split()))
+        assert f"took {structax['1000000']:.2g} s at n = 1,000,000" in prose
+        assert f"compared with {dense['16000']:.2g} s for dense JAX at n = 16,000" in prose
+    for n in {*structax, *dense}:
+        cells = [f"{1e3 * t[n]:,.1f}" if n in t else "not timed" for t in (structax, dense)]
+        assert f"| {int(n):,} | {cells[0]} | {cells[1]} |" in guide
+    assert figure == scaling_figure(record["seconds"])
+
+
+def _cpu_scaling_sources(bench):
+    root = Path(bench.__file__).resolve().parents[1]
+    front_pages = [(root / name).read_text() for name in ("README.md", "docs/index.md")]
+    guide = (root / "docs/guide/benchmarks.md").read_text()
+    figure = (root / "docs/figures/scaling.svg").read_text()
+    record = json.loads((root / "benchmarks/results/cpu_scaling.json").read_text())
+    return front_pages, guide, figure, record
+
+
+def test_cpu_scaling_measurements(bench):
+    _check_cpu_scaling(*_cpu_scaling_sources(bench))
+
+
+@pytest.mark.parametrize(("method", "n"), [("structax", "1000000"), ("dense", "16000")])
+def test_cpu_scaling_rejects_other_times(bench, method, n):
+    front_pages, guide, figure, record = _cpu_scaling_sources(bench)
+    record["seconds"][method][n] *= 1.5
+    with pytest.raises(AssertionError):
+        _check_cpu_scaling(front_pages, guide, figure, record)
+
+
+@pytest.mark.parametrize("stale", ["front page", "guide", "figure"])
+def test_cpu_scaling_rejects_a_stale_source(bench, stale):
+    front_pages, guide, figure, record = _cpu_scaling_sources(bench)
+    seconds = record["seconds"]["dense"]["16000"]
+    if stale == "front page":
+        front_pages[1] = front_pages[1].replace(f"with {seconds:.2g} s", "with 22 s")
+    elif stale == "guide":
+        guide = guide.replace(f"{1e3 * seconds:,.1f}", "22,000.0")
+    else:
+        figure = figure.replace(f"{seconds:.2g} s at n = 16,000", "22 s at n = 16,000")
+    with pytest.raises(AssertionError):
+        _check_cpu_scaling(front_pages, guide, figure, record)
+
+
 def test_process_summary(bench):
     runs = [
         dict(warm_ms=warm, first_ms=cold, peak_mib=peak, errors=[error, 0])
@@ -169,7 +224,7 @@ def test_headline_timings_and_labels(bench):
         for key in ("warm_ms", "first_ms"):
             assert row[key] == sorted(sample[key] for sample in row["samples"])[2]
         times[row["case"], row["mode"], row["index"], row["verify_residuals"]] = row["warm_ms"]
-    guide = (root / "docs/guide/frameworks-and-backends.md").read_text()
+    guide = (root / "docs/guide/benchmarks.md").read_text()
     section = guide.split("#### Warm timing summary\n")[1].split("\n### ")[0]
     assert (
         "Structax default / Structax with residual verification off / hand-written baseline"
@@ -278,7 +333,7 @@ def _check_front_page_performance(section, times, firsts, errors, bench):
         rf"(?<!\d){re.escape(f'{short_firsts[0]:.1f}–{short_firsts[-1]:.1f} s')}", prose
     )
     assert re.search(rf"(?<!\d){re.escape(f'{filter_first:.1f} s')}", prose)
-    assert re.search(r"(?<!\d)1\.4 s\b", prose) and re.search(r"(?<!\d)22 s\b", prose)
+    assert re.search(r"(?<!\d)1\.1 s\b", prose) and re.search(r"(?<!\d)35 s\b", prose)
 
 
 def _legacy_v05_front_page_fixture(bench):
@@ -315,7 +370,7 @@ def _legacy_v05_front_page_fixture(bench):
         for c, m in bench.CASES.items()
     }
     section = (
-        "On one CPU core, 1.4 s vs 22 s.\n\n"
+        "On one CPU core, 1.1 s vs 35 s.\n\n"
         "| Workload | Structax default (ms) | Same method by hand (ms) "
         "| General alternative (ms) | JAX LOC |\n"
         "|---|---:|---:|---:|---:|\n"

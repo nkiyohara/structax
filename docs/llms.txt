@@ -167,6 +167,7 @@ decorated function has the same `.plan(...)` method. Custom rules are passed wit
 - [State space and control](https://nkiyohara.github.io/structax/dev/guide/state-space-and-control/): filtering, smoothing, Riccati equations
 - [Curvature](https://nkiyohara.github.io/structax/dev/guide/curvature/): K-FAC, Gauss-Newton and Fisher operators
 - [Frameworks and backends](https://nkiyohara.github.io/structax/dev/guide/frameworks-and-backends/): PyTorch, Flax, Equinox, SciPy, Lineax
+- [Benchmarks](https://nkiyohara.github.io/structax/dev/guide/benchmarks/): CPU scaling and RTX 3090 timings
 - [Migrating to v0.7.0](https://nkiyohara.github.io/structax/dev/guide/migration/): required changes, new features and the v0.6.0 renames
 - [Contracts](https://nkiyohara.github.io/structax/dev/concepts/contracts/): what a plan and a status guarantee
 
