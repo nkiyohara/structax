@@ -131,12 +131,16 @@ def test_pin_during_reset_pruning_keeps_its_slot_reclaimable(slots):
 
 
 class _Fragile:
-    """A value whose hash raises on demand."""
+    """A value whose hash raises on demand, or on its `fails_on`-th call."""
 
-    broken = False
+    def __init__(self, fails_on=None):
+        self.broken = False
+        self.fails_on = fails_on
+        self.hashes = 0
 
     def __hash__(self):
-        if self.broken:
+        self.hashes += 1
+        if self.broken or self.hashes == self.fails_on:
             raise RuntimeError("unavailable hash")
         return 17
 
@@ -159,8 +163,22 @@ def test_raising_hash_during_pruning_does_not_leak_other_values(slots):
 
 
 def test_failed_allocation_publishes_no_slot(slots):
-    """The store into the equality table compares keys again and may raise."""
+    """The store into the equality table hashes the key a third time and may raise."""
+    value = _Fragile(fails_on=3)
+    alive = weakref.ref(value)
+    with pytest.raises(RuntimeError, match="unavailable hash"):
+        slots._pin_opaque_raw(value)
+    assert not any(held is value for held in vars(slots._opaque_box).values())
+    name = slots._pin_opaque_raw(value)
+    assert getattr(slots._opaque_box, name) is value
+    assert slots._pin_opaque_raw(value) == name
+    del value
+    torch._dynamo.reset()
+    slots._pin_opaque_raw(stx.Limits(max_dense_entries=33))
+    gc.collect()
+    assert alive() is None
 
+    # Comparing with an unequal key of the same hash can raise during the store too.
     def fail(compared):
         if compared == 2:
             raise RuntimeError("unavailable comparison")
@@ -207,6 +225,31 @@ class _Resetting:
         self.notice("compare")
         other.notice("compare")
         return self.label == other.label
+
+
+def test_reset_while_a_value_is_hashed_keeps_its_slot_reclaimable(slots):
+    """A nested pin can prune between an outer pin's lookup and its store."""
+
+    class _Resetting:
+        hashes = 0
+
+        def __hash__(self):
+            self.hashes += 1
+            if self.hashes == 3:
+                torch._dynamo.reset()
+                slots._pin_opaque_raw(stx.Limits(max_dense_entries=34))
+            return 19
+
+    value = _Resetting()
+    alive = weakref.ref(value)
+    name = slots._pin_opaque_raw(value)
+    assert getattr(slots._opaque_box, name) is value
+    assert slots._pin_opaque_raw(value) == name
+    del value
+    torch._dynamo.reset()
+    slots._pin_opaque_raw(stx.Limits(max_dense_entries=35))
+    gc.collect()
+    assert alive() is None
 
 
 @pytest.mark.parametrize(
