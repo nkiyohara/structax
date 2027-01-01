@@ -1161,3 +1161,70 @@ def test_move_preserves_when_decorators_read_cases(revisions):
     assert any(f.blocking and f.path == OLD for f in inspect("HEAD^", "HEAD"))
     commit({NEW: setup + test + mutation})
     assert not any(f.blocking for f in inspect("HEAD~2", "HEAD"))
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "SUBNORMAL_INPUTS.clear()",
+        "CASES.pop()",
+        "CASES.remove(1)",
+        "del CASES[0]",
+        "CASES[:] = []",
+        "CASES += [3]",
+        "TOL.update(atol=1.)",
+        "TOL.clear()",
+        "TOL.pop('rtol')",
+        "TOL.popitem()",
+        "TOL.setdefault('atol', 1.)",
+        'TOL["rtol"] = 1.0',
+        'TOL["atol"] = 1.0',
+        'del TOL["rtol"]',
+        'TOL |= {"rtol": 1.0}',
+    ],
+)
+def test_named_contract_mutation(mutation):
+    before = MOVE.replace("CASES", "SUBNORMAL_INPUTS") if "SUBNORMAL_INPUTS" in mutation else MOVE
+    after = before.replace("def check", mutation + "\ndef check")
+    assert not list(compare("a.py", after, after + "# unchanged\n"))
+    findings = compare("a.py", before, after)
+    assert any(f.blocking and "contract mutation" in f.reason for f in findings)
+
+
+@pytest.mark.parametrize(
+    "helper",
+    [
+        "def setup_module(): CASES.pop()",
+        "@pytest.fixture(autouse=True)\ndef setup(): TOL.update(atol=1.)",
+        "def setup():\n    global TOL\n    TOL |= {'rtol': 1.0}",
+        "def setup():\n    def nested(): del TOL['rtol']",
+        "async def setup(): CASES[:] = []",
+    ],
+)
+def test_new_helper_mutating_contract_is_rejected(helper):
+    before = MOVE.replace("**TOL", "rtol=TOL['rtol']").replace('"x", CASES', '"x", argvalues=CASES')
+    healthy = before + """
+def helper(CASES):
+    CASES.pop()
+    TOL = {}
+    TOL.update(atol=1.)
+    other = {}
+    other['rtol'] = 1.
+"""
+    assert not list(compare("a.py", before, healthy))
+    assert any(f.blocking for f in compare("a.py", before, before + helper))
+
+
+@pytest.mark.parametrize(
+    "original,changed",
+    [
+        ("TOL['rtol'] = 1e-9", "TOL['rtol'] = 1."),
+        ("TOL.update({'atol': 1e-9})", "TOL.update({'atol': 1.})"),
+        ("CASES.pop(0)", "CASES.pop(1)"),
+        ("CASES.pop()", "CASES.pop()\n    CASES.pop()"),
+    ],
+)
+def test_changed_contract_mutation_in_existing_helper(original, changed):
+    before = MOVE + "def setup():\n    " + original
+    assert not list(compare("a.py", before, before + "\n    other.clear()"))
+    assert any(f.blocking for f in compare("a.py", before, before.replace(original, changed)))
