@@ -177,8 +177,8 @@ def run(
         for slot, array in values.items():
             if isinstance(array, (np.ndarray, np.generic)):
                 values[slot] = backend.bind_host_input(array, slot.dtype)
-        steps = _bound_steps(schedule, backend)
-        _execute(schedule.body, values, backend, schedule.releases, observe, steps)
+        bound = _bound_steps(schedule, backend)
+        _execute(schedule.body, values, backend, schedule.releases, observe, bound)
         return values
 
     independent = program.independent
@@ -222,15 +222,24 @@ class _Step:
 
 @dataclass(frozen=True, slots=True, eq=False)
 class _BoundSteps:
-    """The steps of one program or region for the binding and table they came from.
+    """The steps that one program or region has resolved so far, in instruction order.
 
     The schedule owns its latest instance, so the steps live no longer than the
-    program and a change of library replaces them.
+    program and a change of backend or library replaces them.
     """
 
+    backend: Backend
     table: KernelTable
     active: Any
-    steps: tuple[_Step | None, ...]
+    steps: list[_Step | None]
+
+    def matches(self, backend: Backend) -> bool:
+        """Whether resolving a kernel now would read the same backend, table and library."""
+        return (
+            self.backend is backend
+            and self.table is backend.kernels
+            and self.active is current_binding()
+        )
 
     def __deepcopy__(self, memo):
         return None
@@ -239,8 +248,8 @@ class _BoundSteps:
         return type(None), ()
 
 
-def _bound_steps(schedule: Program | Region, backend: Backend) -> tuple[_Step | None, ...] | None:
-    """Resolve a schedule's kernels once per active library binding and native table.
+def _bound_steps(schedule: Program | Region, backend: Backend) -> _BoundSteps | None:
+    """The cached steps of a schedule for this backend and the active library binding.
 
     A plain kernel name resolves through the active binding, so the program and the
     backend alone do not identify a step. Graph capture resolves each instruction as
@@ -249,26 +258,24 @@ def _bound_steps(schedule: Program | Region, backend: Backend) -> tuple[_Step | 
     table = backend.kernels
     if not isinstance(table, KernelTable) or backend.is_compiling() or capturing_graph():
         return None
-    active = current_binding()
     bound = schedule.__dict__.get("_bound")
-    if bound is None or bound.table is not table or bound.active is not active:
-        steps = tuple(_bind_step(ins, backend, active) for ins in schedule.body)
-        bound = _BoundSteps(table, active, steps)
+    if bound is None or not bound.matches(backend):
+        bound = _BoundSteps(backend, table, current_binding(), [None] * len(schedule.body))
         object.__setattr__(schedule, "_bound", bound)
-    return bound.steps
+    return bound
 
 
-def _bind_step(ins: Instruction, backend: Backend, active) -> _Step | None:
+def _step(ins: Instruction, kernel: Callable, options: dict[str, Any], active) -> _Step | None:
+    """Keep a resolved kernel, unless only binding its library again can validate it."""
     op = ins.op
     binding = getattr(op, "binding", None) or active
     if binding is None and isinstance(op, KernelRef) and op.library is not None:
-        # Binding this library checks all of its captures, so bind it on every call.
         return None
     regions = any(isinstance(v, Region) for v in ins.inputs)
-    return _Step(routine(backend, op), dict(ins.static), binding, str(op), regions)
+    return _Step(kernel, options, binding, str(op), regions)
 
 
-def _execute(body, values, backend, releases, observe=None, steps=None):
+def _execute(body, values, backend, releases, observe=None, bound=None):
     def function(region):
         captures = {v: values[v] for v in region.captures}
         if backend.is_compiling():
@@ -278,8 +285,8 @@ def _execute(body, values, backend, releases, observe=None, steps=None):
 
         def call(*args):
             local = {**captures, **dict(zip(region.params, args, strict=True))}
-            steps = _bound_steps(region, backend)
-            _execute(region.body, local, backend, region.releases, None, steps)
+            bound = _bound_steps(region, backend)
+            _execute(region.body, local, backend, region.releases, None, bound)
             values = tuple(local[v] for v in region.results)
             return (values[0] if len(values) == 1 else values), local[region.status]
 
@@ -296,9 +303,13 @@ def _execute(body, values, backend, releases, observe=None, steps=None):
         return call
 
     for i, (ins, release) in enumerate(zip(body, releases, strict=True)):
-        step = None if steps is None else steps[i]
+        # An observer or a kernel can replace the table or the library between instructions.
+        current = bound is not None and bound.matches(backend)
+        step = bound.steps[i] if current else None
         if step is None:
             kernel, options, regions = routine(backend, ins.op), dict(ins.static), True
+            if current:
+                bound.steps[i] = _step(ins, kernel, options, bound.active)
         else:
             # A cached kernel runs only while its binding and captures are current.
             if step.binding is not None:

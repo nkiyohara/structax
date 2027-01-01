@@ -1,7 +1,9 @@
 """Cached instruction kernels follow the active library and end with their program."""
 
+import copy
 import gc
 import weakref
+from contextlib import ExitStack
 from dataclasses import replace
 
 import numpy as np
@@ -10,8 +12,10 @@ import pytest
 import structax as stx
 from structax import kernels as k
 from structax.backends import by_name
+from structax.backends.table import KernelTable
 from structax.ir import Instruction, Output, Program, Value, run, runtime
 from structax.kernels.cost import Work
+from structax.kernels.library import current_binding
 
 
 def library(scale, name="gain"):
@@ -161,3 +165,86 @@ def test_cached_steps_are_bounded_and_released_with_the_program(numpy_backend):
     del target
     assert bound_steps() == before
     assert alive() is None
+
+
+@pytest.mark.parametrize("resolved", [False, True])
+@pytest.mark.parametrize("warm", [False, True])
+def test_copied_backend_is_rejected_by_a_binding(numpy_backend, resolved, warm):
+    """A shallow copy shares the kernel table, but the binding belongs to the original."""
+    binding = with_constant(library(2.0)[0], numpy_backend)
+    target = program(binding.resolve("gain") if resolved else "gain")
+    twin = copy.copy(numpy_backend)
+    assert twin.kernels is numpy_backend.kernels
+    with binding.use():
+        if warm:
+            np.testing.assert_equal(value(target, numpy_backend), [2, 2])
+        with pytest.raises(stx.Unsupported, match="another backend"):
+            value(target, twin)
+        np.testing.assert_equal(value(target, numpy_backend), [2, 2])
+
+
+@pytest.mark.parametrize("warm", [False, True])
+def test_table_replaced_by_an_observer_applies_to_the_next_instruction(
+    numpy_backend, monkeypatch, warm
+):
+    target = program("neg", "neg")
+    if warm:
+        np.testing.assert_equal(value(target, numpy_backend), [1, 1])
+    table = numpy_backend.kernels
+    replacement = KernelTable(numpy_backend, {**table, "neg": lambda x: 7 * x})
+
+    def swap(ins, result):
+        monkeypatch.setattr(numpy_backend, "kernels", replacement)
+
+    (result,) = run(target, (np.ones(2),), numpy_backend, observe=swap)
+    np.testing.assert_equal(result.value, [-7, -7])
+    monkeypatch.setattr(numpy_backend, "kernels", table)
+    np.testing.assert_equal(value(target, numpy_backend), [1, 1])
+
+
+def test_table_replaced_by_a_kernel_applies_to_the_next_instruction(numpy_backend, monkeypatch):
+    target = program("neg", "abs", "neg")
+    native = numpy_backend.kernels
+    replacement = KernelTable(numpy_backend, {**native, "neg": lambda x: 7 * x})
+    swapping = []
+
+    def absolute(x):
+        if swapping:
+            monkeypatch.setattr(numpy_backend, "kernels", replacement)
+        return abs(x)
+
+    table = KernelTable(numpy_backend, {**native, "abs": absolute})
+    monkeypatch.setattr(numpy_backend, "kernels", table)
+    np.testing.assert_equal(value(target, numpy_backend), [-1, -1])
+    swapping.append(True)
+    np.testing.assert_equal(value(target, numpy_backend), [7, 7])
+
+
+@pytest.mark.parametrize("warm", [False, True])
+def test_library_activated_by_an_observer_applies_to_the_next_instruction(numpy_backend, warm):
+    """A later instruction is resolved only when it is reached, as its library may change."""
+    target = program("gain", "gain")
+    double, triple = (with_constant(library(s)[0], numpy_backend) for s in (2.0, 3.0))
+    if warm:
+        with double.use():
+            np.testing.assert_equal(value(target, numpy_backend), [4, 4])
+    with double.use(), ExitStack() as stack:
+
+        def switch(ins, result):
+            if current_binding() is double:
+                stack.enter_context(triple.use())
+
+        (result,) = run(target, (np.ones(2),), numpy_backend, observe=switch)
+    np.testing.assert_equal(result.value, [6, 6])
+
+
+def test_unresolved_instruction_fails_when_it_is_reached(numpy_backend):
+    seen = []
+    with pytest.raises(stx.Unsupported, match="no bound kernel"):
+        run(
+            program("neg", "gain"),
+            (np.ones(2),),
+            numpy_backend,
+            observe=lambda ins, result: seen.append(str(ins.op)),
+        )
+    assert seen == ["neg"]

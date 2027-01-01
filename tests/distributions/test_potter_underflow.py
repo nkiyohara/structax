@@ -201,3 +201,32 @@ def test_sparse_rows_keep_their_derivatives(autodiff_backend, dtype):
         for e in np.eye(3)
     ]
     assert_close(slope[0], expected, rtol=2e-5, atol=2e-6)
+
+
+@pytest.mark.parametrize("channels", [None, 2])
+@pytest.mark.parametrize("row", [[0.0, 0.0], [0.0, 1e-3]])
+def test_risk_bound_does_not_overflow(dtype, channels, row):
+    """A huge weighted innovation is an ordinary update to callers that trap overflow."""
+    # The nonzero row is a control with ordinary data.
+    huge = (1e38 if dtype == np.float32 else 5e307) if not any(row) else 1e3
+    y = np.full((1,) if channels is None else (1, channels), huge, dtype=dtype)
+    with stx.use_backend("numpy"), np.errstate(over="raise", invalid="raise", divide="raise"):
+        state = (
+            Gaussian.from_covariance(
+                stx.dense(np.eye(2, dtype=dtype)), mean=np.zeros((2, *y.shape[1:]), dtype=dtype)
+            )
+            .online()
+            .condition(
+                stx.dense(np.array([row], dtype=dtype)),
+                y,
+                noise_precision=np.array([huge], dtype=dtype),
+            )
+        )
+        assert state.status == stx.Status.OK
+        mean, variance = state.mean(), state.variance()
+    gain = huge * row[1] / (1 + huge * row[1] ** 2)
+    expected = np.broadcast_to(
+        np.array([0, gain * huge])[(...,) + (None,) * (y.ndim - 1)], mean.shape
+    )
+    assert_close(mean, expected, rtol=1e-5, atol=0)
+    assert_close(variance, [1, 1 / (1 + huge * row[1] ** 2)], rtol=1e-5, atol=0)

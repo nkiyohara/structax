@@ -261,13 +261,15 @@ def _potter_underflow_risk(update: _RowUpdate, step: Any) -> Any:
     n products, each below `tiny`. `_potter_underflow_ok` rejects a loss only when
     it moves some mean by eps times the largest entry in that row of the root.
     A lost entry of u moves row i by at most n² step max|S[i]|. A lost entry of the
-    column moves it by at most n step. The factor of 2 covers rounding.
+    column moves it by at most n step. The factor of 2 covers rounding. A huge or
+    NaN step is capped first, so scaling it cannot overflow. The cap is still a risk.
     """
     ops = update.xp.kernels
     all_fn, max_fn = ops["all"], ops["max"]
     eps, tiny = float(update.info.eps), float(update.info.tiny)
     n = update.u_mag.shape[0]
-    # Negated comparisons count a nonfinite bound as a risk.
+    cap = float(update.info.max) / (4.0 * n * n)
+    step = ops["where"](step < cap, step, cap)
     u_risk = ~all_fn(update.u_mag >= tiny) & ~all_fn(2.0 * n * n * step < eps)
     peak = step if step.ndim == 0 else max_fn(step)
     lost = 2.0 * n * peak
