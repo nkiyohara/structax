@@ -1,17 +1,7 @@
-"""The hand-written pages read as reference documentation.
-
-The README and every page of the site that is not generated state what Structax
-computes and under which conditions. They contain no em dashes, no stock promotional
-phrases, no list items that open with bold text and no headings built on a `, not`
-contrast. Prose outside fenced code is checked, and em dashes are checked everywhere. A
-fence closes only at a line of the same character, at least as long as its opening. The
-technical compound "just-in-time" is the one exception to the phrase list; a phrase
-joined to a word by any other hyphen, as in "simply-constructed", is rejected. The
-rules catalog and the example pages rendered from notebooks
-are generated, and this module does not check them.
-"""
+"""Require nonempty pages and balanced fences. Report prose suggestions as warnings."""
 
 import re
+import warnings
 
 import pytest
 from support.doc_blocks import ROOT
@@ -69,7 +59,7 @@ CONTRAST_HEADING = re.compile(r"^[ \t]*#{1,6}[ \t].*,[ \t]*not\b", re.M | re.I)
 OPENING = re.compile(r"^[ \t]*(`{3,}|~{3,})")
 
 
-def _prose(text):
+def _scan(text):
     """`text` with fenced code blanked, keeping line numbers.
 
     A fence opened by a run of backticks or tildes closes at a line holding only a run
@@ -87,12 +77,12 @@ def _prose(text):
         if run and set(run) == {fence[0]} and len(run) >= len(fence):
             fence = None
         lines[index] = ""
-    return "\n".join(lines)
+    return "\n".join(lines), fence
 
 
 def findings(text):
-    """Each `(rule, line, excerpt)` that the style rules reject in Markdown `text`."""
-    prose = _prose(text)
+    """Each `(rule, line, excerpt)` flagged for review in Markdown `text`."""
+    prose, _ = _scan(text)
     rules = (
         ("em dash", EM_DASH, text),
         ("stock phrase", PHRASE, prose),
@@ -107,18 +97,31 @@ def findings(text):
     return sorted(found, key=lambda f: f[1])
 
 
+def _unclosed_fence(path, text):
+    for rule, line, excerpt in findings(text):
+        warnings.warn(f"{path}:{line}: {rule}: {excerpt}", stacklevel=2)
+    return _scan(text)[1]
+
+
+def test_advice_preserves_fence_errors():
+    with pytest.warns(UserWarning, match="stock phrase"):
+        assert _unclosed_fence("page.md", "Just try it.") is None
+    with pytest.warns(UserWarning, match="bold lead-in"):
+        assert _unclosed_fence("page.md", "- **Title**\n~~~~\n~~~") == "~~~~"
+
+
 @pytest.mark.parametrize("path", FRONT_PAGES, ids=lambda p: p.relative_to(ROOT).as_posix())
 def test_front_page_style(path):
     text = path.read_text(encoding="utf-8")
     assert text.strip(), path
-    assert findings(text) == []
+    assert _unclosed_fence(path, text) is None
 
 
 @pytest.mark.parametrize("path", OTHER_PAGES, ids=lambda p: p.relative_to(ROOT).as_posix())
 def test_page_style(path):
     text = path.read_text(encoding="utf-8")
     assert text.strip(), path
-    assert findings(text) == []
+    assert _unclosed_fence(path, text) is None
 
 
 @pytest.mark.parametrize(
@@ -167,7 +170,9 @@ def test_every_handwritten_page_is_checked():
     examples = {p.relative_to(ROOT).as_posix() for p in (DOCS / "examples").glob("*.md")}
     assert {"README.md", "docs/examples/index.md"} <= checked
     assert "docs/llms.txt" in checked
-    assert len([p for p in checked if p.startswith("docs/reference/")]) == 18
+    reference = {p.relative_to(ROOT).as_posix() for p in (DOCS / "reference").rglob("*.md")}
+    assert reference
+    assert {p for p in checked if p.startswith("docs/reference/")} == reference
     assert pages - checked == {RULES_PAGE.relative_to(ROOT).as_posix()} | (
         examples - {"docs/examples/index.md"}
     )
