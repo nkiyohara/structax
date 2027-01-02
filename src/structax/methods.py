@@ -923,9 +923,28 @@ class ArnoldiFunction(_Iteration):
     method=stx.methods.ArnoldiFunction())``; `stx.methods.LanczosFunction` is the Hermitian
     counterpart.
 
-    Derivatives hold each basis Q fixed and differentiate Q f(Qᴴ A Q) Qᴴ b. This
-    gives the full Fréchet derivative for a complete basis. At partial dimension
-    the derivative describes the projected model, including at breakdown.
+    Derivatives hold each basis Q fixed and differentiate Q f(Qᴴ A Q) Qᴴ b. In exact
+    arithmetic this is the full Fréchet derivative for a complete basis. At partial
+    dimension it is the derivative of the projected model, including at breakdown.
+
+    In floating point the accuracy of this derivative depends on the spectrum and
+    conditioning of Qᴴ A Q. It can be lost as `num_steps` grows, for complete and
+    partial bases alike, and earlier in single precision or for nonnormal operators.
+    Except in `exp_action` and `stx.linalg.phi_actions`, whose derivatives go through
+    the matrix exponential, each derivative comes from Newton interpolation at the
+    eigenvalues of Qᴴ A Q and is checked per right-hand side. A second evaluation
+    perturbs the eigenvalues by ε‖Qᴴ A Q‖ and every divided difference by its possible
+    rounding and underflow. The derivative is NaN if the change, together with the
+    cancellation in the sum, exceeds √ε relative to the derivative itself. An error
+    below ε min|f′| ‖E‖ ‖b‖ for a direction E is also accepted, since rounding E alone
+    has that effect. If f and f′ are both below the smallest normal number at an
+    eigenvalue, an error up to that number divided by ε is accepted as well. A
+    derivative near or below these levels can therefore be finite without relative
+    accuracy. The check estimates the conditioning from one perturbation and is not an
+    error bound. It can reject an accurate derivative. It leaves the value and its
+    `Status` unchanged, so `Status.OK` alone does not promise a finite derivative. If
+    the derivative is NaN, take fewer steps or use double precision, or for the
+    exponential use `exp_action`.
 
     Args:
         num_steps: The largest number of basis vectors per right-hand side.

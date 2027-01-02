@@ -9,6 +9,7 @@ import numpy as np
 from ... import checks, kernels
 from ...backends import working_dtype
 from ...calculus.derivatives import operator_variation
+from ...calculus.differentials import times_power
 from ...ir import ask, guard, hold, measure, require
 from ...kernels.linalg import semisep_matrix_exponential as matrix_exponential
 from ...methods import Arnoldi, ArnoldiFunction, TaylorExp, iteration_tolerance
@@ -454,9 +455,233 @@ def apply_function_arnoldi(a: AppliedFunction, vector: Array, method: ArnoldiFun
     )
 
 
-def _projected(query, varied, vector, held, *, adjoint=False):
+def _leja_order(nodes, labels):
+    """Order clusters greedily by distance from the nodes already placed.
+
+    Newton interpolation in an arbitrary order loses all accuracy on a few
+    dozen nodes. Leja ordering keeps the basis and its divided differences
+    balanced. Clusters stay contiguous, and padding (label m) comes last.
+    """
+    m = int(nodes.shape[0])
+    active = labels < m
+    count = kernels.maximum(kernels.sum(kernels.where(active, 1, 0)), 1)
+    score = kernels.abs(nodes - kernels.sum(kernels.where(active, nodes, 0)) / count)
+    spread = score * 0
+    rank = kernels.where(active, m, m + 1)
+    for k in range(m):
+        waiting = kernels.eq(rank, m)
+        pick = kernels.argsort(kernels.where(waiting, -score, float("inf")))[:1]
+        chosen = waiting & kernels.eq(labels, kernels.gather(labels, pick))
+        rank = kernels.where(chosen, k, rank)
+        gap = kernels.abs(nodes - kernels.gather(nodes, pick))
+        # Every root of the chosen cluster multiplies the Newton product.
+        repeated = kernels.sum(kernels.where(chosen, 1, 0))
+        spread += repeated * kernels.log(kernels.where(gap > 0, gap, 1))
+        score = spread
+    return kernels.argsort(rank)
+
+
+def _interpolants(a, held, i):
+    """Newton data at the held nodes, and the same data with every rounding error changed.
+
+    Computed eigenvalues are exact only for a perturbation of H of size ε‖H‖.
+    The second interpolant moves the nodes by that much, evaluates f there, and
+    perturbs each divided difference. An ill-conditioned spectrum, a small gap
+    or an underflow turns these changes into a large change of the derivative.
+    No new Schur form is needed, so this also runs inside function transforms.
+    """
+    names = ("nodes", "mapped", "labels", "present")
+    nodes, mapped, labels, present = (held[f"{name}_{i}"] for name in names)
+    # Ignore artificial roots in the Newton polynomial. In particular,
+    # they never increase the order of Taylor data needed from a callback.
+    active = kernels.where(present, labels, int(nodes.shape[0]))
+    order = _leja_order(nodes, active)
+    # Roots of one cluster move together, and different clusters unevenly.
+    rounding = float(np.finfo(nodes.dtype).eps) * _length(held[f"core_{i}"])
+    shifts = rounding * kernels.cos(kernels.astype(labels, dtype=rounding.dtype))
+    moved, image, allowed, _ = _map_nodes(a, nodes + shifts, schur=True)
+    # A root within rounding of the domain boundary has no reliable derivative.
+    image = kernels.where(allowed | ~present, image, float("nan"))
+    first, second = (
+        tuple(kernels.gather(x, order) for x in data)
+        for data in ((nodes, mapped, active), (moved, image, active))
+    )
+    dtype = working_dtype(nodes.dtype, "complex")
+    return tuple(
+        (points, [kernels.astype(w, dtype=dtype) for w in weights])
+        for points, weights in (hermite(a, *first), hermite(a, *second, perturbed=True))
+    )
+
+
+def _frechet(h, newton, size, change, rhs):
+    """Apply L(H, E) to rhs, and sum the sizes of the terms added for it.
+
+    The Newton basis ωⱼ on [[H, E], [0, H]] has an upper block Dⱼ, and
+    L(H, E) is Σ cⱼ Dⱼ.
+    """
+    nodes, weights = newton
+    product = rhs * (weights[0] * 0 + 1)
+    variation = product * 0
+    result, total = variation, kernels.abs(weights[0]) * 0
+    for j in range(1, len(weights)):
+        active = size * 2 > j
+        node = nodes[j - 1]
+        variation = h @ variation - node * variation + change @ product
+        variation = kernels.where(active, variation, 0)
+        product = kernels.where(active, h @ product - node * product, 0)
+        term = kernels.where(active, weights[j], 0) * variation
+        result += term
+        total += _length(term)
+    return result, total
+
+
+def _power_of_two(x):
+    """The p for which the largest component of x / 2ᵖ lies in [1/2, 1)."""
+    peak = kernels.max(kernels.component_abs(x))
+    usable = kernels.isfinite(peak) & (peak > 0)
+    return kernels.frexp(kernels.where(usable, peak, 1))[1]
+
+
+def _unit_scaled(x):
+    power = _power_of_two(x)
+    return times_power(x, -power), power
+
+
+def _lifted(first, second, size):
+    """Scale the coefficients of both interpolants by 2⁻ᵖ if all are small, and return p.
+
+    A change near the underflow threshold would otherwise vanish again as soon
+    as it multiplies a matrix below order one. Large coefficients stay as they
+    are, since scaling them down could lose the small ones.
+    """
+    count = len(first)
+    weights = kernels.stack((kernels.stack(tuple(first)), kernels.stack(tuple(second))))
+    weights = kernels.where(kernels.arange(n=count) < 2 * size, weights, 0)
+    power = -kernels.maximum(-_power_of_two(weights), 0)
+    weights = times_power(weights, -power)
+    first, second = ([row[j] for j in range(count)] for row in (weights[0], weights[1]))
+    return first, second, power
+
+
+def _checked_frechet(a, held, i, change, rhs, power, *, adjoint=False):
+    """Return 2ᵖ L(H, E) rhs for p = power, or zero and a failed flag if it is not reliable.
+
+    E and rhs must be scaled to order one, so that their product can neither
+    underflow nor overflow before it meets f. Everything is compared before the
+    powers of two are restored.
+
+    The response to perturbed interpolation data and the cancellation in the
+    sum may not exceed √ε of the output. Rounding the direction alone already
+    changes the output by about ε min|f′| ‖E‖ ‖rhs‖, so an error below that level
+    is accepted. At a node where f and f′ are both below tiny, the smallest normal
+    number, so is an error below tiny / ε of the output. Nothing here scales with
+    the largest slope: a remote eigenvalue cannot hide an error in the rest of
+    the spectrum.
+    """
+    h, size = held[f"core_{i}"], held[f"size_{i}"]
+    nodes, present = held[f"nodes_{i}"], held[f"present_{i}"]
+    (points, first), (moved, second) = _interpolants(a, held, i)
+    first, second, lift = _lifted(first, second, size)
+    if adjoint:
+        h = h.conj().T
+        points, moved = kernels.conj(points), kernels.conj(moved)
+        first, second = ([kernels.conj(w) for w in weights] for weights in (first, second))
+    result, total = _frechet(h, (points, first), size, change, rhs)
+    other, _ = _frechet(h, (moved, second), size, change, rhs)
+    info = np.finfo(h.dtype)
+    eps, tiny = float(info.eps), float(info.tiny)
+    small = tiny / eps**0.5
+    slopes = kernels.abs(a.function.slope(nodes))
+    # A slope alone can also vanish at a stationary point or by cancellation.
+    vanishing = present & (slopes < tiny) & (kernels.abs(held[f"mapped_{i}"]) < tiny)
+    slopes = kernels.where(present & kernels.isfinite(slopes), slopes, float("inf"))
+    slope = -kernels.max(-slopes)
+    # With inputs of moderate size, this error stays below tiny / ε after scaling.
+    underflow = ~kernels.all(~vanishing) & (power <= info.nmant // 2)
+    floor = eps * times_power(kernels.where(kernels.isfinite(slope), slope, 0), -lift)
+    small = times_power(kernels.constant(value=small, dtype=info.dtype), -lift)
+    floor += kernels.where(underflow, small, 0)
+    # The adjoint direction already includes the right-hand side.
+    weight = _length(change) * (1 if adjoint else _length(rhs))
+    error = _length(result - other) + eps * total
+    passed = kernels.isfinite(error) & (error <= eps**0.5 * _length(result) + floor * weight)
+    result = times_power(result, power + lift)
+    finite = kernels.all(kernels.isfinite(result))
+    # A zero direction has a zero derivative however the interpolation behaves.
+    # The factors are scaled, so their product vanishes only if one of them does.
+    passed = (passed & finite) | kernels.eq(weight, 0)
+    # Keep a rejected column out of the sums shared with the healthy ones.
+    usable = passed & finite
+    return kernels.where(usable, result, 0), passed
+
+
+def _accepted(value, passed, vector):
+    each = vector.ndim == 2
+    status = kernels.stack(tuple(passed)) if each else passed[0]
+    return guard(value, require(status, per_column=each))
+
+
+def _generic_tangent(query, d, held):
+    """Differentiate the held compression, checking each column independently."""
+    a = query.operator
+    fixed, changes = _columns(query.vector), d(lambda q: _columns(q.vector))
+    output, passed = [], []
+    for i in range(int(fixed.shape[1])):
+        q = held[f"basis_{i}"]
+        change = d(lambda x, q=q: q.conj().T @ operator_variation(a.operand, x.operator.operand, q))
+        change, power = _unit_scaled(change)
+        rhs, shift = _unit_scaled(q.conj().T @ fixed[:, i])
+        result, valid = _checked_frechet(a, held, i, change, rhs, power + shift)
+        result += held[f"function_{i}"] @ (q.conj().T @ changes[:, i])
+        output.append((q @ result)[:, None])
+        passed.append(valid)
+    each = query.vector.ndim == 2
+    result = kernels.concatenate(tuple(output), axis=1) if each else output[0][:, 0]
+    return _accepted(as_original(result, working_precision(a, query.vector)), passed, query.vector)
+
+
+def _generic_gradient(query, cotangent, held):
+    """Form the checked gradient on each compression, then pair it with Qᴴ dA Q."""
+    a = query.operator
+    fixed, bars = _columns(query.vector), _columns(cotangent)
+    gradients, passed = [], []
+    for i in range(int(fixed.shape[1])):
+        q = held[f"basis_{i}"]
+        rhs, power = _unit_scaled(q.conj().T @ fixed[:, i])
+        bar, shift = _unit_scaled(q.conj().T @ bars[:, i])
+        # Re⟨bar, L(H, E) rhs⟩ = Re⟨L(Hᴴ, bar rhsᴴ), E⟩ for every E.
+        seed = bar[:, None] * rhs.conj()[None, :]
+        identity = kernels.eye(n=int(rhs.shape[0]), dtype=seed.dtype)
+        gradient, valid = _checked_frechet(a, held, i, seed, identity, power + shift, adjoint=True)
+        gradients.append(gradient)
+        passed.append(valid)
+
+    def scalar(operator):
+        terms = []
+        for i, gradient in enumerate(gradients):
+            q = held[f"basis_{i}"]
+            change = q.conj().T @ operator_variation(a.operand, operator.operand, q)
+            terms.append(kernels.real(kernels.sum(kernels.conj(gradient) * change)))
+        return _accepted(sum(terms[1:], terms[0]), passed, query.vector)
+
+    return scalar
+
+
+def _generic_adjoint(query, cotangent, held):
+    """Apply f(A)ᴴ on the held bases."""
+    bars = _columns(cotangent)
+    output = []
+    for i in range(int(bars.shape[1])):
+        q, f = held[f"basis_{i}"], held[f"function_{i}"]
+        output.append((q @ (f.conj().T @ (q.conj().T @ bars[:, i])))[:, None])
+    each = cotangent.ndim == 2
+    result = kernels.concatenate(tuple(output), axis=1) if each else output[0][:, 0]
+    return as_original(result, query.vector.dtype)
+
+
+def _timed_projected(query, varied, vector, held, *, adjoint=False):
     timed = _timed(query.operator)
-    if timed is not None and (not timed.time or not isfinite(timed.time)):
+    if not timed.time or not isfinite(timed.time):
         if adjoint:
             return as_original(vector * _factorial_inverse(timed.order), query.vector.dtype)
         return _constant_action(timed, varied.operand, vector)
@@ -465,44 +690,15 @@ def _projected(query, varied, vector, held, *, adjoint=False):
     for i in range(int(columns.shape[1])):
         q, h = held[f"basis_{i}"], held[f"core_{i}"]
         coordinates = q.conj().T @ columns[:, i]
-        if timed is not None:
-            # Differentiate only the small exponential with Q held fixed.
-            core = (
-                h.conj().T
-                if adjoint
-                else q.conj().T @ ask(apply(varied.operand, q), per_column=True)
-            )
-            scale = held[f"scale_{i}"]
-            if adjoint:
-                scale = 1 / scale
-            balanced = core * (scale[None, :] / scale[:, None])
-            output.append((q @ (scale * timed.action(balanced, coordinates / scale)))[:, None])
-            continue
-        f = held[f"function_{i}"]
+        # Differentiate only the small exponential with Q held fixed.
+        core = (
+            h.conj().T if adjoint else q.conj().T @ ask(apply(varied.operand, q), per_column=True)
+        )
+        scale = held[f"scale_{i}"]
         if adjoint:
-            result = f.conj().T @ coordinates
-        else:
-            # Upper block of the Newton polynomial on [[H,E],[0,H]].
-            nodes, mapped, labels, present, size = (
-                held[f"{name}_{i}"] for name in ("nodes", "mapped", "labels", "present", "size")
-            )
-            # Ignore artificial roots in the Newton polynomial. In particular,
-            # they never increase the order of Taylor data needed from a callback.
-            labels = kernels.where(present, labels, int(h.shape[0]))
-            order = kernels.argsort(labels)
-            nodes, weights = hermite(
-                query.operator, *(kernels.gather(x, order) for x in (nodes, mapped, labels))
-            )
-            weights = [kernels.where(size * 2 > j, w, 0) for j, w in enumerate(weights)]
-            projected = q.conj().T @ operator_variation(query.operator.operand, varied.operand, q)
-            fixed_rhs = q.conj().T @ _columns(query.vector)[:, i]
-            lower = weights[-1] * fixed_rhs
-            upper = lower * 0
-            for j in reversed(range(len(weights) - 1)):
-                upper = h @ upper - nodes[j] * upper + projected @ lower
-                lower = h @ lower - nodes[j] * lower + weights[j] * fixed_rhs
-            result = upper + f @ coordinates
-        output.append((q @ result)[:, None])
+            scale = 1 / scale
+        balanced = core * (scale[None, :] / scale[:, None])
+        output.append((q @ (scale * timed.action(balanced, coordinates / scale)))[:, None])
     result = output[0][:, 0] if vector.ndim == 1 else kernels.concatenate(tuple(output), axis=1)
     return as_original(
         result, query.vector.dtype if adjoint else working_precision(query.operator, vector)
@@ -520,7 +716,9 @@ def arnoldi_function_tangent(query, value, d, *, held):
     """Apply the Fréchet derivative of the held compression."""
     if 0 in value.shape:
         return value * 0
-    return d(lambda q: _projected(query, q.operator, q.vector, held))
+    if _timed(query.operator) is None:
+        return _generic_tangent(query, d, held)
+    return d(lambda q: _timed_projected(query, q.operator, q.vector, held))
 
 
 @pullback(
@@ -534,14 +732,19 @@ def arnoldi_function_pullback(query, value, cotangent, *, held):
     """Transpose the held compression in the real inner product."""
     if 0 in value.shape:
         return Pullback({"vector": value * 0}, lambda _: kernels.real(kernels.sum(value * 0)))
+    if _timed(query.operator) is None:
+        return Pullback(
+            {"vector": _generic_adjoint(query, cotangent, held)},
+            _generic_gradient(query, cotangent, held),
+        )
 
     def scalar(operator):
-        change = _projected(
-            query, operator, query.vector if _timed(query.operator) else query.vector * 0, held
-        )
+        change = _timed_projected(query, operator, query.vector, held)
         return kernels.real(kernels.sum(kernels.conj(cotangent) * change))
 
-    return Pullback({"vector": _projected(query, None, cotangent, held, adjoint=True)}, scalar)
+    return Pullback(
+        {"vector": _timed_projected(query, None, cotangent, held, adjoint=True)}, scalar
+    )
 
 
 rules = (apply_function_arnoldi, arnoldi_function_tangent, arnoldi_function_pullback)

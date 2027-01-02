@@ -6,6 +6,8 @@ same order. Reordering returns that order along with its unitary change of basis
 
 from collections.abc import Sequence
 
+import numpy as np
+
 from ... import kernels
 from ...ir import ask, guard, require, verify_promise
 from ...operators import AppliedFunction, MatrixFunction, Operator
@@ -176,16 +178,52 @@ def _coefficient(function, center, k):
     return scale * kernels.power(center, exponent=exponent - k)
 
 
-def _taylor_table(function, values, labels):
-    """Newton divided differences within blocks, with a confluent Taylor expansion."""
+def _lost(x, info):
+    """A few times the smallest normal number where an entry may have underflowed.
+
+    The margin keeps this change representable after multiplying by a phase, even
+    where the processor flushes subnormal numbers.
+    """
+    # Between two Python numbers, where would choose the default dtype of the backend.
+    change = kernels.constant(value=4 * float(info.tiny), dtype=info.dtype)
+    return kernels.where(kernels.abs(x) < float(info.tiny), change, 0)
+
+
+def _with_underflow(function, centers, coefficients):
+    """Change each Taylor coefficient that may have underflowed.
+
+    An exact zero, such as an odd coefficient of the cosine at the origin, is not
+    an underflow. Its successor is then a normal number. Coefficients lost to
+    underflow are followed by others that are lost too. Without a successor, the
+    value of the function takes its place.
+    """
+    info = np.finfo(centers.dtype)
+    value = kernels.abs(function.scalar(centers))
+    sizes = [kernels.abs(c) for c in coefficients]
+    changed = []
+    for k, c in enumerate(coefficients):
+        following = sizes[k + 1] if k + 1 < len(sizes) else sizes[k] * float("nan")
+        following = kernels.where(kernels.isfinite(following), following, value)
+        changed.append(c + kernels.where(following < float(info.tiny), _lost(c, info), 0))
+    return changed
+
+
+def _taylor_table(function, values, labels, *, perturbed=False):
+    """Newton divided differences within blocks, with a confluent Taylor expansion.
+
+    The ``perturbed`` table stops earlier and includes the effect of underflow.
+    """
     n = int(values.shape[0])
     same = kernels.eq(labels[:, None], labels[None, :])
     weights = kernels.where(same, 1, 0)
     centers = kernels.sum(kernels.where(same, values[None, :], 0), axis=1)
     centers = centers / kernels.sum(weights, axis=1)
     has_taylor = not isinstance(function, _ScalarFunction) or function.taylor is not None
-    tail = _TAYLOR_TAIL if has_taylor or function is inv_sqrtm else 0
+    degree = _TAYLOR_TAIL - 2 if perturbed else _TAYLOR_TAIL
+    tail = degree if has_taylor or function is inv_sqrtm else 0
     coeff = [_coefficient(function, centers, k) for k in range(1, n + tail)]
+    if perturbed:
+        coeff = _with_underflow(function, centers, coeff)
     one = kernels.ones(values.shape, dtype=values.dtype, like=values)
     homogeneous = [one]
     for j in range(tail):
@@ -200,7 +238,12 @@ def _taylor_table(function, values, labels):
         terms = [coeff[k - 1][:length]]
         for j in range(1, tail + 1):
             power = current[j]
-            terms.append(kernels.where(kernels.ne(power, 0), coeff[k + j - 1][:length] * power, 0))
+            used = kernels.ne(power, 0)
+            term = kernels.where(used, coeff[k + j - 1][:length] * power, 0)
+            if perturbed:
+                used &= kernels.ne(coeff[k + j - 1][:length], 0)
+                term += kernels.where(used, _lost(term, np.finfo(values.dtype)), 0)
+            terms.append(term)
         yield sum(terms[1:], terms[0])
 
 
@@ -260,14 +303,30 @@ def parlett(core: Array, atomic: Array, labels: Array) -> Array:
     return result
 
 
+def _phases(length, k, dtype):
+    """Uneven unit factors for the entries of one column of divided differences.
+
+    Divided differences weight neighbouring entries with alternating signs, so
+    a slowly varying pattern would cancel. Quadratic phases do not.
+    """
+    index = kernels.arange(n=length) + k
+    return kernels.exp(1j * kernels.astype(index * index, dtype=dtype))
+
+
 def hermite(
-    a: AppliedFunction, values: Array, mapped: Array, labels: Array
+    a: AppliedFunction, values: Array, mapped: Array, labels: Array, *, perturbed: bool = False
 ) -> tuple[Array, list[Array]]:
     """Return Newton nodes and coefficients on two copies of the spectrum.
 
     The polynomial matches ``a.function`` and the derivatives needed for its
     Fréchet action. Values and mapped values must follow the same contiguous
     cluster order as labels. An empty spectrum returns an empty coefficient list.
+
+    ``perturbed`` coefficients measure how far to trust the ordinary ones. Every
+    divided difference then changes by the unit roundoff, and by more than the
+    smallest normal number if it may have underflowed. An exact zero of a Taylor
+    coefficient stays zero. The Taylor expansions stop earlier. The changes grow
+    as the errors do, by division through each small gap.
     """
     n = int(values.shape[0])
     if not n:
@@ -278,12 +337,21 @@ def hermite(
     labels = kernels.reshape(pairs, shape=values.shape)
     doubled = kernels.concatenate((mapped[:, None], mapped[:, None]), axis=1)
     row = kernels.reshape(doubled, shape=values.shape)
+    # A callback may return a wider dtype, but the gaps still round at this one.
+    info = np.finfo(values.dtype)
+    unit = 0.5 * float(info.eps)
+    if perturbed:
+        row = row + (unit * row + _lost(row, info)) * _phases(2 * n, 0, info.dtype)
     coefficients = [row[0]]
-    for k, inside in enumerate(_taylor_table(a.function, values, labels), start=1):
+    table = _taylor_table(a.function, values, labels, perturbed=perturbed)
+    for k, inside in enumerate(table, start=1):
         separated = kernels.ne(labels[k:], labels[:-k])
         gap = kernels.where(separated, values[k:] - values[:-k], 1)
         outside = (row[1:] - row[:-1]) / gap
         row = kernels.where(separated, outside, inside)
+        if perturbed:
+            lost = kernels.where(separated, _lost(row, info), 0)
+            row = row + (unit * row + lost) * _phases(2 * n - k, k, info.dtype)
         coefficients.append(row[0])
     return values, coefficients
 
