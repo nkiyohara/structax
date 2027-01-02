@@ -1,5 +1,7 @@
 """Scalar innovations are divided, with every check of the general factorization."""
 
+from fractions import Fraction
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -233,6 +235,101 @@ def test_residual_check_still_rejects_a_lost_quotient(backend, factored):
     np.testing.assert_array_equal(status(True), [0, 2])
     np.testing.assert_array_equal(factored(status, True), [0, 2])
     np.testing.assert_array_equal(status(False), [0, 0])
+
+
+LARGE = {
+    "float32": (np.float32, 1.0, 8e18, 8e18**2),
+    "float64": (np.float64, 1.0, 6e153, 6e153**2),
+    "precise sensor": (np.float32, 1.5 * 2.0**40, 2.0**43, 2.0**40),
+}
+
+
+@pytest.mark.parametrize("parallel", [False, True])
+@pytest.mark.parametrize("verify", [False, True])
+@pytest.mark.parametrize("case", LARGE)
+def test_innovation_above_the_reciprocal_range(backend, case, verify, parallel):
+    # 1/S is subnormal here. JAX 0.10 on CPUs flushed it, which lost the whole gain.
+    dtype, prior, h, noise = LARGE[case]
+    values = (1, 1, h, noise, prior, h)
+    f, q, h, r, p, y = (np.array([[v]], dtype=dtype) for v in values)
+    assert h[0, 0] ** 2 * p[0, 0] + r[0, 0] > 1 / np.finfo(dtype).tiny
+
+    def states(f, q, h, r, p, y):
+        result = run((f, q, h, r, p, y), parallel=parallel, verify_residuals=verify)
+        state = result.value
+        return state.means, state.covariances, state.log_likelihood, result.status
+
+    args = tuple(map(backend.array, (f, q, h, r, p, y)))
+    outputs = [states(*args)]
+    if backend.name == "jax":
+        # The compiler sees the model as arguments, then as constants.
+        outputs += [jax.jit(states)(*args), jax.jit(lambda y: states(*args[:-1], y))(args[-1])]
+
+    hx, rx, px, yx = (Fraction(float(x[0, 0])) for x in (h, r, p, y))
+    s = hx * hx * px + rx
+    likelihood = -(np.log(2 * np.pi) + np.log(float(s)) + float(yx * yx / s)) / 2
+    eps = float(np.finfo(dtype).eps)
+    for mean, covariance, term, status in outputs:
+        assert int(status) == stx.Status.OK
+        np.testing.assert_allclose(to_host_array(mean), float(px * hx * yx / s), rtol=8 * eps)
+        # A rounding error in K enters the Joseph form squared, in units of P.
+        np.testing.assert_allclose(
+            to_host_array(covariance),
+            float(px * rx / s),
+            rtol=8 * eps,
+            atol=8 * eps**2 * float(px),
+        )
+        np.testing.assert_allclose(to_host_array(term), likelihood, rtol=8 * eps)
+
+
+@pytest.mark.parametrize("verify", [False, True])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_columns_share_a_large_divisor(backend, dtype, verify):
+    info = np.finfo(dtype)
+    tiny, top = float(info.tiny), 1 / float(info.tiny)
+    divisors = np.array([1, 0.5 * top, top, 1.001 * top, 1.7 * top, 2 * top, 3.99 * top], dtype)
+    rhs = np.stack([divisors, divisors / 3, -divisors * 1e-3, 0 * divisors, divisors / 7], -1)
+
+    def solve(s, b):
+        return _numerics._pd(s, b, stx.Limits(), default_rules, verify, per_step=True, scalar=True)
+
+    if backend.name == "jax":
+        solve = jax.jit(solve)
+    s = backend.array(divisors[:, None, None])
+    solution, logdet, status = solve(s, backend.array(rhs[:, None, :]))
+    np.testing.assert_array_equal(to_host_array(status), 0)
+    exact = rhs.astype(np.longdouble) / divisors[:, None]
+    np.testing.assert_allclose(to_host_array(solution)[:, 0], exact, rtol=4 * info.eps)
+    np.testing.assert_allclose(to_host_array(logdet), np.log(divisors), rtol=4 * info.eps)
+    assert to_host_array(solution).dtype == to_host_array(logdet).dtype == dtype
+
+    # A quotient below the range is lost at any scale. Scaling must not hide that by
+    # losing the right-hand side as well.
+    lost = np.broadcast_to(np.array([1, 2 * tiny], dtype), (len(divisors), 1, 2)) * 1
+    lost[:, 0, 0] = divisors
+    _, _, status = solve(s, backend.array(lost))
+    np.testing.assert_array_equal(to_host_array(status)[1:], 2 if verify else 0)
+
+
+def test_gradients_keep_a_large_divisor():
+    # Scaling changes neither dx = (db − x dS) / S nor d log S = dS / S.
+    top = 1 / float(np.finfo(np.float32).tiny)
+    s = jnp.array([1.5 * top, 3.9 * top], dtype=jnp.float32)
+    weights = jnp.array([3.0, -5.0, 7.0], dtype=jnp.float32) * 2**20
+    b = jnp.stack([s, s / 3, 0 * s], -1)
+
+    def loss(s, b):
+        solution, logdet, _ = _numerics._pd(
+            s[None, None], b[None], stx.Limits(), default_rules, True, per_step=True, scalar=True
+        )
+        return jnp.sum(solution * weights) + logdet
+
+    ds, db = jax.jit(jax.vmap(jax.grad(loss, argnums=(0, 1))))(s, b)
+    exact = np.asarray(s, dtype=np.float64)
+    w = np.asarray(weights, dtype=np.float64)
+    x = np.asarray(b, dtype=np.float64) / exact[:, None]
+    np.testing.assert_allclose(db, w / exact[:, None], rtol=1e-6)
+    np.testing.assert_allclose(ds, (1 - x @ w) / exact, rtol=1e-6)
 
 
 def test_scalar_plans_respect_the_limits(backend):

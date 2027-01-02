@@ -1,14 +1,15 @@
 """Normalized observations, local linear solves and checked trajectory results."""
 
-from math import prod
+from math import log, prod
 from typing import Any, NamedTuple, cast
 
+import numpy as np
 from array_api_compat import array_namespace
 
 from .._domain import adjoint, eye_like, pd_status, stop_gradient
 from ..api import batch
 from ..api import results as execute_results
-from ..backends import array_dtype, native_backend_of
+from ..backends import array_dtype, canonical_dtype, native_backend_of
 from ..fields import array_leaves, map_leaves
 from ..operators import dense, diag
 from ..properties import positive_definite
@@ -110,6 +111,26 @@ def _result(value, status, *, diagnostics=None):
     return Result(value, status, Diagnostics() if diagnostics is None else diagnostics)
 
 
+def _normal_reciprocal(a, rhs, verify_residuals):
+    """Scale a x = b so that 1/a is a normal number. Also return the change in log a.
+
+    A compiler may share 1/a between columns. Above 1/tiny that reciprocal is
+    subnormal, and a CPU that flushes it to zero returns zero for every column.
+    Finite numbers end below 4/tiny, so an exact quarter of both sides suffices.
+    """
+    xp = array_namespace(rhs)
+    ldexp = native_backend_of(rhs).kernels["ldexp"]
+    tiny = float(np.finfo(canonical_dtype(rhs.dtype)).tiny)
+    large = xp.real(a) > 1 / tiny
+    scaled = large[..., None]
+    if verify_residuals:
+        # A quarter of a smaller entry may be lost. Its solution underflows at either
+        # scale, and the residual shows that only while the entry itself is nonzero.
+        scaled = scaled & ((rhs == 0) | (xp.abs(rhs) >= 4 * tiny))
+    change = log(4) * xp.astype(large[..., 0], xp.real(rhs).dtype)
+    return ldexp(a, xp.where(large, -2, 0)), ldexp(rhs, xp.where(scaled, -2, 0)), change
+
+
 def _pd(a, rhs, limits, rules, verify_residuals, *, per_step=False, scalar=False):
     """One checked plan for a solve and log determinant, optionally batched.
 
@@ -118,8 +139,9 @@ def _pd(a, rhs, limits, rules, verify_residuals, *, per_step=False, scalar=False
     applies the limits, checks positivity and verifies the residual of every column.
     """
     scalar = scalar and a.shape[-1] == 1
+    change = 0
     if scalar:
-        a = a[..., 0]
+        a, rhs, change = _normal_reciprocal(a[..., 0], rhs, verify_residuals)
 
     def queries(a, rhs):
         op = diag(a, positive_definite) if scalar else dense(a, positive_definite)
@@ -132,7 +154,7 @@ def _pd(a, rhs, limits, rules, verify_residuals, *, per_step=False, scalar=False
     status = xp.maximum(xp.max(solved.status, axis=-1), determinant.status)
     if not per_step:
         status = xp.max(status)
-    return solved.value, determinant.value, status
+    return solved.value, determinant.value + change, status
 
 
 class _Innovation(NamedTuple):
