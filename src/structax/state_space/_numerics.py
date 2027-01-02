@@ -133,6 +133,7 @@ class _Innovation(NamedTuple):
     status: Any
     likelihood_term: Any
     projection: Any
+    covariance: Any
 
 
 def _innovation(mean, p, h, r, y, *, limits, rules, verify_residuals, projected=None):
@@ -153,14 +154,18 @@ def _innovation(mean, p, h, r, y, *, limits, rules, verify_residuals, projected=
     )
     good = status == 0
     rhs = xp.concat((hp, extra), axis=-1)
+    innovation = selected(good, innovation, _eye(r))
     solved, determinant, code = _pd(
-        selected(good, innovation, _eye(r)),
+        innovation,
         rhs,
         limits,
         rules,
         verify_residuals=verify_residuals,
         per_step=True,
     )
+    # Callers have validated P and R. An indefinite innovation is cancellation
+    # in the computed covariance and never a false promise about the model.
+    code = xp.where(code == int(Status.VIOLATED), int(Status.UNRESOLVED), code)
     status, solved, determinant = contained(xp.maximum(status, code), solved, determinant)
     d = hp.shape[-1]
     term = projection = None
@@ -169,7 +174,10 @@ def _innovation(mean, p, h, r, y, *, limits, rules, verify_residuals, projected=
         term = determinant + quadratic
     else:
         projection = solved[..., d:]
-    return _Innovation(residual, adjoint(solved[..., :d]), status, term, projection)
+    gain = adjoint(solved[..., :d])
+    # Eager backends raise on a singular inverse, so a rejected S stays hidden.
+    innovation = selected(status == 0, innovation, _eye(r))
+    return _Innovation(residual, gain, status, term, projection, innovation)
 
 
 def variance_status(status, covariance):

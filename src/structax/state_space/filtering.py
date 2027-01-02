@@ -7,7 +7,7 @@ from typing import Any, NamedTuple
 
 from array_api_compat import array_namespace
 
-from .._domain import adjoint
+from .._domain import adjoint, stop_gradient
 from ..backends import array_dtype, register_kinds
 from ..families.lti_state_space.algorithms import time_scan
 from ..fields import PyTreeNode
@@ -25,7 +25,7 @@ from ._numerics import (
     unchecked,
     variance_status,
 )
-from .parallel import parallel_filter
+from .parallel import Causal, cancellation_status, parallel_filter
 
 
 @dataclass(frozen=True)
@@ -54,13 +54,15 @@ class _Update(NamedTuple):
     mean: Any
     covariance: Any
     status: Any
-    likelihood_term: Any = None
-    projection: Any = None
+    likelihood_term: Any
+    projection: Any
+    gain: Any
+    innovation: Any
 
 
 def _update(mean, p, h, r, y, *, limits, rules, verify_residuals, projected=None):
     """One Joseph-form posterior, optionally with a local information message."""
-    residual, gain, code, term, projection = _innovation(
+    residual, gain, code, term, projection, innovation = _innovation(
         mean,
         p,
         h,
@@ -76,7 +78,7 @@ def _update(mean, p, h, r, y, *, limits, rules, verify_residuals, projected=None
     # K R Kᴴ ≼ P bounds |K R| by √(P_ii R_jj), so only the first term can overflow.
     cov = congruence(correction, p) + gain @ r @ adjoint(gain)
     code, mu, cov = contained(code, mu, cov)
-    return _Update(mu, cov, code, term, projection)
+    return _Update(mu, cov, code, term, projection, gain, innovation)
 
 
 def _predict(a, noise, mean, covariance, offset):
@@ -157,14 +159,18 @@ def filter_observations(
             code, prior, variance = contained(unchecked(c), prior, variance)
             posterior = update(prior, variance, hi, ri, yi)
             state = posterior.mean, posterior.covariance
+            evidence = map(stop_gradient, (variance, posterior.gain, posterior.innovation))
             outputs = (*state, posterior.likelihood_term, xp.maximum(code, posterior.status))
+            outputs = (*outputs, *evidence)
             return state, (*outputs, prior, variance) if return_predictions else outputs
 
         _, outputs = time_scan(step, (mean, p), rows)
-        filtered, covariances, terms, codes = outputs[:4]
+        filtered, covariances, terms, codes, variances, gains, innovations = outputs[:7]
         if return_predictions:
-            predicted_mean, predicted_cov = outputs[4:]
+            predicted_mean, predicted_cov = outputs[7:]
         status = xp.maximum(status, xp.max(codes))
+        causal = Causal(variances, gains, innovations, covariances)
+        status = cancellation_status(status, data, covariances, causal, parallel=False)
     if offset is not None:
         status = variance_status(status, covariances)
         if return_predictions:

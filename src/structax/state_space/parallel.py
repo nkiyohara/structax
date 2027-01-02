@@ -1,26 +1,21 @@
 """Associative Gaussian filtering with checked status for each prefix."""
 
 from functools import partial
+from typing import Any, NamedTuple
 
 import numpy as np
 from array_api_compat import array_namespace
 
 from .. import kernels as k
 from .._domain import adjoint as _adjoint
+from .._domain import eye_like, stop_gradient
 from ..api import batch, results
-from ..backends import native_backend_of
+from ..backends import canonical_dtype, native_backend_of
+from ..families.lti_state_space.algorithms import time_scan
 from ..operators import dense
 from ..queries import solve
 from ..result import Diagnostics, Result, Status
-from ._numerics import (
-    Observations,
-    _eye,
-    _innovation,
-    _mv,
-    congruence,
-    contained,
-    unchecked,
-)
+from ._numerics import Observations, _eye, _mv, congruence, contained, unchecked
 
 
 def _checked_elements(values, status):
@@ -183,6 +178,134 @@ def _combine(left, right, *, limits, rules, verify_residuals, defer_mask=False):
     return result if defer_mask else _masked(result)
 
 
+# The largest bound on the covariance error, relative to the innovation variance,
+# that a filter may report as resolved. The bound exceeds the error itself. In
+# comparisons with exact filters this admits errors of at most one percent.
+_CANCELLATION = 1 / 16
+
+# A measured error carries none of that slack. Hold the variances it reaches to
+# one part in 128.
+_MEASURED = 8
+
+
+class Causal(NamedTuple):
+    """Each step of the sequential recursion, as a filter computed it."""
+
+    variances: Any
+    gains: Any
+    innovations: Any
+    covariances: Any
+
+
+def _deviations(p):
+    xp = array_namespace(p)
+    return xp.sqrt(xp.abs(xp.real(xp.linalg.diagonal(p))))
+
+
+def _diagonal(v):
+    return v[..., None] * eye_like(v.shape[-1], v)
+
+
+def _accumulate(transfers, sources, parallel):
+    """Solve E[t] = A[t] E[t−1] A[t]ᴴ + D[t] for each source D, in the filter's own order."""
+    if parallel:
+
+        def compose(left, right):
+            (a, *errors), (b, *added) = left, right
+            return b @ a, *(b @ e @ _adjoint(b) + d for e, d in zip(errors, added, strict=True))
+
+        return _blocked_scan(compose, (transfers, *sources))[1:]
+
+    def step(errors, row):
+        a, *added = row
+        errors = tuple(a @ e @ _adjoint(a) + d for e, d in zip(errors, added, strict=True))
+        return errors, errors
+
+    xp = array_namespace(transfers)
+    initial = tuple(xp.zeros_like(d[0]) for d in sources)
+    return time_scan(step, initial, (transfers, *sources))[1]
+
+
+def cancellation_status(status, data, covariances, causal, *, parallel):
+    """Refuse a trajectory whose covariances or innovations may be mostly rounding.
+
+    Bound the error of every filtered covariance by E in the order −E ≼ δC ≼ E.
+    The bound obeys the recursion of the error itself, E ← A F E (A F)ᴴ + D with
+    A = I − K H, so the contraction of the filter applies to it. Entrywise
+    bounds would use |A| |F| and grow without limit on stable problems.
+
+    Compare H E Hᴴ with the innovation variance S. That accepts nearly exact
+    sensors, whose updates lose nothing that matters, and ignores directions
+    that H never observes. Each returned variance must also exceed its error.
+    An earlier failure keeps its own status, since its values are placeholders.
+    """
+    f, q, h, r, _, p = map(stop_gradient, data[:6])
+    covariances = stop_gradient(covariances)
+    variances, gains, innovations, computed = map(stop_gradient, causal)
+    xp = array_namespace(f)
+    n, m = gains.shape[-2:]
+    eps = float(np.finfo(canonical_dtype(f)).eps)
+
+    def loads(a, *columns):
+        """|A| times nonnegative vectors."""
+        result = xp.abs(a) @ xp.stack(columns, axis=-1)
+        return tuple(result[..., i] for i in range(len(columns)))
+
+    # An error of at most u_i u_j in each entry is ordered by n diag(u²),
+    # whatever the units of each state coordinate.
+    steps = xp.concat((_eye(p)[None], f), axis=0)
+    departures = xp.concat((p[None], covariances[:-1]), axis=0)
+    (moved,) = loads(steps, _deviations(departures))
+    added = xp.concat((xp.zeros_like(moved[:1]), _deviations(q)), axis=0)
+    predicted = xp.astype(_diagonal(n * eps * (moved + added) ** 2), f.dtype)
+
+    # Rounding in S = H P Hᴴ + R, relative to S as tr(S⁻¹ δS).
+    prior, posterior, noise = map(_deviations, (variances, computed, r))
+    seen, seen_posterior = loads(h, prior, posterior)
+    precision = 1 / innovations if m == 1 else xp.linalg.inv(innovations)
+    weights = xp.abs(xp.real(xp.linalg.diagonal(precision)))
+    formation = m * eps * xp.sum(weights * (seen**2 + noise**2), axis=-1)
+
+    # The products A P Aᴴ and K R Kᴴ cancel nothing, so their rounding is
+    # relative to |A| and |K|. An error in A or K enters at first order only
+    # through A P = P₊ and at second order through P. The latter is the whole
+    # posterior variance once H P Hᴴ exceeds R by more than 1/eps².
+    correction = _eye(p) - gains @ h
+    (kept,) = loads(correction, prior)
+    returned = loads(gains, noise, _deviations(innovations), seen, seen_posterior)
+    second = eps * (prior + returned[2]) + formation[:, None] * returned[1]
+    update = eps * ((kept + returned[0]) ** 2 + (posterior + returned[3]) ** 2) + second**2
+    # A skew part of P perturbs the gain, and A does not contract that error.
+    skew = (variances - _adjoint(variances)) @ _adjoint(h) / 2
+    local = correction @ predicted @ _adjoint(correction) + skew @ precision @ _adjoint(skew)
+    sources: tuple[Any, ...] = (local + _diagonal(n * update),)
+    if parallel:
+        # The tree merges messages in another order, with transfer solves of its
+        # own. Its defects against the causal updates are known with their signs,
+        # and mostly cancel between steps. Propagate them without taking bounds.
+        sources += (covariances - computed,)
+
+    def observed(error, rounding):
+        """H (F E Fᴴ + rounding) Hᴴ, the error of S from the previous posterior."""
+        incoming = f @ error[:-1] @ _adjoint(f)
+        incoming = xp.concat((xp.zeros_like(error[:1]), incoming), axis=0) + rounding
+        return h @ incoming @ _adjoint(h)
+
+    bound, *drift = _accumulate(correction @ steps, sources, parallel)
+    spread = xp.sum(xp.real(precision * observed(bound, predicted).conj()), axis=(-2, -1))
+    relative = formation + spread
+    bounds, values = (xp.real(xp.linalg.diagonal(a)) for a in (bound, covariances))
+    for error in drift:
+        # The Frobenius norm of S^(−1/2) δS S^(−1/2), for an indefinite δS.
+        scaled = precision @ observed(error, 0)
+        square = xp.sum(xp.real(scaled * scaled.swapaxes(-1, -2)), axis=(-2, -1))
+        relative = relative + xp.sqrt(xp.abs(square))
+        bounds = bounds + _MEASURED * xp.abs(xp.real(xp.linalg.diagonal(error)))
+    # Comparisons with a nonfinite bound are false, so they refuse as well.
+    resolved = xp.all(relative <= _CANCELLATION) & xp.all(bounds <= _CANCELLATION * values)
+    return xp.where((status == 0) & ~resolved, int(Status.UNRESOLVED), status)
+
+
 def parallel_filter(data: Observations, update, *, limits, rules, verify_residuals):
     f, q, h, r, mean, p, y, _, status, offset, _ = data
     xp = array_namespace(f)
@@ -221,15 +344,15 @@ def parallel_filter(data: Observations, update, *, limits, rules, verify_residua
     predicted_mean = xp.concat((mean[None], predictions), axis=0)
     predicted_cov = xp.concat((p[None], congruence(f, covariances[:-1]) + q), axis=0)
     codes, predicted_mean, predicted_cov = contained(codes, predicted_mean, predicted_cov)
-    likelihood = _innovation(
-        predicted_mean,
-        predicted_cov,
-        h,
-        r,
-        y,
-        limits=limits,
-        rules=rules,
-        verify_residuals=verify_residuals,
+    # One causal update per step from the computed predictions. It supplies the
+    # likelihood and measures the error of the merged covariances.
+    causal = update(predicted_mean, predicted_cov, h, r, y)
+    status = xp.maximum(status, xp.max(xp.maximum(codes, causal.status)))
+    status = cancellation_status(
+        status,
+        data,
+        covariances,
+        Causal(predicted_cov, causal.gain, causal.innovation, causal.covariance),
+        parallel=True,
     )
-    status = xp.maximum(status, xp.max(xp.maximum(codes, likelihood.status)))
-    return filtered, covariances, likelihood.likelihood_term, status, predicted_mean, predicted_cov
+    return filtered, covariances, causal.likelihood_term, status, predicted_mean, predicted_cov
