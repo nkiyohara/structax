@@ -279,8 +279,8 @@ def test_checker_failure_cannot_issue_an_executable(planned, monkeypatch, failur
 
 
 def test_symbolic_and_expanded_reductions_keep_the_same_surviving_index():
+    from structax.interop.lean._operations import _reduction
     from structax.interop.lean._ssa import _program_terms
-    from structax.interop.lean._symbolic import _SymbolicMatrices
     from structax.interop.lean._tensor import _Scalar, _Tensor
     from structax.ir import Instruction, Output, Program, Value
     from structax.kernels.cost import Poly, Work
@@ -290,9 +290,9 @@ def test_symbolic_and_expanded_reductions_keep_the_same_surviving_index():
     ins = Instruction("sum", (source,), (("axis", -2), ("keepdims", True)), (target,), Work())
     out = Output(target, Value((), np.dtype("int32")))
     program = Program((source,), (ins,), (out,))
-    symbolic = _SymbolicMatrices()
-    symbolic.program(program, out)
-    assert "j0 i1" in symbolic.definitions[0]
+    axes, positions = _reduction((2, 3), dict(ins.static), (1, 3))
+    assert (axes, positions) == ((0,), {1: 1})
+    assert _reduction((2, 3), {"axis": -2}, (3,)) == ((0,), {1: 0})
     entries = _Tensor((2, 3), lambda i: _Scalar(f"a{i[0]}{i[1]}"))
     resolve, _ = _program_terms(program.body, {source: lambda: entries})
     assert resolve(target).at((0, 2)).text == "(a02 + a12)"

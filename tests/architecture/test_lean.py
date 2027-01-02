@@ -612,16 +612,18 @@ def test_applying_a_product_to_a_column_uses_the_product_theorem():
 
 
 def test_symbolic_matrix_keys_distinguish_storage_and_share_rebuilt_operators():
-    from structax.interop.lean._symbolic import _SymbolicMatrices
     from structax.ir import Value
     from structax.operators import Triangular
+    from structax.planner.goals import operand
 
-    matrices = _SymbolicMatrices()
+    def key(operator):
+        return operand(operator, backend="symbolic")
+
     storage = Value((2, 2), np.dtype("float64"))
     op = Triangular(storage, lower=True)
-    assert matrices.read(op) == matrices.read(replace(op))
-    assert matrices.read(op) != matrices.read(replace(op, lower=False))
-    assert matrices.read(op) != matrices.read(Triangular(replace(storage), lower=True))
+    assert key(op) == key(replace(op))
+    assert key(op) != key(replace(op, lower=False))
+    assert key(op) != key(Triangular(replace(storage), lower=True))
 
 
 # State the rule contracts in terms of the advertised properties independently
