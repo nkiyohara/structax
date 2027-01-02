@@ -26,6 +26,42 @@ def test_message_verdict_has_one_reduction_and_covers_every_field():
         np.testing.assert_array_equal(x[-1], 1)
 
 
+def test_merge_masks_both_messages_before_the_paired_solve(monkeypatch):
+    # The two A fields go straight into the solve, outside the coupling check.
+    # A mask applied only on output would hide their poisoned inputs.
+    original = parallel.batch
+    operands = []
+
+    def record(build, matrix, first, second):
+        operands.append((matrix, first, second))
+        return original(build, matrix, first, second)
+
+    def message(values, codes):
+        a = np.array(values)[:, None, None]
+        m = np.ones_like(a)
+        return a, m[:, 0], m, m[:, 0], m, np.array(codes, dtype=np.int32)
+
+    monkeypatch.setattr(parallel, "batch", record)
+    with stx.use_backend("numpy"):
+        merged = parallel._combine(
+            message([np.nan, 2.0, 3.0], [2, 0, 0]),
+            message([4.0, np.inf, 6.0], [0, 3, 0]),
+            limits=stx.Limits(max_dense_entries=0),
+            rules=stx.api.default_rules,
+            verify_residuals=True,
+        )
+        *safe, status = parallel._masked(merged)
+
+    ((matrix, first, second),) = operands
+    np.testing.assert_array_equal(matrix[:, 0, 0], [1, 1, 2])
+    np.testing.assert_array_equal(first[:, 0, 0], [4, 0, 6])
+    np.testing.assert_array_equal(second[:, 0, 0], [0, 2, 3])
+    np.testing.assert_array_equal(status, [2, 3, 0])
+    for field in safe:
+        np.testing.assert_array_equal(field[:2], 0)
+    np.testing.assert_array_equal(safe[0][:, 0, 0], [0, 0, 9])
+
+
 @pytest.mark.parametrize("verify", [False, True])
 def test_singular_merge_and_failed_message_are_isolated(backend, verify):
     a = backend.array
@@ -44,7 +80,6 @@ def test_singular_merge_and_failed_message_are_isolated(backend, verify):
         limits=stx.Limits(max_dense_entries=0),
         rules=stx.api.default_rules,
         verify_residuals=verify,
-        defer_mask=True,
     )
     *safe, status = parallel._masked(result)
     np.testing.assert_array_equal(to_host_array(status), [2, 2, 0])

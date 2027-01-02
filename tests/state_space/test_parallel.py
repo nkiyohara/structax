@@ -32,6 +32,25 @@ def test_block_schedule(backend):
         np.testing.assert_array_equal(to_host_array(got[1]), signs * np.cumsum(signs * x))
 
 
+def test_prefix_pullback_scatters_both_operands_into_one_buffer():
+    def loss(x):
+        (prefixes,) = impl._blocked_scan(lambda a, b: (a[0] + b[0],), (x,))
+        return prefixes.sum()
+
+    # An incomplete row repeats pairs for padding. Only real prefixes count.
+    x = jnp.arange(31.0)
+    grad = jax.grad(loss)
+    np.testing.assert_array_equal(jax.jit(grad)(x), np.arange(31, 0, -1))
+    graph = jax.make_jaxpr(grad)(x).jaxpr
+    (reverse,) = (
+        e.params["jaxpr"].jaxpr
+        for e in graph.eqns
+        if e.primitive.name == "scan" and e.params["reverse"]
+    )
+    (scatter,) = (e for e in reverse.eqns if e.primitive.name == "scatter-add")
+    assert scatter.outvars[0].aval.shape == reverse.outvars[0].aval.shape
+
+
 def problem(array):
     return LinearGaussianStateSpace(
         array([[0.75, 0.2], [-0.1, 0.6]]),
