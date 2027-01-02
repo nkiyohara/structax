@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from cmath import isfinite
 from collections.abc import Sequence
 from dataclasses import replace
 from functools import reduce
@@ -54,6 +55,8 @@ from .helpers import (
     _same_dtype,
     _square,
     array_input,
+    exact_weight,
+    multiply_weight,
     promote_dtypes,
     spectral_rank,
     static_size,
@@ -814,11 +817,39 @@ def mapped_direct_sum(function: OperatorFactory[Operator], *arrays: Array) -> Op
     return MappedDirectSum(map_leaves(operand, batched), count)
 
 
+def _reciprocal(weight: Any, part: Operator, exact: bool) -> Any:
+    """`1 / weight` where it may leave the inverse of `weight * part`, otherwise `None`.
+
+    An exact inverse also keeps a weight with a subnormal reciprocal, which a thread can
+    flush to zero. A computed one divides by an array only to uncover the part of an
+    inverse, since the other solves divide by it and check it themselves.
+    """
+    if type(weight) not in (int, float, complex):
+        return 1 / weight if not exact and isinstance(part, Inverse) else None
+    if is_subnormal(weight):
+        return None  # Its reciprocal can overflow.
+    try:
+        reciprocal = 1 / weight
+        if not (isfinite(weight) and isfinite(reciprocal)):
+            return None
+    except (OverflowError, ZeroDivisionError):
+        return None
+    if exact and (
+        is_subnormal(reciprocal)
+        or multiply_weight(exact_weight(weight), exact_weight(reciprocal)) != (1, 0)
+    ):
+        return None
+    return reciprocal
+
+
 def inv(a: Operator) -> Operator:
     """The inverse, as a map. Nothing is computed until a query asks.
 
     `inv` distributes over products, Kronecker products and block-diagonal
-    matrices, and returns the adjoint of a unitary operator.
+    matrices, and returns the adjoint of a unitary operator. It moves a weight out of
+    the inverse only when its reciprocal is exact, as in ``inv(2 * A) = 0.5 * inv(A)``.
+    ``inv(3 * A)`` keeps the 3, so `certify` checks an answer against that problem and
+    not against a rounded 1/3.
 
     Raises:
         ValueError: If `a` is not square.
@@ -828,6 +859,18 @@ def inv(a: Operator) -> Operator:
         >>> print(stx.compute(K_inv @ np.ones(2)), stx.compute(stx.trace(K_inv)))
         [0.5  0.25] 0.75
     """
+    return _inverse(a, exact=True)
+
+
+def computed_inverse(a: Operator) -> Operator:
+    """`inv` for a step of a computation, which may round the reciprocal of a weight.
+
+    A query must keep the problem as the user wrote it, so build queries with `inv`.
+    """
+    return _inverse(a, exact=False)
+
+
+def _inverse(a: Operator, exact: bool) -> Operator:
     require_operator("inv", a)
     if not _square(a):
         raise ValueError(f"inverse requires a square operator, got {a.shape}")
@@ -840,11 +883,11 @@ def inv(a: Operator) -> Operator:
     elif unitary in a.properties or a.intrinsic_unitary:
         return a.H
     elif isinstance(a, Kronecker) and all(map(_square, a.factors)):
-        result = kron(*(inv(factor) for factor in a.factors))
+        result = kron(*(_inverse(factor, exact) for factor in a.factors))
     elif isinstance(a, BlockDiagonal) and all(map(_square, a.blocks)):
-        result = block_diag(*(inv(part) for part in a.blocks))
+        result = block_diag(*(_inverse(part, exact) for part in a.blocks))
     elif isinstance(a, Product) and all(map(_square, a.factors)):
-        result = multi_dot((inv(factor) for factor in reversed(a.factors)))
+        result = multi_dot((_inverse(factor, exact) for factor in reversed(a.factors)))
     elif isinstance(a, MappedDirectSum) and not a.properties:
         operand = a.block
         return replace(
@@ -859,15 +902,8 @@ def inv(a: Operator) -> Operator:
             if int(a.shape[0]) == 0:
                 return a
             raise ValueError("Cannot invert an operator multiplied by zero")
-        if is_subnormal(weight):
-            return Inverse(a)  # Its reciprocal can overflow.
-        if isinstance(a.terms[0], Inverse) or (
-            type(weight) in (int, float, complex)
-            and np.isfinite(weight)
-            and weight != 0
-            and np.isfinite(1 / weight)
-        ):
-            return Sum((1 / weight,), (inv(a.terms[0]),))
+        if (reciprocal := _reciprocal(weight, a.terms[0], exact)) is not None:
+            return Sum((reciprocal,), (_inverse(a.terms[0], exact),))
         return Inverse(a)
     else:
         return Inverse(a)
@@ -994,7 +1030,7 @@ def inverse_operand(operator):
         for part in parts
     ):
         return None
-    candidate = inv(operator)
+    candidate = computed_inverse(operator)
     if not any(isinstance(part, Inverse) for part in operators_in(candidate)):
         return candidate
     return None

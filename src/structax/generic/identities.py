@@ -3,7 +3,7 @@
 from collections.abc import Iterator
 from functools import reduce
 from itertools import combinations
-from operator import matmul
+from operator import add, matmul
 from typing import Any
 
 from .. import kernels
@@ -47,7 +47,7 @@ from ..operators import (
     operators_in,
     same,
 )
-from ..operators.builders import permutation_from_bijection
+from ..operators.builders import computed_inverse, permutation_from_bijection
 from ..properties import assume, hermitian, invertible, positive_definite, unitary
 from ..queries import DiagonalEntries, apply, dense_entries, diagonal
 from ..rules.core import properties_of, reduction, rewrite
@@ -152,6 +152,37 @@ def multiply_kronecker(a: Product) -> Iterator[Operator]:
         yield reduce(matmul, combined)
 
 
+def _distributed_inverse(a: Operator) -> Operator | None:
+    """w⁻¹ A⁻¹ when `a` is (w A)⁻¹ and w⁻¹ can leave the inverse."""
+    if not isinstance(a, Inverse) or a.properties or not isinstance(a.operand, Sum):
+        return None
+    result = computed_inverse(a.operand)
+    return None if isinstance(result, Inverse) else result
+
+
+@rewrite(proof="Structax.Closure.solve_weighted")
+def distribute_weighted_inverse(a: Inverse | Product | Sum) -> Iterator[Operator]:
+    """(w A)⁻¹ = w⁻¹ A⁻¹, also as a factor or a term, where A⁻¹ can cancel or combine.
+
+    The query keeps w. A rounded 1/w belongs to the computation, not to the problem,
+    so `certify` still compares the answer with (w A)⁻¹.
+    """
+    if isinstance(a, Inverse):
+        result = _distributed_inverse(a)
+        if result is not None:
+            yield result
+        return
+    parts = a.terms if isinstance(a, Sum) else a.factors
+    distributed = tuple(map(_distributed_inverse, parts))
+    if all(part is None for part in distributed):
+        return
+    parts = tuple(new or old for new, old in zip(distributed, parts, strict=True))
+    if isinstance(a, Product):
+        yield reduce(matmul, parts)
+    else:
+        yield reduce(add, (p * w for w, p in zip(a.weights, parts, strict=True)))
+
+
 def _invertible_woodbury_base(a, *, choice):
     return invertible in properties_of(lowrank_base(a.operand, choice))
 
@@ -223,14 +254,14 @@ def woodbury(a: Inverse, *, choice: LowRankChoice) -> Iterator[Operator]:
         )
         root = lowrank_gram_root(base, left)
         effective = middle - (middle @ root @ core_inverse @ root @ middle) * weight
-        solve = inv(base)
+        solve = computed_inverse(base)
         correction = solve @ left @ effective @ right @ solve
         yield solve - (correction if literal_one(weight) else correction * weight)
         return
     if kernel is None:
         left, right = lowrank_factors(left, middle, right)
         kernel = lowrank_core(base, left, right, weight, a.dtype)
-    solve = inv(base)
+    solve = computed_inverse(base)
     correction = solve @ left @ inv(kernel) @ right @ solve
     yield solve - (correction if literal_one(weight) else correction * weight)
 
@@ -378,7 +409,7 @@ def eliminate_block(a: Block) -> Iterator[Operator]:
             continue
         if congruent and positive_definite in props:
             base = assume(base, positive_definite)
-        pivot = inv(base)
+        pivot = computed_inverse(base)
         basis = unit(left @ pivot)
         complement = _block_complement(other, left, pivot, right)
         if congruent:
@@ -538,6 +569,7 @@ rules = (
     factor_out_kronecker,
     factor_out_product,
     multiply_kronecker,
+    distribute_weighted_inverse,
     woodbury,
     eliminate_block,
     invert_unit_block,
