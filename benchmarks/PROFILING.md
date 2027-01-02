@@ -2,7 +2,7 @@
 
 These are single-process diagnostics for #257. The published five-process suite and
 its files remain separate. [Raw profiles](results/w44-profiles.jsonl) contain one
-JSON report per invocation, including all warm samples. The four full runs used
+JSON report per invocation, including all timed samples. The four full runs used
 `ffb1465e`. Two additional JAX runs at `882ec093` isolated the logdet derivative
 and tested a guarded tridiagonal kernel. Both commits have the library from
 `fb002b57` (version 0.8.0).
@@ -63,6 +63,15 @@ autograd backward both run inside every timed call. GPyTorch 1.16 is eager only.
 A full-graph capture probe stopped at `_pickle.dumps` in operator memoization.
 Driver 535.183.01 on nvidia5 precludes the Torch CUDA 13.2 wheel.
 
+**First JAX sample.** In each recorded JAX process, the first timed call of
+the first Structax method includes a recompile. The pre-existing lazy import
+of `jax.extend.random` during warm-up changes the JIT cache state. In a fresh
+GPU process, compilation logs showed two traces of `noisy`, including a
+persistent-cache hit on the second call. Preloading the module reduced this
+to one trace. The full GPU run recorded 138 ms for that first product sample
+and about 13 ms thereafter. All nine samples, including the first, contribute
+to the reported median. Use a second synchronized warm-up for future runs.
+
 All compared methods return the same mathematical outputs. The runner checks the
 entire output tree, shapes, dtype, finiteness and elementwise agreement at
 `rtol=1e-9, atol=1e-10`. `structax-off` only disables residual verification.
@@ -109,31 +118,33 @@ ran on the same EPYC 7272 node. Maximum absolute difference over 122 rows was
 | exp(A)b / spectral | 1.01 | 1.09 | 2.25 | 1.18 |
 | exp(A)b / dense exp | 5.67 | 1.18 | 1.86 | 0.95 |
 
-## Targets for #257
+## W5-1 priorities for #257
 
 Paths below are relative to `src/structax/`. Gaps estimate headroom on these
 inputs. Any change needs to preserve status, limits, input identity and AD.
 
-1. **Width-one SPD solves.** `backends/structured.py` runs
-   `banded_cholesky` and two `banded_substitution` scans. HLO has three
-   8,192-trip loops even with residuals off (296.24 → 296.10 ms GPU).
-   Lineax calls cuSPARSE gtsv2 once (0.313 ms) or LAPACK dgtsv on CPU
-   (0.211 vs 0.359 ms). In the second run, `guarded-gtsv` with strict diagonal
-   dominance and an independent residual took 0.326 vs 291.53 ms GPU and
-   0.284 vs 0.387 ms CPU. Investigate a native JAX solve for eligible inputs
-   with the original fallback and all checks. The probe alone cannot certify
-   general PD, extreme scales or derivative behavior.
-2. **GP backward, #319.** `calculus/derivatives.py:jacobi_variation` enters
+1. **Scalar Kalman innovations.** Specialize the 1×1 solve and logdet in
+   `state_space/_numerics.py:_innovation` while preserving scaling, per-column
+   residuals, failure handling and the Joseph update. The current `_pd` path
+   issues 16 triangular solves and 11 Cholesky calls over eight serial Inductor
+   steps. Separate review probes reduced serial JAX CPU time from 74.8 to
+   3.9 ms and measured a 2.1× GPU speedup at T = 2,048.
+2. **Width-one SPD solves on accelerators.** Prefer the existing
+   `families/banded/laws.py:solve_banded_cyclic` for eligible systems and
+   refine the substitution range check described below. The 947× gap to
+   Lineax comes from default plan selection and sequential fallbacks.
+   Structax already has a sub-millisecond route without a vendor gtsv kernel.
+3. **GP backward, #319.** `calculus/derivatives.py:jacobi_variation` enters
    `calculus/second.py:woodbury_trace`. Rank 20 takes the bordered route here.
    Both logdet-only AD and NLL AD add a 40×40 LU to the 20×20 Cholesky.
    The large contractions around the border dominate. A separate Torch shape
    trace saw three (20×100000)(100000×20) and three (100000×20)(20×20)
    batched products. Inductor spent 51 ms across six bmm calls. GPU compiler
    estimates for logdet AD alone were 706 vs 174 MFLOP, and 784 vs 280 for
-   NLL AD. CPU logdet AD alone cost 109 vs 24 ms. Target reuse of the
-   capacitance factor on safe inputs, retaining cancellation handling.
+   NLL AD. CPU logdet AD alone cost 109 vs 24 ms. Reuse the capacitance
+   Cholesky factor on safe inputs, retaining cancellation handling.
    Full NLL gaps were 1.58 ms GPU, 72 ms JAX CPU and 65 ms Inductor.
-3. **Torch Kronecker layouts.** Trace `generic/closure_apply.py:apply_kron`
+4. **Torch Kronecker layouts.** Trace `generic/closure_apply.py:apply_kron`
    through `operators/expressions.py:apply_axis` and `backends/torch.py:_matmul`.
    An eager shape trace shows 128 batched 128×128 by 128×17 products versus
    17 square products per call for Woodbury. Inductor's two bmm calls cost
@@ -142,14 +153,43 @@ inputs. Any change needs to preserve status, limits, input identity and AD.
    in eager. In Inductor its two eigensolves match at 3.1 ms. Residuals explain
    1.70 ms of the 2.63 ms sum gap. JAX CPU adds two dots for sum verification
    and four for product, with matching eigensolver counts.
-4. **Scalar innovations.** `state_space/_numerics.py:_innovation` uses
-   `_pd` for a 1×1 system every step. Inductor serial has 16 triangular solves
-   and 11 Cholesky calls over eight steps. JAX serial retains two triangular
-   solve sites inside a 16,384-step recurrence. Even without verification,
-   CPU serial takes 61.65 vs 1.55 ms and GPU 2359 vs 570 ms. Investigate a
-   scalar rule with equivalent scaling, failure and residual semantics.
-   The unchecked recurrence also skips Joseph stabilization, so only a
-   fraction of these gaps may be recoverable.
+
+### Why the default tridiagonal plan loses
+
+The hardware-independent default chooses banded Cholesky followed by two
+triangular substitutions. Only the factorization always scans all 8,192 rows.
+On GPU, `backends/jax_parallel.py:_reduce_rows` first tries O(log n) depth
+cyclic reduction for each substitution. Products of nonzero multipliers
+underflow on these inputs. The `_in_range` check at `safe_product` rejects
+both candidates, so both substitutions fall back to scans. The three loops
+in static HLO include these conditional branches.
+
+Separate RTX 3090 probes at `8ececa19` used the same inputs, residual checks
+and zero dense-formation cap. Times are medians after two synchronized calls,
+with seven solves or five gradients per method. These probes are outside the
+JSONL table.
+
+- **Fallback isolation.** Accepting finite multiplier products just for this
+  diagnostic changed both candidate flags from false to true. Time fell from
+  329.64 to 83.24 ms with a maximum solution error of 5.55e-16 against SciPy.
+  The Cholesky scan remains. A production fix must still detect underflow
+  that affects the solution.
+- **Plan selection.** Excluding `banded_cholesky` and `banded_lu` from the
+  probe's rule set selected `solve_banded_cyclic` for the whole system. It
+  took 0.57 ms. Gradients of ½ bᵀA⁻¹b with respect to both bands and b fell
+  from 449.79 to 0.59 ms. With all rules enabled, `stx.explain` showed the
+  same rule under the calibrated limits below. That solve took 0.48 ms.
+  Both cyclic solves agreed with SciPy within 6.67e-16.
+
+  ```python
+  profile = stx.api.calibrate_hardware(backend="jax", dtype=jnp.float64)
+  limits = stx.Limits(max_dense_entries=0, cost_model=profile)
+  ```
+
+- **Failure semantics.** Setting the first diagonal entry to −1 made both
+  plans reject the input. The cyclic plan returned `UNRESOLVED` and the
+  Cholesky plan returned `VIOLATED`. Resolve that distinction before changing
+  the default.
 
 ## Structural costs and tradeoffs
 
