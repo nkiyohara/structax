@@ -178,31 +178,26 @@ def _row_tiles(x):
     return k.pad(x, after=count * rows - n).reshape((count, rows, *x.shape[1:]))
 
 
-def _border_rows(d, leverage, rank):
-    """Prioritize high leverage, then the smallest remaining diagonal pivots."""
-    # At most r rows can exceed r/(r+1). Break ties as in _border.
-    high = leverage > (rank / (rank + 1))
-    priority = k.where(high, 0, k.abs(d))
-    rows = d.shape[0] - 1 - k.argsort(k.flip(priority))[:rank]
+def _border_rows(d, u, unit):
+    """Select the highest leverages, then order the pivots as in _border."""
+    # C may be too ill-conditioned to rank the rows using its inverse.
+    # With [D⁻¹ᐟ² U; I] = Q R, leverage is the squared row norm of Q.
+    n, rank = u.shape
+    weighted = u / k.sqrt(k.real(d))[:, None]
+    q, _ = k.qr(k.concatenate((weighted, unit)))
+    leverage = k.sum(_abs2(q[:n]), axis=1)
+    rows = n - 1 - k.argsort(-k.flip(leverage))[:rank]
     # The LU pivot checks depend on the order, even for the same set of rows.
     return k.gather(rows, k.argsort(k.abs(k.gather(d, rows))))
 
 
-def _bordered_gram_inverse(u, d, h, indices):
-    """Invert the bordered system only on the branch at risk of cancellation."""
-    rank = u.shape[1]
-
-    def add(total, block):
-        basis, weight = block
-        return total + k.conj(basis).T @ (weight[:, None] * basis), weight[0]
-
-    unit = k.eye(u, n=rank, dtype=u.dtype)
-    gram = k.scan(add, unit, (_row_tiles(u), _row_tiles(h)))[0]
-    selected = k.gather(u, indices)
-    top = _horizontal(k.diag(k.gather(d, indices)), selected)
-    bottom = _horizontal(-k.conj(selected).T, gram)
+def _bordered_gram_inverse(z, d, size, indices):
+    """Invert the equilibrated bordered system with the usual LU checks."""
+    rank = z.shape[1]
+    selected = k.gather(z, indices) / size[:, None]
+    top = _horizontal(k.diag(k.gather(d, indices) / size / size), selected)
+    bottom = _horizontal(-k.conj(selected).T, k.eye(z, n=rank, dtype=z.dtype))
     core = k.concatenate((top, bottom))
-    # Same checks as the dense LU and triangular solve in _bordered_inverse.
     packed, pivots = k.lu(core)
     scale = k.max(k.abs(k.triu(packed)), axis=1)
     valid = k.all(k.isfinite(packed)) & resolved(k.diagonal(packed), scale)
@@ -213,31 +208,37 @@ def _bordered_gram_inverse(u, d, h, indices):
     return k.where(valid & k.all(k.isfinite(inverse)), inverse, float("nan"))
 
 
-def _bordered_gram_actions(u, d, leverage):
+def _bordered_gram_actions(u, d):
     """Compute diag(A⁻¹) and A⁻¹ U without subtracting nearly equal terms."""
     n, rank = u.shape
-    indices = _border_rows(d, leverage, rank)
-    selected = k.scatter_add(k.ones((rank,), dtype=leverage.dtype, like=d), indices, n=n)
-    high = selected > 0
+    unit = k.eye(u, n=rank, dtype=u.dtype)
+    indices = _border_rows(d, u, unit)
+    selected = k.scatter_add(k.ones((rank,), dtype=d.dtype, like=d), indices, n=n)
+    high = k.real(selected) > 0
     h = k.where(high, 0, 1 / k.where(high, 1, d))
-    bordered = _bordered_gram_inverse(u, d, h, indices)
-    # E selects the bordered rows. For B⁻¹ = [[P,Q],[R,S]] use
-    # A⁻¹ U = H U S − E Q and diag(A⁻¹) = diag(H − H U S Uᴴ H + E P Eᵀ).
+
+    # For H the reciprocal outside the border, factor I + Uᴴ H U = Rᴴ R
+    # without forming the Gram. Congruence by diag(1/size, R⁻¹) makes
+    # the lower block identity and normalizes the selected Schur diagonals.
+    _, root = k.qr(k.concatenate((k.sqrt(k.real(h))[:, None] * u, unit)))
+    z = k.solve_triangular(root.T, u.T, lower=True).T
+    size = k.sqrt(k.real(k.gather(d, indices)) + k.sum(_abs2(k.gather(z, indices)), axis=1))
+    bordered = _bordered_gram_inverse(z, d, size, indices)
     p, q = bordered[:rank, :rank], bordered[:rank, rank:]
 
     def apply_tile(s, block):
         basis, weight = block
         return s, (weight[:, None] * basis) @ s
 
-    _, tiles = k.scan(apply_tile, bordered[rank:, rank:], (_row_tiles(u), _row_tiles(h)))
+    _, tiles = k.scan(apply_tile, bordered[rank:, rank:], (_row_tiles(z), _row_tiles(h)))
     w = tiles.reshape((-1, rank))[:n]
-    gap = 1 - k.real(k.sum(w * k.conj(u), axis=1))
-    # If the capacitance was too ill-conditioned to identify all such
-    # rows, never report a cancelled diagonal as a zero derivative.
+    gap = 1 - k.real(k.sum(w * k.conj(z), axis=1))
     valid = _failed_unless(k.all(gap > float(np.finfo(canonical_dtype(gap)).eps) ** 0.5))
-    diagonal = h * gap * valid + k.scatter_add(k.diagonal(p), indices, n=n)
-    w = w * valid - k.scatter_add(q, indices, n=n)
-    return k.concatenate((diagonal[None, :], w.T))
+    diagonal = h * gap * valid + k.scatter_add(k.diagonal(p) / size / size, indices, n=n)
+    # Undo the congruence: A⁻¹ U = (H Z S − E diag(1/size) Q) R⁻ᴴ.
+    w = w * valid - k.scatter_add(q / size[:, None], indices, n=n)
+    action = k.solve_triangular(k.conj(root), w.T, lower=False)
+    return k.concatenate((diagonal[None, :], action))
 
 
 def _gram_actions(d, u, inverse):
@@ -252,7 +253,7 @@ def _gram_actions(d, u, inverse):
     bound = (int(rank) + k.sum(mass)) * k.sum(k.real(k.diagonal(inverse)))
     safe = k.all(leverage < 0.5) & (bound < float(np.finfo(mass.dtype).eps) ** -0.5)
     fallback = k.call_if(
-        ~safe, _bordered_gram_actions, u, d, leverage, shape=(rank + 1, n), dtype=inverse.dtype
+        ~safe, _bordered_gram_actions, u, d, shape=(rank + 1, n), dtype=inverse.dtype
     )
     return k.where(safe, (1 - leverage) / d, fallback[0]), k.where(safe, w, fallback[1:].T)
 

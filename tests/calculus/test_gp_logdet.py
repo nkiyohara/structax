@@ -176,9 +176,9 @@ def bordered_pivots(monkeypatch):
     pivots = []
     solve = second._bordered_gram_inverse
 
-    def record(u, d, h, indices):
+    def record(z, d, size, indices):
         jax.debug.callback(pivots.append, indices)
-        return solve(u, d, h, indices)
+        return solve(z, d, size, indices)
 
     monkeypatch.setattr(second, "_bordered_gram_inverse", record)
     return pivots
@@ -221,3 +221,16 @@ def test_high_leverage_pivots_follow_diagonal_order(bordered_pivots):
             np.testing.assert_allclose(got, want, rtol=2e-12, atol=2e-12)
         jax.effects_barrier()
         np.testing.assert_array_equal(bordered_pivots, [[0, 2, 1]])
+
+
+def test_border_with_a_large_unselected_gram():
+    # Four tiny pivots but only three border slots. The repeated direction
+    # leaves a term of order 1/t in the unscaled LU, hiding a unit pivot.
+    t = 2.0**-64
+    d = jnp.ones(9).at[:4].set(t)
+    u = jnp.eye(9, 3).at[3, 2].set(1.0)
+    with stx.use_backend("jax"):
+        diagonal, action = jax.jit(jax.grad(_logdet, (0, 1)))(d, u)
+    expected = jnp.ones_like(d).at[2:4].set((1 + t) / (t * (2 + t)))
+    np.testing.assert_allclose(diagonal, expected, rtol=2e-12)
+    np.testing.assert_allclose(action, 2 * u / jnp.array([1 + t, 1 + t, 2 + t]), rtol=2e-12)
