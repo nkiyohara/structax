@@ -83,13 +83,14 @@ def _block_diagonal(blocks):
 
 
 def _adjoints_agree(lower, diagonal, upper):
-    roots = k.sqrt(k.abs(_block_diagonal(diagonal)))
+    # A finite complex diagonal can overflow abs before its imaginary part is checked.
+    roots = k.sqrt(k.component_abs(_block_diagonal(diagonal)))
     rows, cols = roots[:, :, None], roots[:, None, :]
     width = diagonal.shape[-1]
     finite, matches = entries_match(diagonal, _transpose(diagonal), rows * cols, width)
     # Upper block i connects the rows of block i to the columns of block i + 1.
     off_finite, off_matches = entries_match(upper, _transpose(lower), rows[:-1] * cols[1:], width)
-    return finite & off_finite & matches & off_matches
+    return finite & off_finite, matches & off_matches
 
 
 def block_tridiagonal_cholesky(a: BlockBanded) -> Operator:
@@ -103,8 +104,8 @@ def block_tridiagonal_cholesky(a: BlockBanded) -> Operator:
         return k.matmul(off, _adjoint(off)), factor, off
 
     _, factors, off = semiseparable_factor_scan(step, state, diagonal, k.pad(lower, after=1))
-    is_hermitian = _adjoints_agree(lower, diagonal, upper)
-    status = verify_promise(positive_definite, a, is_hermitian & k.all(k.isfinite(factors)))
+    finite, matches = _adjoints_agree(lower, diagonal, upper)
+    status = verify_promise(positive_definite, a, finite & matches & k.all(k.isfinite(factors)))
     root = BlockBidiagonal(guard(factors, status), guard(off[:-1], status))
     return root @ root.H
 
@@ -146,7 +147,9 @@ def block_tridiagonal_lu(a: BlockBanded) -> Operator:
     statuses = [require(k.all(valid))]
     # Indefinite Hermitian systems use LU, which by itself accepts either triangle.
     if hermitian in properties_of(a):
-        statuses.append(verify_promise(hermitian, a, _adjoints_agree(lower, diagonal, upper)))
+        finite, matches = _adjoints_agree(lower, diagonal, upper)
+        statuses.append(require(finite))
+        statuses.append(verify_promise(hermitian, a, k.where(finite, matches, True)))
     left = BlockBidiagonal(guard(left_diagonal, *statuses), guard(left_off[1:], *statuses))
     right = BlockBidiagonal(
         guard(right_diagonal, *statuses), guard(right_off[:-1], *statuses), lower=False

@@ -2,15 +2,19 @@
 
 from collections import deque
 from collections.abc import Iterator
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
+from math import sqrt
 from typing import Any, ClassVar, cast
+
+import numpy as np
 
 from .... import kernels as k
 from ....backends import canonical_dtype
 from ....calculus.derivatives import pseudoinverse_pullback
 from ....calculus.symmetry import assembled_around, entries_match
 from ....calculus.tangents import pseudoinverse_tangent
+from ....checks import structure_tolerance
 from ....errors import Unsupported
 from ....fields import static
 from ....ir import ask, guard, require, verify_promise
@@ -158,16 +162,37 @@ def _product_support(left, right):
     return tuple(pairs), tuple(take_left), tuple(take_right)
 
 
-def _assemble_part(a, dtype, like):
+@dataclass(frozen=True, repr=False, eq=False)
+class _AssembledSparse(StaticSparse):
+    """A Hermitian assembly with the sum of term magnitudes at each coordinate."""
+
+    _serializable: ClassVar[bool] = False
+    magnitudes: Array = field(kw_only=True)
+
+
+def _term_magnitudes(a, dtype):
+    if isinstance(a, _AssembledSparse):
+        return a.magnitudes
+    terms = k.abs(k.astype(a.values, dtype=dtype))
+    if a.coalesce is not None:
+        terms = k.scatter_add(terms, _indices(a.coalesce, terms), n=len(a.rows))
+    return terms
+
+
+def _assemble_part(a, dtype, like, *, absolute=False):
     if isinstance(a, StaticSparse):
+        if absolute:
+            return _term_magnitudes(a, dtype), tuple(zip(*_pattern(a), strict=True))
         a = replace(a, values=guard(a.values, require(k.all(k.isfinite(a.values)))))
-    values, pairs = _assemble_values(a, dtype, like)
+    values, pairs = _assemble_values(a, dtype, like, absolute=absolute)
+    if absolute:
+        return (k.abs(values) if isinstance(a, Leaf) else values), pairs
     # Guard each operand before gathering its participating coordinates: a
     # nonfinite entry outside the product support still invalidates the input.
     return guard(values, require(k.all(k.isfinite(values)))), pairs
 
 
-def _assemble_values(a, dtype, like):
+def _assemble_values(a, dtype, like, *, absolute=False):
     if isinstance(a, StaticSparse):
         return k.astype(stored_values(a, dtype=dtype), dtype=dtype), tuple(
             zip(*_pattern(a), strict=True)
@@ -209,17 +234,19 @@ def _assemble_values(a, dtype, like):
             if isinstance(a, Block):
                 column_start = 0
             for part in row:
-                entries, support = _assemble_part(part, dtype, like)
+                entries, support = _assemble_part(part, dtype, like, absolute=absolute)
                 values.append(entries)
                 pairs.extend((i + row_start, j + column_start) for i, j in support)
                 column_start += part.shape[1]
             row_start += row[0].shape[0]
         return _accumulate(k.concatenate(tuple(values)), tuple(pairs))
     if isinstance(a, Sum):
-        parts = [_assemble_part(part, dtype, like) for part in a.terms]
+        parts = [_assemble_part(part, dtype, like, absolute=absolute) for part in a.terms]
         values = k.concatenate(
             tuple(
-                guard(
+                k.mul(values, abs(weight))
+                if absolute
+                else guard(
                     k.mul(values, weight),
                     require(k.isfinite(k.ones((), dtype=dtype, like=values) * weight)),
                 )
@@ -229,9 +256,9 @@ def _assemble_values(a, dtype, like):
         return _accumulate(values, tuple(pair for _, pairs in parts for pair in pairs))
 
     first, *remaining = a.factors
-    values, pairs = _assemble_part(first, dtype, like)
+    values, pairs = _assemble_part(first, dtype, like, absolute=absolute)
     for part in remaining:
-        right, support = _assemble_part(part, dtype, like)
+        right, support = _assemble_part(part, dtype, like, absolute=absolute)
         pairs, left_slots, right_slots = _product_support(pairs, support)
         terms = k.mul(
             k.gather(values, _indices(left_slots, values)),
@@ -269,6 +296,20 @@ def _assembled(a):
     properties = properties_of(a)
     if _hermitian_block_grid(a):
         properties = properties | {hermitian}
+    if hermitian in properties:
+        # Traverse the same supports with absolute weights and operands. This
+        # retains the size of contributions even through nested cancellations.
+        magnitudes, _ = _assemble_part(a, dtype, base.values, absolute=True)
+        return _AssembledSparse(
+            values,
+            rows,
+            cols,
+            a.shape,
+            properties=properties,
+            ordering=base.ordering,
+            max_nnz=min(limits, default=None),
+            magnitudes=magnitudes,
+        )
     return static_sparse(
         values,
         rows,
@@ -310,21 +351,40 @@ def _factor_values(a, dtype):
     return k.where(resolved, values, 0), resolved
 
 
+def _cancellation_scale(lower, upper, diagonal, terms, n):
+    # As in calculus.symmetry, allow rounding of the terms before they cancel,
+    # but retain at least half the digits on the pair's own scale.
+    local = k.maximum(diagonal, k.maximum(k.component_abs(lower), k.component_abs(upper)))
+    tolerance = structure_tolerance(max(1, n), terms.dtype)
+    growth = max(1.0, sqrt(np.finfo(terms.dtype).eps) / tolerance)
+    # Cap the allowance without multiplying an already large entry by growth.
+    too_large = terms / growth > local
+    cap = k.where(too_large, local, 0) * growth
+    return k.maximum(local, k.where(too_large, cap, terms))
+
+
 def _verify_hermitian(a, values, pattern, resolved):
     pairs = sorted({(max(i, j), min(i, j)) for i, j in pattern})
     sentinel = len(pattern)
     padded = k.concatenate((values, k.zeros((1,), dtype=values.dtype, like=values)))
 
-    def gather(coords):
+    def gather(coords, entries=padded):
         slots = tuple(pattern.get(pair, sentinel) for pair in coords)
-        return k.gather(padded, _indices(slots, padded))
+        return k.gather(entries, _indices(slots, entries))
 
+    mirrors = tuple((j, i) for i, j in pairs)
     lower = gather(pairs)
-    upper = gather((j, i) for i, j in pairs)
+    upper = gather(mirrors)
     # Missing diagonals contribute zero, leaving the pair's own scale intact.
     left = k.sqrt(k.abs(gather((i, i) for i, _ in pairs)))
     right = k.sqrt(k.abs(gather((j, j) for _, j in pairs)))
-    _, holds = entries_match(lower, upper, left * right, a.shape[0])
+    scale = left * right
+    if isinstance(a, _AssembledSparse) or a.coalesce is not None:
+        terms = _term_magnitudes(a, values.dtype)
+        terms = k.concatenate((terms, k.zeros((1,), dtype=terms.dtype, like=terms)))
+        before = k.maximum(gather(pairs, terms), gather(mirrors, terms))
+        scale = _cancellation_scale(lower, upper, scale, before, a.shape[0])
+    _, holds = entries_match(lower, upper, scale, a.shape[0])
     status = verify_promise(hermitian, a, k.where(resolved, holds, True))
     return padded, status, resolved & holds
 

@@ -121,3 +121,100 @@ def test_block_tridiagonal_mirror_scale(backend, between_blocks, mirror):
     else:
         assert int(result.status) == stx.Status.VIOLATED
         assert np.isnan(to_host_array(result.value))
+
+
+@pytest.mark.parametrize("noise", [1e-2, 1e-3])
+def test_sparse_posterior_logdet_after_cancellation(backend, noise):
+    prior = np.eye(4)
+    prior[:3, :3] = [[1, 0.6, 0.36], [0.6, 1, 0.6], [0.36, 0.6, 1]]
+    innovation = prior[:3, :3] + noise * np.eye(3)
+    gain = prior[:, :3] @ np.linalg.inv(innovation)
+    p, s = (_sparse(backend, a, stx.positive_definite) for a in (prior, innovation))
+    rows, cols = np.nonzero(gain)
+    k = static_sparse(backend.array(gain[rows, cols]), rows, cols, gain.shape)
+    posterior = stx.assume(p - k @ s @ k.H, stx.positive_definite)
+    result = stx.results(stx.logdet(posterior), limits=LIMITS)
+    assert int(result.status) == stx.Status.OK
+    reference = np.linalg.slogdet(prior - gain @ innovation @ gain.T)[1]
+    np.testing.assert_allclose(to_host_array(result.value), reference, rtol=1e-13)
+
+
+def test_sparse_indefinite_congruence_after_cancellation(backend):
+    # The first two columns cancel, leaving a positive and a negative square.
+    x, y = 1.234, 1.9
+    matrix = np.array([[x, 3 * x, 0.05, 0], [y, 3 * y, 0, 0.05]])
+    rows, cols = np.nonzero(matrix)
+    m = static_sparse(backend.array(matrix[rows, cols]), rows, cols, matrix.shape)
+    d = stx.diag(backend.array([1.0, -1 / 9, 1.0, -1.0]))
+    result = stx.results(inertia(m @ d @ m.H), limits=LIMITS)
+    assert int(result.status) == stx.Status.OK
+    np.testing.assert_array_equal(to_host_array(result.value), [1, 1, 0])
+
+
+@pytest.mark.parametrize("duplicates", [False, True])
+@pytest.mark.parametrize("skew", [0.0, 0.001])
+def test_sparse_pair_after_local_cancellation(backend, duplicates, skew):
+    # Two orders of summation for a symmetric pair, with an unrelated large entry.
+    left = np.array([[1e17, 0, 0], [0, 0.001, 1], [0, -0.9, 0.001]])
+    right = np.array([[0, 0, 0], [0, 0, -0.9], [0, -0.1 + skew, 0]])
+    last = np.array([[0, 0, 0], [0, 0, -0.1], [0, 1, 0]])
+    if duplicates:
+        part, rows, cols = np.nonzero([left, right, last])
+        values = np.stack((left, right, last))[part, rows, cols]
+        a = static_sparse(backend.array(values), rows, cols, left.shape, stx.positive_definite)
+    else:
+        terms = []
+        for t in (left, right, last):
+            rows, cols = np.nonzero(t)
+            terms.append(static_sparse(backend.array(t[rows, cols]), rows, cols, t.shape))
+        a = stx.assume(terms[0] + terms[1] + terms[2], stx.positive_definite)
+    result = stx.results(stx.logdet(a), limits=LIMITS)
+    if skew:
+        assert int(result.status) == stx.Status.VIOLATED
+        assert np.isnan(to_host_array(result.value))
+    else:
+        assert int(result.status) == stx.Status.OK
+        np.testing.assert_allclose(to_host_array(result.value), np.log(1e11), rtol=1e-14)
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf])
+def test_block_hermitian_lu_nonfinite(backend, bad):
+    a = block_tridiagonal(
+        backend.array([[[2.0]], [[3.0]]]),
+        backend.array([[[bad]]]),
+        stx.hermitian,
+        upper=backend.array([[[1.0]]]),
+    )
+    rhs = backend.array(np.ones(2))
+    queries = stx.solve(a, rhs), stx.quadratic_form(stx.inv(a), rhs)
+    with np.errstate(invalid="ignore"):
+        results = stx.results(queries, limits=LIMITS)
+    for result in results:
+        assert int(result.status) == stx.Status.UNRESOLVED
+        assert np.isnan(to_host_array(result.value)).all()
+
+
+def test_block_cholesky_overflowing_complex_diagonal(backend):
+    a = block_tridiagonal(
+        backend.array([[[1.5e308 + 1.5e308j]]]),
+        backend.array(np.empty((0, 1, 1), dtype=complex)),
+        stx.positive_definite,
+    )
+    with np.errstate(over="ignore", invalid="ignore"):
+        result = stx.results(stx.logdet(a), limits=LIMITS)
+    assert int(result.status) == stx.Status.VIOLATED
+    assert np.isnan(to_host_array(result.value))
+
+
+def test_duplicate_cancellation_cannot_hide_a_finite_asymmetric_pair(backend):
+    # Even on the pair itself, a large cancelling prefix cannot justify 80% skew.
+    a = static_sparse(
+        backend.array([2.0, 1e17, -1e17, 1.0, 0.2, 2.0]),
+        (0, 0, 0, 0, 1, 1),
+        (0, 1, 1, 1, 0, 1),
+        (2, 2),
+        stx.positive_definite,
+    )
+    result = stx.results(stx.logdet(a), limits=LIMITS)
+    assert int(result.status) == stx.Status.VIOLATED
+    assert np.isnan(to_host_array(result.value))
