@@ -522,3 +522,104 @@ def test_projection_inside_longer_products(stream):
             plan = stx.plan(bad, limits=_limits(stream))
             assert int(plan.results(bad).status) == stx.Status.UNRESOLVED
             assert plan.results(good).ok
+
+
+@pytest.mark.parametrize("low_rank", [False, True])
+def test_conditioned_variance_with_inverse_in_observation(low_rank):
+    from structax.distributions import Gaussian
+
+    with stx.use_backend("numpy"):
+        u = np.arange(8).reshape(4, 2) / 20
+        k = np.eye(4) + u @ u.T
+        covariance = stx.identity(4) + stx.low_rank(u) if low_rank else stx.dense(k)
+        limits = stx.Limits(max_dense_entries=64, working_dtype="float64")
+        prior = Gaussian.from_covariance(covariance, limits=limits).factor()
+        design = np.arange(20).reshape(5, 4) / 10
+        h = stx.dense(design) @ stx.inv(prior.operator)
+        precision = stx.diag(np.ones(5), stx.positive_semidefinite)
+        post = prior.condition(h, np.ones(5), noise_precision=precision)
+        result = post.variance.results()
+        assert result.ok
+        reference = k - design.T @ np.linalg.solve(
+            np.eye(5) + design @ np.linalg.solve(k, design.T), design
+        )
+        np.testing.assert_allclose(result.value, reference.diagonal())
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_zero_direction_in_solve_chain(stream):
+    with stx.use_backend("numpy"):
+        a = stx.inv(stx.dense(np.array([[2.0, 1.0], [1.0, 3.0]])))
+        b = stx.inv(stx.dense(np.eye(2)))
+        q = stx.diagonal(a @ stx.diag(np.array([1.0, 0.0])) @ b)
+        result = stx.results(q, limits=_limits(stream))
+        assert result.ok
+        np.testing.assert_allclose(result.value, [0.6, 0.0])
+        for zero in (stx.diag(np.zeros(2)), stx.dense(np.zeros((2, 2)))):
+            result = stx.results(stx.diagonal(a @ zero @ b), limits=_limits(stream))
+            assert result.ok
+            np.testing.assert_array_equal(result.value, np.zeros(2))
+
+
+@pytest.mark.parametrize("readout", [stx.trace, stx.diagonal])
+def test_thin_multiplier_cancelling_projection(readout):
+    k, m = _cancelling_projection(1e-9)
+    with stx.use_backend("numpy"):
+
+        def query(matrix):
+            u = stx.dense(m[:, 1:2])
+            weight = stx.dense(np.eye(3)[1:2])
+            return readout(stx.inv(stx.dense(matrix)) @ u @ weight)
+
+        plan = stx.plan(query(k))
+        assert int(plan.results(query(k)).status) == stx.Status.UNRESOLVED
+        good = plan.results(query(np.eye(3)))
+        assert good.ok
+        np.testing.assert_allclose(good.value, m.trace() if readout is stx.trace else m.diagonal())
+
+
+@pytest.mark.parametrize(
+    "dtype,condition", [(np.float32, 1e4), (np.float64, 1e8), (np.float64, 1e10)]
+)
+def test_weighted_inverse_square_trace(dtype, condition):
+    k = np.array([[1 + 2 / condition, 1], [1, 1 + 2 / condition]], dtype)
+    with stx.use_backend("numpy"):
+        b = stx.inv(stx.dense(k))
+        d = stx.diag(np.array([1, 2], dtype))
+        result = stx.results(stx.trace(b @ d @ b))
+        assert result.ok
+        inverse = _exact_inverse(k)
+        reference = (inverse @ np.diag([1, 2]) @ inverse).trace()
+        np.testing.assert_allclose(
+            result.value, float(reference), rtol=4 * np.finfo(dtype).eps * condition
+        )
+
+
+@pytest.mark.parametrize(
+    "dtype,condition",
+    [(np.float32, 1e4), (np.float64, 1e8), (np.float64, 1e10), (np.float64, 1e12)],
+)
+def test_roundoff_between_cyclic_solves(dtype, condition):
+    q = np.array([[0.8, -0.6], [0.6, 0.8]], dtype)
+    k = (q * np.array([1, 1 / condition], dtype)) @ q.T
+    v = q[:, :1] @ q[:, :1].T
+    with stx.use_backend("numpy"):
+
+        def query(rotation, middle):
+            b = stx.inv(stx.dense(k))
+            factors = [b, stx.diag(np.ones(2, dtype)), b, stx.dense(middle)]
+            a, b, c, d = factors[rotation:] + factors[:rotation]
+            return stx.trace(a @ b @ c @ d)
+
+        inverse = _exact_inverse(k)
+        for rotation in range(4):
+            bad = query(rotation, v)
+            plan = stx.plan(bad, limits=_limits(True))
+            assert int(plan.results(bad).status) == stx.Status.UNRESOLVED
+            healthy = plan.results(query(rotation, np.eye(2, dtype=dtype)))
+            assert healthy.ok
+            np.testing.assert_allclose(
+                healthy.value,
+                float((inverse @ inverse).trace()),
+                rtol=4 * np.finfo(dtype).eps * condition,
+            )

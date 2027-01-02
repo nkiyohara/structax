@@ -15,7 +15,7 @@ from ..calculus.closure_parts import Array, checked_reciprocal
 from ..calculus.closure_parts import selected_principal as _selected_principal
 from ..calculus.network_facts import diagonal_network
 from ..checks import pivot_tolerance, resolved, scaled_length
-from ..fields import map_leaves
+from ..fields import dataclass_fields, map_leaves
 from ..ir import Value, ask, guard, require
 from ..ir.trace import can_form_dense, current
 from ..operators import (
@@ -784,15 +784,26 @@ def _inverse_diagonal_by_columns(a, offset, dtype, scale):
 
 
 def contains_projection(a: Operator) -> bool:
-    """A change of form must not hide an inverse product under a wrapper."""
-    return any(
-        isinstance(node, Product)
-        and any(
-            isinstance(part, Inverse) and not factored_forms.diagonal_expression(part)
-            for part in operators_in(node)
+    """Find projected solves under wrappers, stopping at each coefficient.
+
+    Products inside A describe the coefficient of A⁻¹. They do not
+    project its output and must remain eligible for a factored solve.
+    """
+
+    def visit(node, projected):
+        if isinstance(node, Inverse):
+            return projected and not factored_forms.diagonal_expression(node)
+        if isinstance(node, Factored):
+            return visit(node.operator, projected)
+        projected = projected or isinstance(node, Product)
+        return any(
+            visit(child, projected)
+            for field in dataclass_fields(type(node))
+            if not field.metadata.get("static")
+            for child in operators_in(getattr(node, field.name), nested=False)
         )
-        for node in operators_in(a)
-    )
+
+    return visit(a, False)
 
 
 def _has_inverse(a):
@@ -808,7 +819,7 @@ def _has_inverse(a):
     return False
 
 
-def _projected_apply(a, rhs):
+def _projected_apply(a, rhs, *, thin=False):
     """Check each solve on the actual input column before contracting its output.
 
     For z = A⁻¹ y the normwise factorization uncertainty is of order
@@ -822,20 +833,23 @@ def _projected_apply(a, rhs):
     if scale is None:
         if isinstance(a, Inverse):
             return ask(apply(a, rhs))
-        return a.action(rhs, _projected_apply)
+        return a.action(rhs, lambda part, x: _projected_apply(part, x, thin=thin))
     result = cast(Value, ask(apply(a, rhs)))
     power, length = scaled_length(result)
     source_power, source = scaled_length(rhs)
-    ok = _projection_growth(power, length, scale, source_power, source)
+    ok = _projection_growth(power, length, scale, source_power, source, thin=thin)
     return guard(result, require(ok))
 
 
-def _projection_growth(power, length, scale, source_power, source):
+def _projection_growth(power, length, scale, source_power, source, *, thin):
     bound, exponent, width = scale
     fraction, shift = kernels.frexp(bound)
-    # This tests only the backward error of an intermediate action.
-    # The output projection carries its own primal and dual check.
-    growth = length * fraction * pivot_tolerance(width, length.dtype)
+    tolerance = pivot_tolerance(width, length.dtype)
+    if thin:
+        # A rank-r cut keeps only r solved directions. Bound the missing
+        # dual gain conservatively without expanding to n solves.
+        tolerance = max(tolerance, pivot_tolerance(1, length.dtype, c=1) ** 0.5)
+    growth = length * fraction * tolerance
     ratio = growth / kernels.where(source > 0, source, 1)
     _, extra = kernels.frexp(ratio)
     ok = (
@@ -878,7 +892,8 @@ def _resolved_projection(value, scale, sensitivity, source):
     output, output_power = kernels.frexp(kernels.abs(value))
     relative = below(growth, power, output, output_power)
     absolute = below(growth * fraction, power + shift, magnitude, source_power)
-    zero = kernels.eq(magnitude, 0) & kernels.eq(growth, 0)
+    # A zero primal or dual direction annihilates the perturbation.
+    zero = kernels.eq(norm, 0)
     return zero | (kernels.isfinite(growth) & (growth > 0) & (relative | absolute))
 
 
@@ -935,17 +950,17 @@ def _gram_entries(inverse, rhs, scale):
     return values if scale is None else guard(values, _gram_status(values, scale, solved, rhs))
 
 
-def _projected_matrix(a):
+def _projected_matrix(a, *, thin=False):
     """Use the stored columns as RHS, retaining the planner's formation checks."""
     if isinstance(a, Product) and _has_inverse(a):
         first, *suffix = a.factors
         if isinstance(first, Dense) and int(first.shape[0]) < int(a.shape[1]):
             # Gᵀ A⁻¹ = (A⁻ᵀ G)ᵀ. Keep the solve thin on either side of the cut.
             columns = kernels.transpose(first.in_orientation(first.matrix))
-            return kernels.transpose(_projected_apply(reduce(matmul, suffix).T, columns))
+            return kernels.transpose(_projected_apply(reduce(matmul, suffix).T, columns, thin=thin))
         *prefix, last = a.factors
         rhs = ask(dense_entries(_map_exposed_inverses(last, _checked_inverse)))
-        return _projected_apply(reduce(matmul, prefix), rhs)
+        return _projected_apply(reduce(matmul, prefix), rhs, thin=thin)
     if isinstance(a, (Sum, BlockDiagonal, Kronecker)) and _has_inverse(a):
         a = _map_exposed_inverses(a, _checked_inverse)
     return ask(dense_entries(a))
@@ -1038,8 +1053,10 @@ def _chain_entries(query, *, stream):
                 y = _projected_apply(part, y)
         power, magnitude = _norm_product(scaled_length(x), scaled_length(y))
         primal = {}
+        multipliers = {}
         for i in range(last, first - 1, -1):
             part = a.factors[i]
+            rhs = y
             y = cast(Value, ask(apply(part, y)))
             if i in scales:
                 primal[i] = y
@@ -1048,6 +1065,10 @@ def _chain_entries(query, *, stream):
                 power = power - (shift + exponent)
                 magnitude = magnitude / fraction
             elif (size := part.norm_bound()) is not None:
+                # Rounding in V y perturbs V itself. Retain the input,
+                # since V may annihilate the amplified direction in y.
+                multipliers[i] = (size, 0, part.shape[1])
+                primal[i] = rhs
                 fraction, shift = kernels.frexp(size)
                 power = power + shift
                 magnitude = magnitude * fraction
@@ -1057,15 +1078,24 @@ def _chain_entries(query, *, stream):
         value = kernels.sum(cast(Value, x) * y, axis=0)
         checks = []
         for i in range(first, last + 1):
+            before = x
             x = cast(Value, ask(apply(a.factors[i].T, x)))
-            if i in scales:
-                scale = scales[i]
-                shift, length = _norm_product(scaled_length(x), scaled_length(primal[i]))
+            if i in primal:
+                # For a solve use the two solutions. For a multiplication
+                # xᵀ V y the sensitivity uses both incoming vectors.
+                scale = scales[i] if i in scales else multipliers[i]
+                dual = x if i in scales else before
+                shift, length = _norm_product(scaled_length(dual), scaled_length(primal[i]))
                 fraction, exponent = kernels.frexp(scale[0])
                 source = (power + exponent + scale[1], magnitude * fraction)
-                # Allocate the total error allowance equally across solves.
-                sensitivity = (shift, length * len(scales))
-                checks.append(require(_resolved_projection(value, scale, sensitivity, source)))
+                # Allocate the total error allowance equally across factors.
+                sensitivity = (shift, length * len(primal))
+                ok = _resolved_projection(value, scale, sensitivity, source)
+                if i in multipliers:
+                    # An identically zero V also has zero rounding error,
+                    # even when both incident directions are nonzero.
+                    ok = ok | kernels.eq(scale[0], 0)
+                checks.append(require(ok))
         return guard(value, *checks)
 
     if stream:
@@ -1155,12 +1185,13 @@ def _projected_product(query):
     # A stored inverse contributes A⁻ᵀ eᵢ on the left or A⁻¹ eⱼ on the
     # right. Check only the projections participating in the contraction.
     # No transpose solve is needed to read rows of an existing inverse.
+    thin = int(left.shape[1]) < int(count)
     x = (
-        _projected_matrix(left.T)
+        _projected_matrix(left.T, thin=thin)
         if isinstance(left, Product)
         else kernels.transpose(_projected_matrix(left))
     )
-    y = _projected_matrix(right)
+    y = _projected_matrix(right, thin=thin)
     rows, columns = x[:, row : row + count], y[:, col : col + count]
     result = as_original(kernels.sum(rows * columns, axis=0), dtype)
     for part, full, selected, multiplier in ((left, x, rows, columns), (right, y, columns, rows)):
@@ -1312,12 +1343,24 @@ def _cyclic_projection(a):
     )
 
 
+def _can_rotate_diagonal(a):
+    if not any(map(_diagonal_factor, a.factors)):
+        return False
+    # Rotating B D B to D B B would check B B as a single inverse
+    # of a squared coefficient, losing the two independent solve bounds.
+    return not _multiple_solves(a) or inverse_operand(_rotate_diagonal(a)[1]) is None
+
+
 def _weighted_chain(a):
     # Once trace_at_narrowest has moved a low-rank update to feature
     # space, check the projected solves there. Rotating back to a larger
     # diagonal would turn r directions into n column solves.
-    return _multiple_solves(a) and any(
-        _diagonal_factor(part) and int(part.shape[0]) <= int(a.shape[0]) for part in a.factors
+    return (
+        _multiple_solves(a)
+        and _can_rotate_diagonal(a)
+        and any(
+            _diagonal_factor(part) and int(part.shape[0]) <= int(a.shape[0]) for part in a.factors
+        )
     )
 
 
@@ -1376,7 +1419,7 @@ def _rotate_diagonal(a):
 
 @reduction(
     Trace,
-    where=lambda a: any(_diagonal_factor(p) for p in a.factors),
+    where=_can_rotate_diagonal,
     proof="Structax.Closure.trace_diagonal_mul",
 )
 def trace_with_diagonal(a: Product) -> Array:
