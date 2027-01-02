@@ -5,6 +5,7 @@ from typing import Any, NamedTuple
 import numpy as np
 
 from .. import kernels as k
+from ..checks import resolved
 from ..errors import Unsupported
 from ..fields import literal_one
 from ..ir import ask
@@ -168,21 +169,113 @@ def _capacitance(source, retained=None):
     return _held(retained, core)
 
 
-def _gram_trace(source, d, u, e, f, g, retained=None):
-    """Share the positive capacitance factor for rank-one and rank-two Grams.
+def _row_tiles(x):
+    """Keep the extra thin products in the fallback local to a row tile."""
+    n = x.shape[0]
+    rows = min(n, 1024)
+    count = (n + rows - 1) // rows
+    return k.pad(x, after=count * rows - n).reshape((count, rows, *x.shape[1:]))
 
-    For a row of high leverage compute the diagonal and thin action from
-    the row-deleted capacitance Cᵢ. Higher orders contract the retained factor
-    or solve the bordered system.
-    """
+
+def _border_rows(d, u, inverse):
+    """Prioritize high leverage, then the smallest remaining diagonal pivots."""
+    n, rank = u.shape
+
+    def quadratic(c, rows):
+        return c, k.real(k.sum((rows @ c) * k.conj(rows), axis=1))
+
+    # Large parallel rows can have low leverage. As in _excluded_rows,
+    # at most r rows can exceed r/(r+1). Break ties as in _border.
+    scores = k.scan(quadratic, inverse, _row_tiles(u))[1].reshape(-1)[:n]
+    high = scores > (rank / (rank + 1)) * k.real(d)
+    priority = k.where(high, 0, k.abs(d))
+    return n - 1 - k.argsort(k.flip(priority))[:rank]
+
+
+def _bordered_gram_inverse(u, d, h, indices):
+    """Invert the bordered system only on the branch at risk of cancellation."""
+    rank = u.shape[1]
+
+    def add(total, block):
+        basis, weight = block
+        return total + k.conj(basis).T @ (weight[:, None] * basis), weight[0]
+
+    unit = k.eye(u, n=rank, dtype=u.dtype)
+    gram = k.scan(add, unit, (_row_tiles(u), _row_tiles(h)))[0]
+    selected = k.gather(u, indices)
+    top = _horizontal(k.diag(k.gather(d, indices)), selected)
+    bottom = _horizontal(-k.conj(selected).T, gram)
+    core = k.concatenate((top, bottom))
+    # Same checks as the dense LU and triangular solve in _bordered_inverse.
+    packed, pivots = k.lu(core)
+    scale = k.max(k.abs(k.triu(packed)), axis=1)
+    valid = k.all(k.isfinite(packed)) & resolved(k.diagonal(packed), scale)
+    unit = k.eye(core, n=2 * rank, dtype=core.dtype)
+    rhs = k.gather(unit, k.pivots_to_permutation(pivots))
+    lower = k.solve_triangular(packed, rhs, lower=True, unit=True)
+    inverse = k.solve_triangular(packed, lower, lower=False)
+    return k.where(valid & k.all(k.isfinite(inverse)), inverse, float("nan"))
+
+
+def _gram_actions(d, u, inverse):
+    """Return diag(A⁻¹), A⁻¹ U with one thin product on either branch."""
+    n, rank = u.shape
+    # C_i >= I, so the row-deleted quadratic form is at most ||u_i||².
+    # For mass < 1 the leverage cannot exceed one half. The sum also
+    # bounds the condition number of C minus one.
+    u = k.astype(u, dtype=inverse.dtype)
+    mass = k.sum(_abs2(u), axis=1) / k.real(d)
+    safe = k.all(mass < 1) & (k.sum(mass) < float(np.finfo(mass.dtype).eps) ** -0.5)
+    indices = k.call_if(~safe, _border_rows, d, u, inverse, shape=(rank,), dtype=np.dtype("int32"))
+    selected = k.scatter_add(k.ones((rank,), dtype=mass.dtype, like=d), indices, n=n)
+    high = ~safe & (selected > 0)
+    h = k.where(high, 0, 1 / k.where(high, 1, d))
+    bordered = k.call_if(
+        ~safe,
+        _bordered_gram_inverse,
+        u,
+        d,
+        h,
+        indices,
+        shape=(2 * rank, 2 * rank),
+        dtype=inverse.dtype,
+    )
+    # E selects the bordered rows. For B⁻¹ = [[P,Q],[R,S]] use
+    # A⁻¹ U = H U S − E Q and diag(A⁻¹) = diag(H − H U S Uᴴ H + E P Eᵀ).
+    p, q = bordered[:rank, :rank], bordered[:rank, rank:]
+    s = k.where(safe, inverse, bordered[rank:, rank:])
+    w = (h[:, None] * u) @ s
+    gap = 1 - k.real(k.sum(w * k.conj(u), axis=1))
+    # If the capacitance was too ill-conditioned to identify all such
+    # rows, never report a cancelled diagonal as a zero derivative.
+    valid = _failed_unless(k.all(gap > float(np.finfo(gap.dtype).eps) ** 0.5))
+    diagonal = h * gap * valid
+    w = w * valid
+    return diagonal + k.scatter_add(k.diagonal(p), indices, n=n), w - k.scatter_add(q, indices, n=n)
+
+
+def _gram_trace(source, d, u, e, f, g, retained=None):
+    """Share the forward capacitance factor for positive Gram updates."""
     index = 0 if isinstance(source.terms[0], Diagonal) else 1
     base = source.terms[index]
     left, right = source.terms[1 - index].factors
     if positive_definite not in properties_of(base) or not adjoint_update_bases(left, right):
         return None
     rank = u.shape[1]
-    # A factor handle retained the capacitance factor of its own solves.
+    # Explicit handles have their own cancellation checks at both orders.
+    if int(rank) > 2 and (isinstance(retained, Factored) or int(rank) >= int(d.shape[0])):
+        return None
     inverse = ask(solve(_capacitance(source, retained), k.eye(n=rank, dtype=source.dtype)))
+    if int(rank) <= 2:
+        diagonal, w = _small_gram_actions(d, u, inverse)
+    else:
+        diagonal, w = _gram_actions(d, u, inverse)
+    return k.sum(diagonal * e) + k.sum(k.conj(w) * f) + k.sum(w * g.T)
+
+
+def _small_gram_actions(d, u, inverse):
+    """At ranks one and two the row-deleted system has a closed form."""
+    rank = u.shape[1]
     w = (u @ inverse) / d[:, None]
     leverage = k.real(k.sum(w * k.conj(u), axis=1))
     # At high leverage use the Schur complement dᵢ + uᵢ Cᵢ⁻¹ uᵢᴴ.
@@ -192,7 +285,7 @@ def _gram_trace(source, d, u, e, f, g, retained=None):
         denominator = k.where(high, d + quadratic, 1)
         diagonal = k.where(high, 1 / denominator, diagonal)
         w = k.where(high[:, None], action / denominator[:, None], w)
-    return k.sum(diagonal * e) + k.sum(k.conj(w) * f) + k.sum(w * g.T)
+    return diagonal, w
 
 
 def woodbury_trace(source, varied):
@@ -206,10 +299,9 @@ def woodbury_trace(source, varied):
     e, f, g = moving
     if not int(u.shape[1]) or not int(d.shape[0]):
         return k.sum(e / d)
-    if int(u.shape[1]) <= 2:
-        shared = _gram_trace(source, d, u, e, f, g, retained)
-        if shared is not None:
-            return shared
+    shared = _gram_trace(source, d, u, e, f, g, retained)
+    if shared is not None:
+        return shared
     if isinstance(core := _capacitance(source, retained), Factored):
         half, d, u, v = _congruent(d, u, v)
 

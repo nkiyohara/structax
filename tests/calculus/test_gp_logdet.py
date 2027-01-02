@@ -1,0 +1,168 @@
+"""Jacobi contractions for positive diagonal plus Gram updates above rank two."""
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+import structax as stx
+
+PD = stx.positive_definite
+LIMITS = stx.Limits(max_dense_entries=400)
+
+
+def test_gp_reverse_reuses_the_capacitance_cholesky():
+    # The dimensions of benchmarks.gpu_strong_baselines.gp_grad. Price the
+    # complete reverse plan, including the conditional bordered solve.
+    n, rank = 100_000, 20
+    with stx.use_backend("numpy"):
+        matrix = stx.diag(np.ones(n), PD) + stx.low_rank(np.zeros((n, rank)))
+        plan = stx.plan((stx.solve(matrix, np.ones(n)), stx.logdet(matrix)), limits=LIMITS)
+        assert plan.cost(derivative="reverse").total.flops.value < 260_000_000
+        primal = [i for i in plan._program.body if i.op == "cholesky"]
+        assert len(primal) == 1
+        assert tuple(map(int, primal[0].inputs[0].shape)) == (rank, rank)
+        reverse = plan._reverse.scalar_program.body
+        assert not any(i.op in ("cholesky", "lu") for i in reverse)
+        # Both substitutions for C⁻¹ use the same factor as the solve's adjoint.
+        solves = [i for i in reverse if i.op == "solve_triangular"]
+        assert len({i.inputs[0] for i in solves}) == 1
+        assert sum(tuple(map(int, i.inputs[1].shape)) == (rank, rank) for i in solves) == 2
+
+
+def _inputs(dtype, high):
+    rng = np.random.default_rng(319)
+    u = rng.normal(size=(9, 3)) * 0.08
+    if np.issubdtype(dtype, np.complexfloating):
+        u = u + 0.08j * rng.normal(size=u.shape)
+    u = u.astype(dtype)
+    d = np.linspace(1, 2, len(u), dtype=u.real.dtype)
+    if high:
+        # The first two leverages round to one. Subtraction from one would
+        # lose the entire derivative, while the full matrix is well conditioned.
+        d[:2] = np.finfo(d.dtype).eps / 8
+        u[:2] = np.eye(2, 3)
+    return d, u
+
+
+def _dense(d, u):
+    return jnp.linalg.slogdet(jnp.diag(d) + u @ u.conj().T)[1]
+
+
+def _logdet(d, u):
+    return stx.compute(stx.logdet(stx.diag(d, PD) + stx.low_rank(u)), limits=LIMITS)
+
+
+@pytest.mark.parametrize("optimize", ["forward", "joint"])
+def test_gp_loss_and_mixed_hvp(optimize):
+    d, u = map(jnp.asarray, _inputs(np.float64, False))
+    rhs = jnp.sin(d)
+
+    def loss(x, y):
+        matrix = stx.diag(x, PD) + stx.low_rank(y)
+        solve, logdet = stx.compute((stx.solve(matrix, rhs), stx.logdet(matrix)), optimize=optimize)
+        return (rhs @ solve + logdet) / 2
+
+    def reference(x, y):
+        matrix = jnp.diag(x) + y @ y.T
+        return (rhs @ jnp.linalg.solve(matrix, rhs) + _dense(x, y)) / 2
+
+    def evaluate(f):
+        return jax.jvp(jax.value_and_grad(f, (0, 1)), (d, u), (jnp.cos(d), jnp.cos(u)))
+
+    with stx.use_backend("jax"):
+        actual, expected = evaluate(loss), evaluate(reference)
+    for got, want in zip(jax.tree.leaves(actual), jax.tree.leaves(expected), strict=True):
+        np.testing.assert_allclose(got, want, rtol=2e-12, atol=2e-12)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
+@pytest.mark.parametrize("high", [False, True])
+def test_gram_derivatives(dtype, high):
+    d, u = map(jnp.asarray, _inputs(dtype, high))
+    tol = 3e-5 if d.dtype == np.float32 else 2e-12
+    with stx.use_backend("jax"):
+        actual = jax.jit(jax.grad(_logdet, (0, 1)))(d, u)
+        expected = jax.grad(_dense, (0, 1))(d, u)
+        for got, want in zip(actual, expected, strict=True):
+            assert got.dtype == want.dtype
+            np.testing.assert_allclose(got, want, rtol=tol, atol=tol)
+        args = (d, u), (jnp.cos(d), jnp.sin(u))
+        np.testing.assert_allclose(
+            jax.jvp(_logdet, *args)[1], jax.jvp(_dense, *args)[1], rtol=tol, atol=tol
+        )
+
+
+@pytest.mark.parametrize("high", [False, True])
+def test_gram_curvature(high):
+    d, u = map(jnp.asarray, _inputs(np.float64, high))
+
+    def loss(x):
+        return _logdet(x, u) ** 2
+
+    def reference(x):
+        return _dense(x, u) ** 2
+
+    with stx.use_backend("jax"):
+        expected = jax.hessian(reference)(d)
+        actual = jax.jit(jax.jacfwd(jax.grad(loss)))(d)
+        np.testing.assert_allclose(actual, expected, rtol=1e-11, atol=1e-11)
+        step = jnp.cos(d)
+        hvp = jax.jvp(jax.grad(loss), (d,), (step,))[1]
+        np.testing.assert_allclose(hvp, expected @ step, rtol=1e-11, atol=1e-11)
+
+
+def test_parallel_rows_do_not_displace_a_high_leverage_pivot():
+    # Three larger rows share a single direction. Only the independent
+    # first row has unit leverage to working precision. Cross a tile boundary.
+    d = jnp.ones(1025).at[0].set(2.0**-55)
+    u = jnp.zeros((1025, 3)).at[0, 0].set(1.0).at[1:4, 1].set(1e10)
+    with stx.use_backend("jax"):
+        diagonal, basis = jax.jit(jax.grad(_logdet, (0, 1)))(d, u)
+    expected = jnp.ones_like(d).at[1:4].set(2 / 3)
+    np.testing.assert_allclose(diagonal, expected, rtol=1e-12)
+    np.testing.assert_allclose(basis[0], [2, 0, 0], rtol=1e-12)
+    np.testing.assert_allclose(basis[1:4, 1], 2e-10 / 3, rtol=1e-12)
+
+
+@pytest.mark.parametrize("bad", [-1.0, 0.0, np.inf, np.nan])
+def test_failed_gram_and_recovery(bad):
+    def result(d, u):
+        return stx.results(stx.logdet(stx.diag(d, PD) + stx.low_rank(u)))
+
+    def recovered(d, other, u):
+        return stx.recover(result(d, u), result(other, u)).value
+
+    good, u = map(jnp.asarray, _inputs(np.float64, False))
+    d = good.at[0].set(bad)
+    with stx.use_backend("jax"):
+        assert int(result(d, u).status) == stx.Status.VIOLATED
+        active = jax.grad(lambda x: result(x, u).value)(d)
+        assert jnp.isnan(active).all()
+        failed, fallback, shared = jax.jit(jax.grad(recovered, (0, 1, 2)))(d, good, u)
+        expected = jax.jit(jax.grad(lambda x, y: result(x, y).value, (0, 1)))(good, u)
+        np.testing.assert_array_equal(failed, jnp.zeros_like(d))
+        np.testing.assert_array_equal(fallback, expected[0])
+        np.testing.assert_array_equal(shared, expected[1])
+
+
+def test_singular_update_without_a_diagonal_promise():
+    with stx.use_backend("jax"):
+        u = jnp.eye(8, 3)
+        d = jnp.ones(8).at[-1].set(0.0)
+        value = stx.results(stx.logabsdet(stx.diag(d) + stx.low_rank(u)))
+        assert int(value.status) == stx.Status.UNRESOLVED
+        assert jnp.isnan(value.value)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("high", [False, True])
+def test_torch_gram_derivatives(high):
+    torch = pytest.importorskip("torch")
+    with stx.use_backend("torch"):
+        d, u = (torch.tensor(x, requires_grad=True) for x in _inputs(np.complex128, high))
+        actual = torch.autograd.grad(_logdet(d, u), (d, u))
+        dense = torch.linalg.slogdet(torch.diag(d) + u @ u.mH).logabsdet
+        expected = torch.autograd.grad(dense, (d, u))
+        for got, want in zip(actual, expected, strict=True):
+            torch.testing.assert_close(got, want, rtol=2e-12, atol=2e-12)
