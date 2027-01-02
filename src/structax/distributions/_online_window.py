@@ -12,7 +12,7 @@ from .. import kernels as k
 from .._domain import eye_like, pd_status, stop_gradient
 from ..api import results
 from ..backends import array_dtype, backend_of, canonical_dtype, native_backend_of, register_kinds
-from ..fields import PyTreeNode
+from ..fields import PyTreeNode, array_leaves
 from ..kernels.safe_math import Gate
 from ..operators import Dense, Diagonal, Operator, guard_operator, low_rank
 from ..operators.helpers import checked_index_data
@@ -268,6 +268,7 @@ def condition(state, observation, y, noise, noise_precision):
         raise ValueError("a window update requires at least one observation")
     size = window.active.shape[0]
     gate = Gate.start(state.status)
+    sources = (state._rhs, observation, y, noise, noise_precision)
     if m > size:
         metric = noise if noise is not None else noise_precision
         if isinstance(metric, Operator):
@@ -275,7 +276,8 @@ def condition(state, observation, y, noise, noise_precision):
                 raise ValueError("noise shape must match observation rows")
         elif getattr(metric, "shape", ()) not in ((), (m,)):
             raise ValueError("noise must be scalar, diagonal or a square operator")
-        return replace(state, status=gate.merge(int(Status.VIOLATED)).status)
+        rejected = replace(state, status=gate.merge(int(Status.VIOLATED)).status)
+        return _commit(rejected, *sources)
     local = describe_local(observation, n)
     mix = local.mix.shape if local is not None and isinstance(local.mix, Dense) else None
     storage = _storage(size, tuple(state._rhs.shape), mix)
@@ -320,7 +322,7 @@ def condition(state, observation, y, noise, noise_precision):
         correlation=k.where(insert[:, None] & insert[None, :], block, window.correlation),
         active=window.active | insert,
     )
-    return _rebuild(state, candidate, gate, storage)
+    return _commit(_rebuild(state, candidate, gate, storage), *sources)
 
 
 def remove(state, index):
@@ -346,7 +348,7 @@ def remove(state, index):
     if not count:
         raise ValueError("provide at least one slot")
     if count > size:
-        return replace(state, status=gate.merge(int(Status.VIOLATED)).status)
+        return _commit(replace(state, status=gate.merge(int(Status.VIOLATED)).status), state._rhs)
     indices, code = checked_index_data(indices, size)
     matches = indices[:, None] == k.arange(active, n=size)[None, :]
     drop = ~k.all(~matches, axis=0)
@@ -365,7 +367,7 @@ def remove(state, index):
         ),
         active=active & keep,
     )
-    return _rebuild(state, candidate, gate, storage)
+    return _commit(_rebuild(state, candidate, gate, storage), state._rhs)
 
 
 def _extent(exponent, present, axis=None):
@@ -810,6 +812,29 @@ def _rebuild(state, window: Window, gate: Gate, storage: Storage):
         _rhs=storage.hold("mean", location),
         status=storage.hold("status", gate.status),
     )
+
+
+def _commit(state, *sources):
+    """Connect a failed state to the inputs that masking has cut it off from.
+
+    The mean takes on a zero whose derivative is NaN in all of `sources`. It already
+    varies with each of them. The covariance root does not, and making it vary would
+    rule out second derivatives of the density. The mean before the update stands for
+    the earlier state, whose failure or derivative it carries. A constant from another
+    array library has no derivative, and the derivative boundary may not accept it.
+    """
+    ok = state.ok
+    xp = native_backend_of(ok)
+    native = native_backend_of(state._rhs)
+    sources = tuple(a for a in array_leaves(sources) if native_backend_of(a) is native)
+    zero = k.zeros((), dtype=state._rhs.dtype, like=state._rhs)
+
+    def guarded():
+        return _connect(zero, ok, *sources)
+
+    # On success, the sources keep their ordinary derivatives, including higher orders.
+    link = guarded() if xp.is_compiling() else xp.cond(ok, lambda: zero, guarded)
+    return replace(state, _rhs=k.where(ok, state._rhs, state._rhs + link))
 
 
 def checked(answer, state):
