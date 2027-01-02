@@ -21,6 +21,7 @@ from ..operators import (
     inv,
     inverse_operand,
     multi_dot,
+    operators_in,
     same,
 )
 from ..properties import (
@@ -86,7 +87,15 @@ def complex_part_dense_entries(a: RealPart | ImagPart, forms):
 
 @reduction(
     DiagonalEntries,
-    where=lambda q: q.offset == 0 and factored_forms.congruent_product(q.operator) is not None,
+    # The quadratic form hides the projected solve needed to check inverse growth.
+    where=lambda q: (
+        q.offset == 0
+        and factored_forms.congruent_product(q.operator) is not None
+        and not any(
+            isinstance(p, Inverse) and not factored_forms.diagonal_expression(p)
+            for p in operators_in(q.operator)
+        )
+    ),
     proof=_PROOF + "diagonal_congruence",
 )
 def diagonal_congruence(query: DiagonalEntries):

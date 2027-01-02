@@ -169,6 +169,7 @@ def _dense_form_matrix(form: Operator) -> Array:
         isinstance(q.operator, Product)
         and not q.offset
         and q.operator.shape[0] == q.operator.shape[1]
+        and not _has_inverse(q.operator)
         and any(int(p.shape[0]) < int(q.operator.shape[0]) for p in q.operator.factors[1:])
     ),
     forms=_thin_product_forms,
@@ -429,9 +430,7 @@ def _grid_entries(grid, rows, cols, count, dtype):
     axes = len(grid.factors)
 
     def entry(*coords):
-        return grid.selected_row(
-            coords[:axes], coords[axes:], dtype, lambda part, x: ask(apply(part, x))
-        )
+        return grid.selected_row(coords[:axes], coords[axes:], dtype, _projected_apply)
 
     return as_original(kernels.map(entry, (*rows, *cols), count=count), dtype)
 
@@ -594,9 +593,12 @@ def _checked_product(query):
     _, dtype = query.output_spec(frozenset())
     if not int(count):
         return kernels.zeros((count,), dtype=dtype)
-    a = _map_exposed_inverses(query.operator, _checked_inverse)
-    if isinstance(a, Dense):
-        return kernels.diagonal(a.matrix, offset=query.offset)
+    a = query.operator
+    if _has_inverse(a):
+        scale = _inverse_scale(a)
+        if scale is not None:
+            return kernels.diagonal(_checked_inverse(a, scale).matrix, offset=query.offset)
+        return _projected_product(query)
     factors = a.factors
     middle_index = next(
         (i for i, part in enumerate(factors[1:-1], 1) if _diagonal_factor(part)), None
@@ -611,12 +613,7 @@ def _checked_product(query):
         right = reduce(matmul, factors[middle_index + 1 :])
         weights = ask(apply(middle, kernels.ones((middle.shape[0],), dtype=dtype)))
     if _main_square_product(query):
-        # Check sharing on the original factors. A guarded solve may have
-        # replaced two views of the same input with distinct dense results.
-        original = query.operator.factors
-        gram = middle_index is not None and factored_forms.adjoint_pair(
-            reduce(matmul, original[:middle_index]), reduce(matmul, original[middle_index + 1 :])
-        )
+        gram = middle_index is not None and factored_forms.adjoint_pair(left, right)
         product, held = _sandwich_hadamard(left, right.T, weights if gram else None)
         if held or weights is None:
             weights = kernels.ones((left.shape[1],), dtype=dtype)
@@ -637,7 +634,7 @@ def _product_column(a, index, dtype):
 
 def _column_by_action(a, index, dtype, start):
     unit = kernels.one_hot(index, n=a.shape[1] - start if start else a.shape[1], dtype=dtype)
-    return ask(apply(a, kernels.pad(unit, before=start) if start else unit))
+    return _projected_apply(a, kernels.pad(unit, before=start) if start else unit)
 
 
 def _inverse_scale(a):
@@ -662,7 +659,7 @@ def _inverse_scale(a):
     return None if scale is None else (scale, 0, coefficient.shape[0])
 
 
-def _inverse_growth(powers, lengths, scale, exponent, width, *, multipliers=()):
+def _inverse_growth(powers, lengths, scale, exponent, width):
     # Normalize to the largest column exponent before summing squares. The
     # product is below one iff its final binary exponent is nonpositive.
     peak = kernels.max(powers)
@@ -676,13 +673,6 @@ def _inverse_growth(powers, lengths, scale, exponent, width, *, multipliers=()):
         & (growth > 0)
         & (power + peak + shift + exponent <= 0)
     )
-    # A dense input can be diagonal (even zero) on one execution of a plan
-    # and mix coordinates on the next. Only the former exposes the inverse.
-    for matrix in multipliers:
-        diagonal_only = kernels.all(kernels.eq(kernels.tril(matrix, k=-1), 0)) & kernels.all(
-            kernels.eq(kernels.triu(matrix, k=1), 0)
-        )
-        resolved_growth = resolved_growth | ~diagonal_only
     return require(resolved_growth)
 
 
@@ -696,7 +686,7 @@ def _inverse_diagonal_by_columns(a, offset, dtype, scale):
     order = a.shape[0]
 
     def entry(i):
-        column = _column_by_action(a, i, dtype, 0)
+        column = ask(apply(a, kernels.one_hot(i, n=order, dtype=dtype)))
         # Discard out-of-diagonal entries after the map.
         row = i
         if offset:
@@ -712,67 +702,144 @@ def _inverse_diagonal_by_columns(a, offset, dtype, scale):
     )
 
 
-def _map_exposed_inverses(a, visit, multipliers=()):
-    """Check whole-inverse growth only where inverse entries reach the diagonal
-    without a contraction. Sums, tensor products, direct sums and diagonal
-    scales preserve exposure. A general matrix factor can project away the
-    ill-conditioned directions, so its product needs no whole-inverse bound.
+def _has_inverse(a):
+    """An inverse whose action needs a growth check, including nested products."""
+    if isinstance(a, Inverse):
+        return not factored_forms.diagonal_expression(a)
+    if isinstance(a, (Product, Kronecker)):
+        return any(map(_has_inverse, a.factors))
+    if isinstance(a, BlockDiagonal):
+        return any(map(_has_inverse, a.blocks))
+    if isinstance(a, Sum):
+        return any(map(_has_inverse, a.terms))
+    return False
+
+
+def _projected_apply(a, rhs):
+    """Check each solve on the actual input column before contracting its output.
+
+    For z = A⁻¹ y the normwise factorization uncertainty is of order
+    w ε ‖A‖ ‖z‖ in y. Compare with ‖y‖ separately for each projection,
+    never with a signed trace or a possibly cancelling dot product. Keep
+    binary exponents separate so the ratio need not be representable.
     """
+    if not _has_inverse(a):
+        return ask(apply(a, rhs))
+    scale = _inverse_scale(a)
+    if scale is None:
+        if isinstance(a, Inverse):
+            return ask(apply(a, rhs))
+        return a.action(rhs, _projected_apply)
+    result = ask(apply(a, rhs))
+    return guard(result, require(_resolved_projection(result, scale, *scaled_length(rhs))))
+
+
+def _resolved_projection(result, scale, source_power, source):
+    bound, exponent, width = scale
+    power, length = scaled_length(result)
+    fraction, shift = kernels.frexp(bound)
+    # Only one side of the contraction is available without another solve.
+    # Reserve half the working digits for the unobserved side: two gains
+    # of order 1/√ε can already turn a rounding error into an O(1) term.
+    # Keep the elimination floor too, especially for wide factors.
+    eps = pivot_tolerance(1, length.dtype, c=1)
+    floor = max(eps**0.5, pivot_tolerance(width, length.dtype))
+    growth = length * fraction * floor
+    ratio = growth / kernels.where(source > 0, source, 1)
+    _, extra = kernels.frexp(ratio)
+    ok = (
+        (source > 0)
+        & kernels.isfinite(source)
+        & kernels.isfinite(ratio)
+        & (ratio > 0)
+        & (extra + power + shift + exponent <= source_power)
+    )
+    zero = kernels.eq(source, 0) & kernels.eq(length, 0)
+    return ok | zero
+
+
+def _projected_matrix(a):
+    """Use the stored columns as RHS, retaining the planner's formation checks."""
+    if isinstance(a, Product) and _has_inverse(a):
+        *prefix, last = a.factors
+        rhs = ask(dense_entries(_map_exposed_inverses(last, _checked_inverse)))
+        return _projected_apply(reduce(matmul, prefix), rhs)
+    if isinstance(a, (Sum, BlockDiagonal, Kronecker)) and _has_inverse(a):
+        a = _map_exposed_inverses(a, _checked_inverse)
+    return ask(dense_entries(a))
+
+
+def _projected_product(query):
+    """Contract solved columns at the narrow cut, using only one solve per inverse."""
+    left, right = _thin_product_halves(query.operator)
+    row, col, count = query.span()
+    _, dtype = query.output_spec(frozenset())
+    if isinstance(left, Inverse) and int(right.shape[1]) < int(left.shape[1]):
+        # A thin RHS needs only its own solves, never the full inverse.
+        solved = _projected_apply(left, _projected_matrix(right))
+        return as_original(kernels.diagonal(solved, offset=query.offset), dtype)
+    # A stored inverse contributes A⁻ᵀ eᵢ on the left or A⁻¹ eⱼ on the
+    # right. Check only the projections participating in the contraction.
+    # No transpose solve is needed to read rows of an existing inverse.
+    x = (
+        _projected_matrix(left.T)
+        if isinstance(left, Product)
+        else kernels.transpose(_projected_matrix(left))
+    )
+    y = _projected_matrix(right)
+    x, y = x[:, row : row + count], y[:, col : col + count]
+    result = as_original(kernels.sum(x * y, axis=0), dtype)
+    for part, columns, other in ((left, x, y), (right, y, x)):
+        if isinstance(part, Inverse) and (scale := _inverse_scale(part)) is not None:
+            unit = kernels.ones((count,), dtype=kernels.abs(columns).dtype)
+            ok = _resolved_projection(columns, scale, 0, unit)
+            # Zero columns do not participate. With an entirely zero
+            # multiplier retain the exposed-inverse domain check.
+            inactive = kernels.all(kernels.eq(other, 0), axis=0)
+            result = guard(result, require(ok | (inactive & ~kernels.all(inactive))))
+    return result
+
+
+def _map_exposed_inverses(a, visit):
+    """Check whole inverse growth where individual inverse entries are formed."""
     scale = _inverse_scale(a)
     if scale is not None:
-        return visit(a, scale, multipliers)
+        return visit(a, scale)
 
     def descend(part):
-        return _map_exposed_inverses(part, visit, multipliers)
+        return _map_exposed_inverses(part, visit)
 
+    if isinstance(a, Product) and _has_inverse(a):
+        # A nested product must retain its projection. In a column loop
+        # _projected_apply already checked it on the incoming vector.
+        return visit(a, None)
     if isinstance(a, Sum):
         return replace(a, terms=tuple(map(descend, a.terms)))
     if isinstance(a, Kronecker):
         return replace(a, factors=tuple(map(descend, a.factors)))
     if isinstance(a, BlockDiagonal):
         return replace(a, blocks=tuple(map(descend, a.blocks)))
-    if isinstance(a, Product):
-        positions = [
-            i for i, p in enumerate(a.factors) if not factored_forms.diagonal_expression(p)
-        ]
-        # Keep a sandwich X A⁻¹ Y intact. Applying the solve to Y before
-        # contracting with X avoids cancellation between large inverse entries.
-        factors = list(a.factors)
-        if len(positions) == 1:
-            (i,) = positions
-            factors[i] = descend(factors[i])
-        elif len(positions) == 2:
-            # A nonsingular multiplier is diagonal iff its inverse is.
-            # Inspect the stored coefficient, without solving for it again.
-            left, right = positions
-            for i, j in ((left, right), (right, left)):
-                other = a.factors[j]
-                if isinstance(other, Inverse):
-                    other = other.operand
-                if isinstance(other, Dense) and other.shape[0] == other.shape[1]:
-                    factors[i] = _map_exposed_inverses(
-                        a.factors[i], visit, (*multipliers, other.matrix)
-                    )
-        return replace(a, factors=tuple(factors))
     return a
 
 
-def _checked_inverse(a, scale, multipliers):
+def _checked_inverse(a, scale):
+    if scale is None:
+        return dense(_projected_matrix(a))
     # Reuse the same dense solve for the contraction and the growth check.
     matrix = cast(Value, ask(dense_entries(a)))
     powers, lengths = scaled_length(matrix)
-    return dense(guard(matrix, _inverse_growth(powers, lengths, *scale, multipliers=multipliers)))
+    return dense(guard(matrix, _inverse_growth(powers, lengths, *scale)))
 
 
-def _streamed_growth(a, scale, multipliers):
+def _streamed_growth(a, scale):
     order = a.shape[0]
     dtype = diagonal(a).output_spec(frozenset())[1]
 
     def length(i):
-        return scaled_length(_column_by_action(a, i, dtype, 0))
+        return scaled_length(ask(apply(a, kernels.one_hot(i, n=order, dtype=dtype))))
 
     powers, lengths = kernels.map(length, kernels.arange(n=order), count=order, column_loop=True)
-    return _inverse_growth(powers, lengths, *scale, multipliers=multipliers)
+    return _inverse_growth(powers, lengths, *scale)
 
 
 @reduction(
@@ -800,8 +867,9 @@ def diagonal_by_columns(a: Operator, offset: int) -> Array:
     values = kernels.map(entry, kernels.arange(n=n), count=n, column_loop=True)
     checks = []
 
-    def check(part, scale, multipliers):
-        checks.append(_streamed_growth(part, scale, multipliers))
+    def check(part, scale):
+        if scale is not None:
+            checks.append(_streamed_growth(part, scale))
         return part
 
     _map_exposed_inverses(a, check)
@@ -863,6 +931,10 @@ def trace_with_diagonal(a: Product) -> Array:
 
 
 def _cuts(a):
+    if _has_inverse(a):
+        # A dense form of a composite hides the RHS and intermediate solve.
+        yield ()
+        return
     for cut in range(1, len(a.factors)):
         left = reduce(matmul, a.factors[:cut])
         right = reduce(matmul, a.factors[cut:])
@@ -875,6 +947,8 @@ def _cuts(a):
 @reduction(Trace, forms=_cuts, proof="Structax.Closure.trace_mul")
 def trace_of_stored_product(a: Product, forms: Any) -> Array:
     """tr(A B) = Σᵢⱼ Aᵢⱼ Bⱼᵢ for two stored matrices, cut anywhere in the product."""
+    if _has_inverse(a):
+        return kernels.sum(_checked_product(diagonal(a)))
     left, right = map(_dense_form_matrix, forms)
     return kernels.sum(left * kernels.transpose(right))
 
