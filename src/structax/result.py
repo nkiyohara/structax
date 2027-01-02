@@ -1209,6 +1209,14 @@ def _nan_leaf(value, result, path, *, check_exact=True):
         ok = xp.reshape(ok, _lane_shape(ok.shape, shape, column=column, event=result._event_axis))
     if not check_exact:
         # Masking a copied NaN again would turn its failed derivative into zero.
+        if xp.isdtype(dtype, "complex floating"):
+            # One NaN component does not mask the other. Only failed lanes read `masked`,
+            # since multiplying a healthy infinite part by 1j would give a NaN.
+            real, imag = xp.real(value), xp.imag(value)
+            real = xp.where(xp.isnan(real), real, float("nan"))
+            imag = xp.where(xp.isnan(imag), imag, 0.0)
+            masked = xp.astype(real + 1j * imag, dtype)
+            return xp.where(ok, value, masked)
         ok = ok | xp.isnan(value)
     return xp.where(ok, value, float("nan"))
 

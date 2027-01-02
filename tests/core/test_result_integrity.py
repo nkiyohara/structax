@@ -397,6 +397,74 @@ def test_replace_keeps_the_derivative_of_a_copied_nan(autodiff_backend):
         np.testing.assert_array_equal(to_host_array(slope)[0, j], gradient)
 
 
+# A healthy entry, then failed entries with no, one and both components masked
+COMPLEX = [complex(3, np.inf), 7 + 8j, complex(7, NAN), complex(NAN, 8), complex(NAN, 0)]
+COMPLEX_MASKED = [COMPLEX[0], complex(NAN, 0), complex(NAN, NAN), complex(NAN, 0), complex(NAN, 0)]
+
+
+def copy_with_failures(value, array):
+    clean = stx.Result(value, array(codes(0, 0, 0, 0, 0)), stx.Diagnostics(), _masked=True)
+    return replace(clean, status=array(codes(0, 3, 3, 3, 3)))
+
+
+def assert_components(actual, expected, dtype):
+    actual = to_host_array(actual)
+    assert actual.dtype == dtype
+    np.testing.assert_array_equal(actual.real, np.real(expected))
+    np.testing.assert_array_equal(actual.imag, np.imag(expected))
+
+
+@pytest.mark.parametrize("name", BACKENDS)
+@pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
+def test_replace_masks_each_component_of_a_complex_value(name, dtype):
+    array = arrays(name)
+    copied = copy_with_failures(array(np.array([COMPLEX], dtype)), array)
+    assert_components(copied.value, [COMPLEX_MASKED], dtype)
+    fallback = replace(copied, value=array(np.ones((1, 5), dtype)), status=copied.status * 0)
+    saved = stx.recover(copied, fallback)
+    assert_components(saved.value, [[COMPLEX[0], 1, 1, 1, 1]], dtype)
+
+
+@pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
+@pytest.mark.parametrize("part", ["real", "imag"])
+def test_replace_cuts_the_derivative_of_a_masked_component(autodiff_backend, dtype, part):
+    array = arrays(autodiff_backend.name)
+    # Torch arithmetic spreads a NaN to both components, so differentiate the entries directly.
+    x = np.array([COMPLEX], dtype)
+    fallback = array(np.ones((1, 5), dtype))
+
+    def component(x, j, recovered):
+        r = copy_with_failures(x, array)
+        if recovered:
+            r = stx.recover(r, replace(r, value=fallback, status=r.status * 0))
+        return getattr(r.value[0, j], part)
+
+    # A copied NaN component stays connected, and every other failed component is constant.
+    connected = {"real": [1, 0, 0, 1, 1], "imag": [1, 0, 1, 0, 0]}[part]
+    for recovered, slopes in [(False, connected), (True, [1, 0, 0, 0, 0])]:
+        for j, expected in enumerate(slopes):
+            if autodiff_backend.name == "jax":
+                slope = jax.grad(component)(array(x), j, recovered)
+            else:
+                import torch
+
+                leaf = array(x).requires_grad_()
+                (slope,) = torch.autograd.grad(component(leaf, j, recovered), leaf)
+            np.testing.assert_array_equal(np.abs(to_host_array(slope)), np.eye(5)[[j]] * expected)
+
+
+@pytest.mark.torch
+def test_complex_replace_inside_a_full_torch_graph():
+    torch = pytest.importorskip("torch")
+
+    @torch.compile(backend="eager", fullgraph=True)
+    def function(value):
+        return copy_with_failures(value, torch.as_tensor).value
+
+    value = torch.tensor([COMPLEX], dtype=torch.complex64)
+    assert_components(function(value), [COMPLEX_MASKED], np.complex64)
+
+
 @pytest.mark.torch
 def test_replace_inside_a_full_torch_graph():
     torch = pytest.importorskip("torch")
