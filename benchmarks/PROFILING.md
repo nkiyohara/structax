@@ -97,7 +97,7 @@ ran on the same EPYC 7272 node. Maximum absolute difference over 122 rows was
 |---|---:|---:|---:|---:|
 | Tridiagonal / Lineax | 946.90 | 1.70 | — | — |
 | Product / Woodbury | 1.00 | 1.04 | 1.68 | 1.62 |
-| Sum / spectral | 1.01 | 1.15 | 3.21 | 1.70 |
+| Sum / spectral | 1.01 | 1.15 | 3.20 | 1.70 |
 | Logdet / determinant lemma | 0.68 | 1.05 | 1.37 | 1.01 |
 | Logdet / GPyTorch | — | — | 1.30 | — |
 | NLL + gradients / Woodbury AD | 1.67 | 2.58 | 2.46 | 1.96 |
