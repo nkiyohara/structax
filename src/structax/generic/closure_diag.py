@@ -1076,10 +1076,17 @@ def _chain_entries(query, *, stream):
                 magnitude = magnitude * 0
 
         value = kernels.sum(cast(Value, x) * y, axis=0)
+        # Only norms are needed on the return sweep. For complex data
+        # propagate the conjugated dual so the adjoint solves can reuse
+        # the primal factors instead of factoring a transposed update.
+        conjugate = dtype.kind == "c"
+        if conjugate:
+            x = kernels.conj(x)
         checks = []
         for i in range(first, last + 1):
             before = x
-            x = cast(Value, ask(apply(a.factors[i].T, x)))
+            part = a.factors[i]
+            x = cast(Value, ask(apply(part.H if conjugate else part.T, x)))
             if i in primal:
                 # For a solve use the two solutions. For a multiplication
                 # xᵀ V y the sensitivity uses both incoming vectors.
