@@ -12,7 +12,15 @@ from ..backends import native_backend_of
 from ..operators import dense
 from ..queries import solve
 from ..result import Diagnostics, Result, Status
-from ._numerics import Observations, _eye, _innovation, _mv
+from ._numerics import (
+    Observations,
+    _eye,
+    _innovation,
+    _mv,
+    congruence,
+    contained,
+    unchecked,
+)
 
 
 def _checked_elements(values, status):
@@ -152,20 +160,24 @@ def _combine(left, right, *, limits, rules, verify_residuals, defer_mask=False):
         op = dense(matrix)
         return solve(op, first), solve(op.H, second)
 
+    # Every product here becomes a factor of a later one. Zeros leave the
+    # identity in the transfer solve of a failed lane.
+    status, coupling, state, message = contained(
+        status, ci @ jj, bi + _mv(ci, ej), ej - _mv(jj, bi)
+    )
     # Hermitian messages give I + J_j C_i = (I + C_i J_j)ᴴ. Share the
     # packed LU while checking both original equations, even when A_i = 0.
-    query = batch(paired, _adjoint(unit + ci @ jj), _adjoint(aj), ai)
+    query = batch(paired, _adjoint(unit + coupling), _adjoint(aj), ai)
     solved = execute_results(query, limits=limits, rules=rules, verify_residuals=verify_residuals)
-    transfer, information = map(_adjoint, solved.value)
     status = xp.maximum(status, xp.max(solved.status, axis=-1))
-    covariance = transfer @ ci @ _adjoint(aj) + cj
-    precision = information @ jj @ ai + ji
+    status, transfer, information = contained(status, *map(_adjoint, solved.value))
+    status, spread, weight = contained(status, transfer @ ci, information @ jj)
     values = (
         transfer @ ai,
-        _mv(transfer, bi + _mv(ci, ej)) + bj,
-        _symmetrize(covariance),
-        _mv(information, ej - _mv(jj, bi)) + ei,
-        _symmetrize(precision),
+        _mv(transfer, state) + bj,
+        _symmetrize(spread @ _adjoint(aj) + cj),
+        _mv(information, message) + ei,
+        _symmetrize(weight @ ai + ji),
     )
     result = _checked_elements(values, status)
     return result if defer_mask else _masked(result)
@@ -178,13 +190,14 @@ def parallel_filter(data: Observations, update, *, limits, rules, verify_residua
     means = xp.concat((mean[None], shifts), axis=0)
     priors = xp.concat((p[None], q), axis=0)
     transitions = xp.concat((xp.zeros_like(p[None]), f), axis=0)
-    hf = h @ transitions
+    code, hf = contained(unchecked(r), h @ transitions)
     local = update(means, priors, h, r, y, projected=hf)
+    code, ph = contained(xp.maximum(code, local.status), priors @ _adjoint(h))
     # With S Hermitian, (S⁻¹ H F)ᴴ y is the local information vector.
     weighted = local.projection
     eta = _mv(_adjoint(weighted), y if offset is None else y - _mv(h, means))
     information = _adjoint(hf) @ weighted
-    gain_hf = priors @ _adjoint(h) @ weighted
+    gain_hf = ph @ weighted
 
     # Input validation has already recorded any covariance violation. Restore
     # Hermitian storage on the messages before entering the single scan.
@@ -199,15 +212,15 @@ def parallel_filter(data: Observations, update, *, limits, rules, verify_residua
             eta,
             _symmetrize(information),
         ),
-        local.status,
+        code,
     )
     _, filtered, covariances, _, _, codes = _masked(_blocked_scan(combine, elements))
-    status = xp.maximum(status, xp.max(codes))
     predictions = _mv(f, filtered[:-1])
     if offset is not None:
         predictions = predictions + offset
     predicted_mean = xp.concat((mean[None], predictions), axis=0)
-    predicted_cov = xp.concat((p[None], f @ covariances[:-1] @ _adjoint(f) + q), axis=0)
+    predicted_cov = xp.concat((p[None], congruence(f, covariances[:-1]) + q), axis=0)
+    codes, predicted_mean, predicted_cov = contained(codes, predicted_mean, predicted_cov)
     likelihood = _innovation(
         predicted_mean,
         predicted_cov,
@@ -218,5 +231,5 @@ def parallel_filter(data: Observations, update, *, limits, rules, verify_residua
         rules=rules,
         verify_residuals=verify_residuals,
     )
-    status = xp.maximum(status, xp.max(likelihood.status))
+    status = xp.maximum(status, xp.max(xp.maximum(codes, likelihood.status)))
     return filtered, covariances, likelihood.likelihood_term, status, predicted_mean, predicted_cov

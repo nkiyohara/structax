@@ -569,6 +569,14 @@ class LinearGaussianStateSpace(PyTreeNode):
         The log likelihood is computed from the causal innovations. An empty
         observation sequence gives empty moments and zero log likelihood.
 
+        `Status.OK` does not certify the accuracy of the covariances. Both
+        filters propagate P itself, and an update cancels most of it when a
+        precise sensor observes a mixture of uncertain states. As a rough guide
+        for small Q, the moments and the likelihood may be wrong without a
+        failure once R falls below 100 eps H P Hᴴ. With ``parallel=True`` this
+        can begin near 10⁶ eps H P Hᴴ on long sequences. An innovation
+        covariance that rounding leaves indefinite reports `Status.UNRESOLVED`.
+
         Args:
             y: Observations of shape ``(T, m)``.
             mask: A boolean array of shape ``(T,)`` or ``(T, m)``, True where
