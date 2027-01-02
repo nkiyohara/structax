@@ -1256,3 +1256,38 @@ def test_fullgraph_raw_nan_target():
                 assert active[0] == kept[0] == 0
                 assert active[1] != 0
                 check(active, expected)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("shape", [(), (1,)])
+@pytest.mark.parametrize("metric", ["noise", "noise_precision"])
+@pytest.mark.parametrize("first", [2.0, np.nan], ids=["healthy", "failed"])
+def test_numpy_noise_keeps_torch_derivatives(metric, shape, first):
+    torch = pytest.importorskip("torch")
+    with stx.use_backend("torch"):
+        ones = torch.ones(2, dtype=torch.float64)
+        state = Gaussian.from_covariance(stx.diag(ones), limits=ROOMY).online(max_observations=2)
+        row = stx.dense(torch.eye(2, dtype=torch.float64)[:1])
+        constant = {metric: np.ones(shape)}
+
+        def active(y):
+            return state.condition(row, y, **constant).mean().sum()
+
+        def kept(y):
+            return stx.recover(state.condition(row, y, **constant), state).mean().sum()
+
+        def removed(y):
+            return state.condition(row, y, **constant).remove(0).mean().sum()
+
+        # A failed lane leaves the healthy one beside it alone.
+        targets = torch.tensor([[first], [1.0]], dtype=torch.float64)
+        failed = np.isnan(first)
+        for loss, expected in (
+            (active, [[np.nan if failed else 0.5], [0.5]]),
+            (kept, [[0.0 if failed else 0.5], [0.5]]),
+            (removed, [[np.nan if failed else 0.0], [0.0]]),
+        ):
+            gradient = torch.func.grad(loss)
+            np.testing.assert_array_equal(to_host_array(torch.vmap(gradient)(targets)), expected)
+            rows = [to_host_array(gradient(y)) for y in targets]
+            np.testing.assert_array_equal(rows, expected)

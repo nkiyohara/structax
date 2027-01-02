@@ -12,7 +12,7 @@ from .. import kernels as k
 from .._domain import eye_like, pd_status, stop_gradient
 from ..api import results
 from ..backends import array_dtype, backend_of, canonical_dtype, native_backend_of, register_kinds
-from ..fields import PyTreeNode
+from ..fields import PyTreeNode, array_leaves
 from ..kernels.safe_math import Gate
 from ..operators import Dense, Diagonal, Operator, guard_operator, low_rank
 from ..operators.helpers import checked_index_data
@@ -820,10 +820,13 @@ def _commit(state, *sources):
     The mean takes on a zero whose derivative is NaN in all of `sources`. It already
     varies with each of them. The covariance root does not, and making it vary would
     rule out second derivatives of the density. The mean before the update stands for
-    the earlier state, whose failure or derivative it carries.
+    the earlier state, whose failure or derivative it carries. A constant from another
+    array library has no derivative, and the derivative boundary may not accept it.
     """
     ok = state.ok
     xp = native_backend_of(ok)
+    native = native_backend_of(state._rhs)
+    sources = tuple(a for a in array_leaves(sources) if native_backend_of(a) is native)
     zero = k.zeros((), dtype=state._rhs.dtype, like=state._rhs)
 
     def guarded():
