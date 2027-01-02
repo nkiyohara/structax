@@ -19,6 +19,16 @@ def _in_range(value, may_be_zero, tiny):
     return jnp.isfinite(value) & ((_magnitude(value) >= tiny) | (may_be_zero & (value == 0)))
 
 
+def _amplifies(multiplier):
+    """Whether a step x[i] = rhs[i] + m[i] x[i-1] can enlarge an earlier error.
+
+    Reduction rounds and drops other terms than the sequential scan. Without amplification
+    a unit error in every row moves no entry by more than the number of rows. With it, an
+    error below the rounding of one row can exceed a later entry, although every row holds.
+    """
+    return jnp.any(jnp.abs(multiplier) > 1)
+
+
 def _reduce_rows(multiplier, rhs, safe, tiny):
     """Cyclic reduction (Hockney, JACM 12, 1965) of x[i] = rhs[i] + m[i] x[i-1].
 
@@ -56,11 +66,10 @@ def _candidate(diagonal, below, rhs):
     products underflow, but never overflow, if each original row holds and no term of these
     rows is itself lost.
 
-    The row check alone is not enough. A term that vanished after a cancellation fits the
-    tolerance of its row, and a later multiplier can amplify it. The last column of the
-    reduction therefore carries the growth g[i] = 1 + |m[i]| g[i-1] of a unit error in every
-    row. A level drops less than z = 8 tiny max|x| from a row, so that all levels together
-    move x[i] by less than z g[i] per level. That must stay below the rounding of row i.
+    The row check alone is not enough. An error after a cancellation fits the tolerance of
+    its row, and a later multiplier can amplify it, so the second verdict refuses every
+    amplifying recurrence. A level then drops less than 8 tiny max|x| from a row, which all
+    levels and rows add up. That must stay below the rounding of each row.
     """
     precision = jnp.finfo(rhs.dtype)
     # Leave headroom at the normal/subnormal boundary, including for complex products.
@@ -73,16 +82,8 @@ def _candidate(diagonal, below, rhs):
         & jnp.isfinite(below)
         & _in_range(multiplier, below == 0, tiny)
     )
-    size, columns = rhs.shape
-    spread = jnp.broadcast_to(multiplier, rhs.shape)
-    growing = jnp.abs(multiplier).astype(multiplier.dtype)
-    reduced, safe, finite = _reduce_rows(
-        jnp.concatenate((spread, growing), axis=1),
-        jnp.concatenate((normalized_rhs, jnp.ones_like(multiplier)), axis=1),
-        entries,
-        tiny,
-    )
-    solution, growth = reduced[:, :columns], reduced[:, columns:].real
+    size = rhs.shape[0]
+    solution, safe, finite = _reduce_rows(multiplier, normalized_rhs, entries, tiny)
 
     # Check the unnormalized row arithmetic as well. Scaling by the largest local
     # term allows for cancellation and avoids overflow in the error bound.
@@ -107,12 +108,11 @@ def _candidate(diagonal, below, rhs):
     nonzero = rhs != 0
     first = jnp.where(jnp.any(nonzero, axis=0), jnp.argmax(nonzero, axis=0), size)
     exact = jnp.arange(size)[:, None] < first
-    dropped = 2 * size.bit_length() * tiny * growth
+    dropped = 2 * size.bit_length() * tiny * size
     largest = jnp.max(_magnitude(solution), axis=0, initial=0)
-    negligible = jnp.all(dropped <= precision.eps) & jnp.all(
-        exact | (dropped * (1 + largest) <= precision.eps * scale)
-    )
-    return solution, valid & safe, valid & finite & observed & negligible
+    negligible = jnp.all(exact | (dropped * (1 + largest) <= precision.eps * scale))
+    certified = finite & observed & negligible & ~_amplifies(multiplier)
+    return solution, valid & safe, valid & certified
 
 
 def _on_cpu(x):
@@ -206,7 +206,7 @@ def _cholesky_candidate(bands):
     g[i] = 1 + (1 + t) h[i] g[i-1]. If e g[i] <= q[i] t / (1 + t) in every row, induction
     shows that errors of at most e per row move q[i] by at most e g[i]. Then every pivot of
     the sequential recurrence is positive too. Otherwise, as for an indefinite or a nearly
-    singular matrix, the sequential recurrence decides.
+    singular matrix, or if h amplifies an error, the sequential recurrence decides.
 
     The realized pivots must be normal numbers, and the diagonal so large that the
     tolerance of its row check is one. Otherwise a flushed pivot or residual could pass.
@@ -224,6 +224,7 @@ def _cholesky_candidate(bands):
     slope = quotient / before
     # A contraction leaves room for a large t. Otherwise (1 + t)^n must stay bounded.
     slack = jnp.maximum((1 - jnp.max(slope)) / 2, 1 / slope.shape[0])
+    steady = ~_amplifies(slope)
     slope = jnp.stack((slope, (1 + slack) * slope), axis=1)
     corrected, _, finite = _reduce_rows(slope, sources, jnp.isfinite(slope), tiny)
     # Without a barrier XLA fuses the recovery stages into each of the checks below and
@@ -239,6 +240,7 @@ def _cholesky_candidate(bands):
     recovered = diagonal - _after_first(jnp.abs(below) ** 2)
     valid = (
         finite
+        & steady
         & jnp.all(jnp.isfinite(bands[0]) & (bands[0].imag == 0))
         & jnp.all(tolerance * diagonal >= tiny)
         & jnp.all(jnp.isfinite(root) & (root > 0) & (pivot >= tiny))
@@ -250,29 +252,75 @@ def _cholesky_candidate(bands):
 
 
 def _tangent_slope(factor):
-    """The coefficients w[i] / l[i] and w[i] / l[i-1] of the tangent and their product."""
-    root, below = factor[0].real, factor[1, :-1]
-    leading, trailing = below / root[1:], below / root[:-1]
-    return leading, trailing, jnp.abs(leading) * jnp.abs(trailing)
+    """The coefficient w[i] / l[i-1] of the tangent and the square of its modulus."""
+    ratio = factor[1, :-1] / factor[0, :-1].real
+    return ratio, jnp.abs(ratio) ** 2
 
 
 def _tangent_in_range(factor):
-    """Whether no nonzero coefficient of the tangent is lost. A large direction can make
-    the term of a vanished one matter, and the sequential scan never forms the product."""
+    """Whether no nonzero coefficient of the tangent is lost or amplifies an error. A large
+    direction can make the term of a vanished coefficient matter."""
     absent = factor[1, :-1] == 0
     tiny = 4 * jnp.finfo(factor.dtype).tiny
-    return jnp.all(jnp.stack([_in_range(part, absent, tiny) for part in _tangent_slope(factor)]))
+    ratio, slope = _tangent_slope(factor)
+    kept = _in_range(ratio, absent, tiny) & _in_range(slope, absent, tiny)
+    return jnp.all(kept) & ~_amplifies(slope)
 
 
 def _cholesky_tangent(substitute, factor, direction):
-    """Differentiate l[i]² = a[i] - |w[i]|² and w[i] = b[i] / l[i-1] along the bands."""
-    root = factor[0].real
-    leading, trailing, slope = _tangent_slope(factor)
-    moved = direction[1, :-1] / root[:-1]
-    source = direction[0].real / (2 * root) - _after_first((jnp.conj(leading) * moved).real)
+    """Differentiate l[i]² = a[i] - |w[i]|² and w[i] = b[i] / l[i-1] along the bands.
+
+    The unknowns are y[i] = 2 l[i] l'[i], so that terms which cancel meet before the division
+    by a small pivot. That division could overflow for each of them."""
+    root, below = factor[0].real, factor[1, :-1]
+    diagonal, off = direction
+    ratio, slope = _tangent_slope(factor)
+    moved = off / root[:-1]
+    source = diagonal - _after_first(2 * (jnp.conj(below) * moved).real)
     step = jnp.stack((jnp.ones_like(root), jnp.pad(-slope, (0, 1))))
-    change = substitute(step, source, width=1)
-    return jnp.stack((change.astype(factor.dtype), jnp.pad(moved - trailing * change[:-1], (0, 1))))
+    change = substitute(step, source, width=1) / (2 * root)
+    return change, moved - ratio * change[:-1]
+
+
+def _solve_cholesky_tangent(sequential, substitute, bands, factor, direction):
+    """Solve A' = L' L^H + L L'^H for L' in parallel, or by the scan if that overflows.
+
+    Overflow depends on the direction. As a linear solve the choice stays differentiable,
+    and the transposed solve makes its own."""
+    fixed_bands, fixed = jax.lax.stop_gradient((bands, factor))
+
+    def pack(diagonal, off):
+        return jnp.stack((diagonal.astype(bands.dtype), jnp.pad(off, (0, 1))))
+
+    def matvec(tangent):
+        change, lower = tangent
+        root, below = factor[0].real, factor[1, :-1]
+        diagonal = 2 * root * change + _after_first(2 * (jnp.conj(below) * lower).real)
+        return diagonal, lower * root[:-1] + below * change[:-1]
+
+    def parallel(direction):
+        return _cholesky_tangent(substitute, fixed, direction)
+
+    def scan(direction):
+        tangent = jax.jvp(sequential, (fixed_bands,), (pack(*direction),))[1]
+        return tangent[0].real, tangent[1, :-1]
+
+    def solve(method, fallback, direction):
+        result = method(direction)
+        finite = jnp.all(jnp.stack([jnp.all(jnp.isfinite(part)) for part in result]))
+        return jax.lax.cond(finite, lambda: result, lambda: fallback(direction))
+
+    def transposed(method, like):
+        return lambda cotangent: jax.linear_transpose(method, like)(cotangent)[0]
+
+    return pack(
+        *jax.lax.custom_linear_solve(
+            matvec,
+            (direction[0].real, direction[1, :-1]),
+            lambda _, v: solve(parallel, scan, v),
+            lambda _, v: solve(transposed(parallel, v), transposed(scan, v), v),
+        )
+    )
 
 
 def banded_cholesky(reference, substitute, bands, *, width):
@@ -302,7 +350,7 @@ def banded_cholesky(reference, substitute, bands, *, width):
         fixed, valid = _cholesky_candidate(jax.lax.stop_gradient(bands))
         return factor, jax.lax.cond(
             valid & _tangent_in_range(fixed),
-            lambda: _cholesky_tangent(substitute, factor, direction),
+            lambda: _solve_cholesky_tangent(sequential, substitute, bands, factor, direction),
             lambda: jax.jvp(sequential, (bands,), (direction,))[1],
         )
 

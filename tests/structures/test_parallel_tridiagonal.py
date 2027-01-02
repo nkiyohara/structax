@@ -546,3 +546,179 @@ def test_an_accepted_factor_has_normal_positive_pivots(dtype):
     assert np.isfinite(pivots).all() and (pivots**2 >= info.tiny).all()
     ordinary = np.abs(powers) < (50 if dtype == np.float32 else 300)
     assert np.asarray(accepted)[ordinary].all() and not np.asarray(accepted)[0]
+
+
+# Amplified rounding.
+
+
+def cancelled_then_amplified(dtype):
+    """Cancel to half an ulp of the local terms, which four multipliers scale to order one."""
+    single = np.finfo(dtype).eps > 1e-10
+    n, half_ulp, gain = (128, 2.0**-24, 64.0) if single else (1024, 2.0**-53, 2.0**14)
+    off, rhs = np.full(n - 1, -1 / 16), np.ones(n)
+    off[0], off[1:3], off[3:7] = 0, -1, -gain
+    rhs[0], rhs[2:5], rhs[5:8] = 0, (-0.5, -0.5 - half_ulp, half_ulp), 0
+    expected = gain**3 * (half_ulp - gain * half_ulp)
+    return jnp.ones(n, dtype), jnp.asarray(off, dtype), jnp.asarray(rhs, dtype), expected
+
+
+@pytest.mark.parametrize("dtype", DTYPES)
+@pytest.mark.parametrize("upper", [False, True])
+def test_an_amplified_rounding_is_not_certified(dtype, upper):
+    diagonal, off, rhs, expected = cancelled_then_amplified(dtype)
+    factor = jnp.stack((diagonal, jnp.pad(off, (0, 1))))
+    solution, in_range, certified = substitution_trial(factor, rhs)
+    assert solution[7] != expected and not in_range and not certified
+
+    row = -8 if upper else 7
+    if upper:
+        off, rhs = off[::-1], rhs[::-1]
+    operator = stx.banded((diagonal, off), (0, 1) if upper else (0, -1))
+
+    def value(rhs):
+        query = stx.solve(operator, rhs)
+        return stx.plan(query, limits=stx.Limits(max_dense_entries=0)).results(query)
+
+    answer = jax.jit(value)(rhs)
+    tangent = jax.jit(lambda v: jax.jvp(lambda b: value(b).value, (rhs,), (v,))[1])(rhs)
+    assert answer.ok and answer.value[row] == expected and tangent[row] == expected
+
+
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_a_recurrence_without_amplification_stays_certified(dtype):
+    """Multipliers of modulus one are allowed, also next to products that vanish."""
+    off = np.where(np.arange(4095) % 3 == 0, 1.0, 1e-3)
+    factor, rhs = pack(np.ones(4096), off), jnp.ones(4096, dtype)
+    _, in_range, certified = substitution_trial(factor.astype(dtype), rhs)
+    assert not in_range and certified
+    _, in_range, certified = substitution_trial(factor.at[1, 8].set(1.5).astype(dtype), rhs)
+    assert not in_range and not certified
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_an_accepted_factor_has_no_amplified_rounding(dtype):
+    """The scan has no rounding at all on factors with few binary digits."""
+    n, rng = 65, np.random.default_rng(0)
+    factors = np.zeros((300, 2, n))
+    for factor in factors:
+        powers = rng.integers(-3, 4, n) * (rng.random(n) < 0.3)
+        factor[0] = 2.0 ** (np.cumsum(powers) - np.max(np.cumsum(powers)))
+        count = rng.integers(2, 9)
+        factor[1, :count] = factor[0, :count] * 2.0 ** rng.integers(-3, 6, count)
+    root, below = factors[:, 0], factors[:, 1]
+    diagonal = root**2
+    diagonal[:, 1:] += below[:, :-1] ** 2
+    bands = jnp.asarray(np.stack((diagonal, below * root), axis=1), dtype)
+    np.testing.assert_array_equal(jax.jit(jax.vmap(REFERENCE))(bands), factors.astype(dtype))
+    trial, accepted = jax.jit(jax.vmap(_cholesky_candidate))(bands)
+    accepted = np.asarray(accepted)
+    assert 10 < accepted.sum() < 200
+    np.testing.assert_allclose(
+        np.asarray(trial)[accepted], factors[accepted], rtol=32 * np.finfo(dtype).eps, atol=0
+    )
+    rtol = 32 * np.finfo(dtype).eps
+    np.testing.assert_allclose(jax.jit(jax.vmap(CHOLESKY))(bands), factors, rtol=rtol, atol=0)
+
+
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_an_amplified_tangent_rounding_keeps_the_sequential_derivative(dtype):
+    """The pivots grow with the tangent here, so that the factor itself is well conditioned."""
+    _, off, source, expected = cancelled_then_amplified(dtype)
+    source = source.at[8:].set(0)
+    below = np.sqrt(-np.asarray(off[:64]).real)
+    below[7:] = 0
+    root = np.ones(65)
+    for i in range(1, 8):
+        below[i - 1] *= root[i - 1]
+        root[i] = below[i - 1] or 1
+    diagonal = root**2 + np.append(0, below) ** 2
+    bands = jnp.stack((jnp.asarray(diagonal), jnp.pad(below * root[:-1], (0, 1)))).astype(dtype)
+    assert jax.jit(_cholesky_candidate)(bands)[1]
+    direction = jnp.zeros_like(bands).at[0].set(source[:65])
+
+    def tangent(cholesky):
+        return jax.jit(lambda v: jax.jvp(cholesky, (bands,), (v,))[1])(direction)
+
+    assert tangent(CHOLESKY)[0, 7] == expected / (2 * root[7])
+    np.testing.assert_array_equal(tangent(CHOLESKY), tangent(REFERENCE))
+
+
+# Overflowing tangents.
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_cancelling_precision_tangents_do_not_overflow(dtype):
+    top = np.finfo(dtype).maxexp
+
+    def variance(t):
+        diagonal = jnp.ones(65, dtype).at[1].set(17 / 256 + t * 2.0 ** (top - 3))
+        off = jnp.zeros(64, dtype).at[0].set(1 / 4 + t * 2.0 ** (top - 2))
+        answer = online(diagonal, off).variance.results()
+        return answer.value[1], answer.ok
+
+    zero, one = jnp.zeros((), dtype), jnp.ones((), dtype)
+    value, tangent, ok = jax.jit(lambda t, v: jax.jvp(variance, (t,), (v,), has_aux=True))(
+        zero, one
+    )
+    assert ok and np.isfinite(value) and tangent == 0
+
+
+def small_cholesky(dtype, off, second):
+    """The identity of 65 rows, but for the first off-diagonal and the second diagonal entry."""
+    bands = pack(np.ones(65), np.zeros(64)).astype(dtype).at[0, 1].set(second)
+    bands = bands.at[1, 0].set(off)
+    factor, valid = jax.jit(_cholesky_candidate)(bands)
+    assert valid and _tangent_in_range(factor)
+    return bands
+
+
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_cancelling_factor_tangents_match_the_sequential_scan(dtype):
+    top = np.finfo(dtype).maxexp
+    bands = small_cholesky(dtype, 1 / 4, 17 / 256)
+    direction = jnp.zeros_like(bands).at[0, 1].set(2.0 ** (top - 3))
+    direction = direction.at[1, 0].set(2.0 ** (top - 2))
+
+    def tangent(cholesky):
+        return jax.jit(lambda v: jax.jvp(cholesky, (bands,), (v,))[1])(direction)
+
+    factor, parts = REFERENCE(bands), (direction[0].real, direction[1, :-1])
+    alone = jax_parallel._cholesky_tangent(SUBSTITUTE, factor, parts)
+    assert all(np.isfinite(part).all() for part in alone) and alone[0][1] == 0
+    assert tangent(CHOLESKY)[0, 1] == 0
+    np.testing.assert_array_equal(tangent(CHOLESKY), tangent(REFERENCE))
+
+
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_an_overflowing_tangent_solve_uses_the_sequential_scan(dtype):
+    """The scan adds the large tangents of a[0] and b[0] before it doubles their sum."""
+    bands, large = small_cholesky(dtype, 1, 5), 2.0 ** (np.finfo(dtype).maxexp - 1)
+    direction = jnp.zeros_like(bands).at[0, 0].set(-1.5 * large).at[1, 0].set(-1.125 * large)
+    direction = direction.at[0, 1].set(large / 2)
+
+    def tangent(cholesky):
+        return jax.jit(lambda v: jax.jvp(cholesky, (bands,), (v,))[1])(direction)
+
+    assert tangent(CHOLESKY)[0, 1] == (0.5 + 2 * 0.375) / 4 * large
+    np.testing.assert_array_equal(tangent(CHOLESKY), tangent(REFERENCE))
+
+
+@pytest.mark.parametrize("dtype", DTYPES)
+@pytest.mark.parametrize("extreme", ["large", "small"])
+def test_extreme_cotangents_and_tangents_keep_the_range_of_the_scan(dtype, extreme):
+    """Neither the halving nor the division of l' = a' / (2 l) may leave the range alone."""
+    info = np.finfo(dtype)
+    bands = small_cholesky(dtype, 0, 1 / 256)
+    vector = (
+        jnp.zeros_like(bands)
+        .at[0, 1]
+        .set(2.0 ** (info.maxexp - 4) if extreme == "large" else info.tiny)
+    )
+
+    def derivative(cholesky):
+        if extreme == "large":
+            return jax.jit(lambda v: jax.vjp(cholesky, bands)[1](v)[0])(vector)
+        return jax.jit(lambda v: jax.jvp(cholesky, (bands,), (v,))[1])(vector)
+
+    assert derivative(CHOLESKY)[0, 1] == 8 * vector[0, 1]
+    np.testing.assert_array_equal(derivative(CHOLESKY), derivative(REFERENCE))
