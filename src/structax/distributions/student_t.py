@@ -27,6 +27,7 @@ from ..rules import Rules
 from . import geometry
 from ._common import (
     _array,
+    _columns,
     _density_result,
     _positive_operator,
     _replace,
@@ -95,10 +96,21 @@ def _log_gamma_ratio(df, n):
     return kernels.where(large, asymptotic, direct)
 
 
-def _log_tail(quadratic, df, n):
-    """Evaluate (df + n) log1p(quadratic / df), including its limit for large df."""
+def _scaled_form(form):
+    """Change units per centered event, leaving the precision operator untouched."""
+    x = form.vector
+    if not x.shape[0]:
+        return form, kernels.zeros(x.shape[1:], dtype=np.int32, like=x)
+    _, exponent = kernels.frexp(kernels.max(kernels.abs(x), axis=0))
+    power = kernels.maximum(exponent - 1, 0)
+    return replace(form, vector=kernels.ldexp(x, -power)), power
+
+
+def _log_tail(quadratic, df, n, power):
+    """Evaluate (df + n) log1p(2**(2*power) * quadratic / df)."""
 
     def value(q, df):
+        q = kernels.ldexp(q, 2 * power)
         ratio = q / df
         log = array_namespace(df).log1p(ratio)
         # Keep q where the ratio underflows. The terms in df and n stay apart,
@@ -109,7 +121,7 @@ def _log_tail(quadratic, df, n):
         # Differentiating the quotient would form q/df², which underflows. The
         # partial derivatives of df log1p(q/df) depend only on r = q/df.
         (q, df), (dq, ddf) = inputs, directions
-        ratio = q / df
+        ratio = kernels.ldexp(q, 2 * power) / df
         small = ratio <= 1 / 4
         # With s = r/(2 + r), log1p(r) - r/(1 + r) = 2 atanh(s) - 2s/(1 + s). Its
         # expansion has only positive terms.
@@ -122,7 +134,10 @@ def _log_tail(quadratic, df, n):
         r = kernels.where(small, 1, ratio)
         limit = 1 - 1 / (1 + r)
         excess = kernels.where(small, series, array_namespace(df).log1p(r) - limit)
-        by_q = (1 + n / df) / (1 + ratio)
+        # For x = 2**power * z and q = zᵀ P z, absorb the square of the
+        # scale into df. With unscaled x, d(by_q)/dx decays as 1/x³ and
+        # can vanish before multiplication by x in the Hessian.
+        by_q = (df + n) / (q + kernels.ldexp(df, -2 * power))
         by_df = excess - n / df * kernels.where(small, fraction, limit)
         return (by_q * dq + by_df * ddf,)
 
@@ -332,13 +347,21 @@ class StudentT(PyTreeNode):
     @domain_function
     def log_prob(self, x, *, event_axis: int | None = None, key=None) -> Result[Any]:
         """Return the multivariate Student-t log density of each event."""
-        quadratic, magnitude, parts, batch = self._gaussian()._density_terms(x, event_axis, key=key)
+        n = self.operator.shape[0]
+        x, batch = _columns(x, n, self.event_axis if event_axis is None else event_axis)
+        gaussian = self._gaussian()
+        parameter = gaussian._parameter_result()
+        form, determinant = gaussian._density_queries(x, parameter, batch)
+        form, power = _scaled_form(form)
+        distance, volume = gaussian._compute((form, determinant), key=key)
+        quadratic, magnitude = kernels.real(distance.value), kernels.real(volume.value)
+        if self.parameterization == "inverse_scale":
+            magnitude = -magnitude
         df, status = self._degrees()
         df = kernels.astype(df, dtype=working_precision(self.operator, df, quadratic))
-        n = self.operator.shape[0]
         normalizer = _log_gamma_ratio(df, n) - n * log(2 * pi) / 2
-        value = normalizer - (magnitude + _log_tail(quadratic, df, n)) / 2
-        return _density_result(value, parts, batch, 0.5, status=status)
+        value = normalizer - (magnitude + _log_tail(quadratic, df, n, power)) / 2
+        return _density_result(value, (distance, volume, parameter), batch, 0.5, status=status)
 
     @domain_function
     def whiten(self, x, *, event_axis: int | None = None) -> Result[Any]:

@@ -194,6 +194,36 @@ DISTANT_EVENTS = [(np.float32, 1.6e16), (np.float64, 1e151)]
 
 @pytest.mark.parametrize("form", ["scale", "inverse_scale"])
 @pytest.mark.parametrize("dtype,far", DISTANT_EVENTS)
+@pytest.mark.parametrize("mode", [jax.jacfwd, jax.jacrev])
+def test_event_hessian_in_the_tail(form, dtype, far, mode):
+    unit = stx.diag(jnp.ones(1, dtype), stx.positive_definite)
+    build = StudentT.from_scale if form == "scale" else StudentT.from_inverse_scale
+
+    def density(x, df):
+        return build(df, unit).log_prob(x[None])
+
+    gradient = jax.grad(density)
+    hessian = mode(gradient)
+    evaluate = jax.jit(jax.vmap(lambda x, df: (gradient(x, df), hessian(x, df)), (0, None)))
+    if dtype == np.float32:
+        tail = [1e10, 1e12, 10**12.75, 1e15]
+    else:
+        tail = [1e70, 1e80, 1e100, 1e103, 1e110, 1e120, 1e139]
+    points = np.array([0, 0.125, -3, *tail, -far], dtype)
+    x = points.astype(np.float64)
+    for df in (dtype(1e-3), dtype(4), dtype(0.25 / np.finfo(dtype).tiny)):
+        slope, curvature = evaluate(points, df)
+        # Divide twice to avoid squaring a denominator near the dtype limit.
+        denominator = float(df) + x * x
+        weight = (float(df) + 1) / denominator
+        expected = weight * ((x * x - float(df)) / denominator)
+        tolerance = 16 * np.finfo(dtype).eps
+        np.testing.assert_allclose(slope, -weight * x, rtol=tolerance, atol=0)
+        np.testing.assert_allclose(curvature, expected, rtol=tolerance, atol=0)
+
+
+@pytest.mark.parametrize("form", ["scale", "inverse_scale"])
+@pytest.mark.parametrize("dtype,far", DISTANT_EVENTS)
 def test_df_derivatives_of_a_distant_event_are_finite(autodiff_backend, form, dtype, far):
     backend, df, x = autodiff_backend, dtype(1e-3), np.array([far, 0], dtype)
     value, slope = exact_density(df, x)
