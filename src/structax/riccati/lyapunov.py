@@ -17,6 +17,7 @@ from ..api import results as execute_results
 from ..api.defaults import default_rules
 from ..api.domain_functions import domain_function
 from ..backends import array_dtype, backend_of, canonical_dtype
+from ..fields import array_leaves
 from ..limits import Limits, strict_bool
 from ..methods import ADI, Method
 from ..operators import Dense, Operator, identity
@@ -135,14 +136,17 @@ def _iterative_factor(
                 verify_residuals=verify_residuals,
                 rules=rules,
             )
-            block = 2**0.5 * step.value
-            tail = tail + 2 * step.value
+            # A failed column still contributes its status below. Keep its
+            # NaNs out of subsequent solves and the Krylov basis transpose.
+            update = xp.where(step.status == int(Status.OK), step.value, 0)
+            block = 2**0.5 * update
+            tail = tail + 2 * update
         else:
             block = tail
             step = execute_results(
                 apply(a, tail), limits=limits, verify_residuals=verify_residuals, rules=rules
             )
-            tail = step.value
+            tail = xp.where(step.status == int(Status.OK), step.value, 0)
         status = xp.maximum(status, xp.max(step.status))
         blocks.append(block)
         iterations += 1
@@ -306,10 +310,11 @@ def solve_lyapunov_factor(
     finite = finite_forcing & xp.isfinite(residual) & xp.isfinite(rhs) & xp.all(xp.isfinite(z))
     status = xp.maximum(status, xp.where(finite, 0, int(Status.UNRESOLVED)))
     value = xp.where(status == 0, z, float("nan"))
-    if dynamics is not None:
-        # The value mask sends zero to Schur even for an active failure. Keep
-        # that failure connected to the dynamics and the original forcing.
-        value = guard_derivatives(value, status == int(Status.OK), (dynamics, forcing))
+    # The value mask sends zero through the solve even for an active failure.
+    # Connect the original forcing and all differentiable operator inputs.
+    sources = (dynamics,) if dynamics is not None else array_leaves(a)
+    sources = tuple(x for x in sources if array_dtype(x).kind in "fc")
+    value = guard_derivatives(value, status == int(Status.OK), (*sources, forcing))
 
     return Result(
         value,

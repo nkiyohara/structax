@@ -40,8 +40,14 @@ def _substitute(lu, pivots, valid, rhs, adjoint, anchor):
         y = torch.linalg.solve_triangular(upper, y, upper=True)
     y = y.squeeze(-1)
     valid = valid & y.isfinite().all(-1)
-    failed = torch.where(valid, torch.zeros_like(anchor), float("nan"))
-    return torch.where(valid[:, None], y, float("nan")), failed
+    # Recovery sends a zero cotangent to each rejected lane. Both the dual
+    # and the connection to unused parameters must vanish in that lane.
+    # A zero forward direction, in contrast, cannot certify a failed solve.
+    failed = ~valid
+    if adjoint:
+        failed = failed & (rhs != 0).any(-1)
+    fill = torch.where(failed, float("nan"), torch.zeros_like(anchor))
+    return torch.where(valid[:, None], y, fill[:, None]), fill
 
 
 class _Response(torch.autograd.Function):
@@ -366,4 +372,10 @@ def solve(
     diagnostics = Diagnostics(
         missing, count.reshape(batch), missing, residual_norm=norm, origin=origin
     )
-    return Result(value.reshape(initial.shape), status.reshape(batch), diagnostics, _masked=True)
+    return Result(
+        value.reshape(initial.shape),
+        status.reshape(batch),
+        diagnostics,
+        _masked=True,
+        status_axes=("batch",) * ndims,
+    )
