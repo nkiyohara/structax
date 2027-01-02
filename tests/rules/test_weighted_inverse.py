@@ -269,6 +269,39 @@ def test_a_singular_inner_inverse_is_reported(name, weight):
         assert np.isnan(answer.value[-1] if name == "logdet" else answer.value).all()
 
 
+@pytest.mark.parametrize("weight", [3, np.array(3.0)], ids=["literal", "array"])
+def test_an_inverted_banded_inverse_is_not_cancelled_in_a_sum(weight):
+    """Only w⁻¹ A would keep the sum banded, and it would drop the check of A."""
+    d = np.arange(1.0, 7.0)
+    query = stx.solve(stx.inv(weight * stx.inv(_band())) + stx.diag(d), np.ones(6))
+    band = np.diag(4 * np.ones(6)) - np.eye(6, k=1) - np.eye(6, k=-1)
+    with stx.use_backend("numpy"):
+        with pytest.raises(stx.PlanningError, match="max_dense_entries"):
+            stx.plan(query, limits=stx.Limits(max_dense_entries=0))
+        answer = stx.results(query, limits=stx.Limits(max_dense_entries=36))
+    assert answer.status == stx.Status.OK
+    expected = np.linalg.solve(band / 3 + np.diag(d), np.ones(6))
+    np.testing.assert_allclose(answer.value, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("entries", [0, 36])
+@pytest.mark.parametrize("weight", [3, np.array(3.0)], ids=["literal", "array"])
+def test_an_inverted_banded_inverse_reports_a_singular_matrix(weight, entries):
+    def results(ends):
+        main = np.array([ends, 2.0, 2.0, 2.0, 2.0, ends])
+        a = stx.banded((main, -np.ones(5), -np.ones(5)), (0, -1, 1))
+        op = stx.inv(weight * stx.inv(a))
+        limits = stx.Limits(max_dense_entries=entries)
+        with stx.use_backend("numpy"):
+            return stx.results((op @ np.ones(6), stx.slogdet(op)), limits=limits)
+
+    # The rows of the path-graph Laplacian sum to zero.
+    applied, determinant = results(1.0)
+    assert applied.status == determinant.status == stx.Status.UNRESOLVED
+    assert np.isnan(applied.value).all() and np.isnan(determinant.value[1])
+    assert [answer.status for answer in results(2.0)] == [stx.Status.OK] * 2
+
+
 @pytest.mark.parametrize("weight", [np.inf, 0.0, np.nan])
 def test_an_unusable_array_weight_is_reported_without_a_sum(weight):
     a = stx.diag(np.array([2.0, 4.0]))
