@@ -29,13 +29,19 @@ from ._numerics import _norm, _scalar, _unit
 from .schur import _direct_factor
 
 
+def _valid_columns(result):
+    """Keep failed columns out of products and their transposes."""
+    xp = array_namespace(result.value)
+    return xp.where(result.status == int(Status.OK), result.value, 0)
+
+
 def _factor_residual(a, b, z, continuous, limits, rules, verify_residuals):
     """Frobenius residual in the thin QR basis of [AZ, Z, B]."""
     xp = array_namespace(b)
     action = execute_results(
         apply(a, z), limits=limits, verify_residuals=verify_residuals, rules=rules
     )
-    az = action.value
+    az = _valid_columns(action)
     joint = xp.concat((az, z, b), axis=1)
     reduced = xp.linalg.qr(_stop(joint)).R
     r = z.shape[1]
@@ -45,7 +51,9 @@ def _factor_residual(a, b, z, continuous, limits, rules, verify_residuals):
         residual = term + _adjoint(term)
     else:
         residual = az @ _adjoint(az) - z @ _adjoint(z)
-    return _norm(residual + b @ _adjoint(b)), xp.max(action.status)
+    code = xp.max(action.status)
+    norm = _norm(residual + b @ _adjoint(b))
+    return xp.where(code == int(Status.OK), norm, float("nan")), code
 
 
 def _iteration_stability(a, b, continuous):
@@ -105,7 +113,7 @@ def _projected_factor(a, b, panel, continuous, limits, rules, verify_residuals):
     image = execute_results(
         apply(a, basis), limits=limits, verify_residuals=verify_residuals, rules=rules
     )
-    reduced = _adjoint(basis) @ image.value
+    reduced = _adjoint(basis) @ _valid_columns(image)
     dummy = _unit(reduced) * xp.astype(~mask, reduced.dtype)
     forcing = xp.concat((_adjoint(basis) @ xp.astype(b, basis.dtype), dummy), axis=1)
     factor, code, gap = _direct_factor(reduced - dummy / 2, forcing, continuous)
@@ -138,7 +146,7 @@ def _iterative_factor(
             )
             # A failed column still contributes its status below. Keep its
             # NaNs out of subsequent solves and the Krylov basis transpose.
-            update = xp.where(step.status == int(Status.OK), step.value, 0)
+            update = _valid_columns(step)
             block = 2**0.5 * update
             tail = tail + 2 * update
         else:
@@ -146,7 +154,7 @@ def _iterative_factor(
             step = execute_results(
                 apply(a, tail), limits=limits, verify_residuals=verify_residuals, rules=rules
             )
-            tail = xp.where(step.status == int(Status.OK), step.value, 0)
+            tail = _valid_columns(step)
         status = xp.maximum(status, xp.max(step.status))
         blocks.append(block)
         iterations += 1

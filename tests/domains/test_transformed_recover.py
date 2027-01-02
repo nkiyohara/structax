@@ -191,3 +191,109 @@ def test_jit_mapped_singular_shift(kind):
     np.testing.assert_allclose(values, [1, 9], rtol=1e-12)
     np.testing.assert_allclose(gradients, [2, 18], rtol=1e-12)
     assert gradients[1] == 18
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("mode", ["vmap", "compile"])
+@pytest.mark.parametrize("shared", [False, True])
+def test_nonfinite_log_residual(mode, shared):
+    torch = pytest.importorskip("torch")
+    axis = None if shared else 0
+
+    def equation(x, p):
+        return p[0] * x.log() - 1
+
+    def solve(x, p):
+        return find_root.results(equation, x, p, ndims=1, in_axes=axis)
+
+    with stx.use_backend("torch"):
+        if mode == "compile":
+            run = torch.compile(solve, fullgraph=True, backend="aot_eager", isolate_recompiles=True)
+        else:
+            run = torch.func.vmap(lambda x, p: find_root.results(equation, x, p), in_dims=(0, axis))
+
+        x = torch.tensor([[2.0], [0.0]], dtype=torch.float64)
+        p = torch.ones((1, 1) if shared else (2, 1, 1), dtype=x.dtype, requires_grad=True)
+        result = run(x, p)
+        assert result.status[0] == 0 and result.status[1] == stx.Status.UNRESOLVED
+        active = torch.autograd.grad(result.value[1].sum(), p, retain_graph=True)[0]
+        assert active[-1].isnan().all()
+        recovered = _recover(result, torch.zeros_like(x))
+        grad = torch.autograd.grad(recovered.sum(), p)[0]
+        torch.testing.assert_close(recovered, x.new_tensor([[np.e], [0.0]]), rtol=1e-10, atol=0)
+        if not shared:
+            assert grad[1].item() == 0
+        torch.testing.assert_close(grad[0], torch.full_like(grad[0], -np.e), rtol=1e-10, atol=0)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("compiled", [False, True])
+def test_nonfinite_log_parameter(compiled):
+    torch = pytest.importorskip("torch")
+
+    def solve(x, p):
+        return find_root.results(
+            lambda x, data: x - data["target"].log(),
+            x,
+            {"target": p},
+            ndims=int(compiled),
+            in_axes=0 if compiled else None,
+            max_iterations=0,
+        )
+
+    with stx.use_backend("torch"):
+        run = (
+            torch.compile(solve, fullgraph=True, backend="aot_eager", isolate_recompiles=True)
+            if compiled
+            else torch.func.vmap(solve)
+        )
+        p = torch.tensor([1.0, 0.0], requires_grad=True)
+        result = run(torch.zeros_like(p), p)
+        assert result.status[0] == 0 and result.status[1] == stx.Status.UNRESOLVED
+        active = torch.autograd.grad(result.value.sum(), p, retain_graph=True)[0]
+        assert active[0] == 1 and active[1].isnan()
+        recovered = _recover(result, 3 * p)
+        (grad,) = torch.autograd.grad(recovered.sum(), p)
+        assert torch.equal(grad, p.new_tensor([1.0, 3.0]))
+
+
+@pytest.mark.parametrize("backend", ["jax", "torch"])
+@pytest.mark.parametrize("bad,banded", [(np.nan, False), (np.inf, False), (np.nan, True)])
+def test_nonfinite_discrete_projection(backend, bad, banded):
+    with stx.use_backend(backend):
+        if backend == "jax":
+            xp, vjp = jnp, jax.vjp
+        else:
+            torch = pytest.importorskip("torch")
+            xp, vjp = torch, torch.func.vjp
+        edge = xp.asarray([0.1], dtype=xp.float64)
+
+        def solve(first, b):
+            d = xp.asarray([first, 0.5], dtype=xp.float64)
+            a = stx.banded((edge, d, edge), (-1, 0, 1)) if banded else stx.diag(d)
+            return solve_lyapunov_factor.results(a, b, continuous=False, max_iterations=2)
+
+        def loss(b, q):
+            result = solve(bad, b)
+            fallback = 3 * q * xp.ones_like(result.value)
+            return result.value.sum(), _recover(result, fallback).sum()
+
+        b = xp.ones((2, 1), dtype=xp.float64)
+        q = xp.asarray(1.0, dtype=b.dtype)
+        assert not solve(bad, b).ok
+        (active, value), pull = vjp(loss, b, q)
+        one, zero = xp.ones_like(value), xp.zeros_like(value)
+        assert xp.isnan(active) and xp.isfinite(value)
+        assert xp.isnan(pull((one, zero))[0]).all()
+        db, dq = pull((zero, one))
+        assert (db == 0).all()
+        assert dq == value
+
+        def trace(scale):
+            z = solve(0.25, b * scale).value
+            return (z * z).sum()
+
+        # The Gramian is quadratic in the forcing amplitude.
+        gramian, healthy = vjp(trace, q)
+        assert xp.isfinite(gramian) and gramian > 0
+        np.testing.assert_allclose(healthy(one)[0], 2 * gramian, rtol=1e-10)
