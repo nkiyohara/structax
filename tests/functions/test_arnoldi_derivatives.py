@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from functools import partial
+from math import factorial
 
 import jax
 import jax.numpy as jnp
@@ -118,7 +119,7 @@ def _accurate_or_nan(actual, expected, dtype):
     if np.isnan(actual).any():
         assert np.isnan(actual).all()
         return False
-    # The two evaluations agree to √ε. The reference allows a small multiple.
+    # The perturbed evaluation agrees to √ε. The reference allows a small multiple.
     assert _relative_error(actual, expected) < 10 * np.finfo(dtype).eps ** 0.5
     return True
 
@@ -226,6 +227,98 @@ def test_zero_directions_have_zero_derivatives():
     assert np.isnan(back(jnp.asarray(bar))[0]).all()
 
 
+def _remote(big):
+    """A Laplacian beside one remote eigenvalue that b cannot reach."""
+    rng = np.random.default_rng(7)
+    e = np.zeros((7, 7))
+    e[1:, 1:] = rng.normal(size=(6, 6))
+    b, bar = np.pad(rng.normal(size=(2, 6)), ((0, 0), (1, 0)))
+    return la.block_diag([[big]], _laplacian(6)), b, e, bar
+
+
+def _corner(a):
+    """The entry reached only through the highest Newton coefficient."""
+    first, last = np.eye(len(a))[[0, -1]]
+    return a, first, np.outer(first, last), last
+
+
+def _spectral_reference(a, b, e, bar, f, slope):
+    """Daleckii–Krein formula for a symmetric block-diagonal operator."""
+    w, u = la.eigh(a)
+    gap = w[:, None] - w
+    same = gap == 0
+    table = np.where(same, slope(w)[:, None], (f(w)[:, None] - f(w)) / np.where(same, 1, gap))
+
+    def frechet(x):
+        return u @ (table * (u.T @ x @ u)) @ u.T
+
+    return frechet(e) @ b, frechet(np.outer(bar, b))
+
+
+def _trigonometric_reference(a, b, e, bar, part):
+    def frechet(x, y):
+        return part(la.expm_frechet(1j * x, 1j * y, compute_expm=False))
+
+    return frechet(a, e) @ b, frechet(a.T, np.outer(bar, b))
+
+
+_TWO_CLUSTERS = np.eye(6, k=-1) + np.diag([0, 1, 1, 0, 1, 0]) / 32
+_EXP = np.exp, np.exp
+_ROOT = (lambda x: x**-0.5), (lambda x: -0.5 * x**-1.5)
+_LOG = np.log, (lambda x: 1 / x)
+# In each case two evaluations of the interpolant can agree, or their difference
+# can hide below a slope elsewhere in the spectrum, while both are wrong.
+UNRELIABLE = {
+    "remote-40": (stx.expm, _remote(40), np.float64, _EXP),
+    "remote-50": (stx.expm, _remote(50), np.float64, _EXP),
+    "remote-25-single": (stx.expm, _remote(25), np.float32, _EXP),
+    "small-root": (stx.linalg.inv_sqrtm, _remote(1e-10), np.float64, _ROOT),
+    "small-log": (stx.linalg.logm, _remote(1e-12), np.float64, _LOG),
+    "clusters-exp": (stx.expm, _corner(_TWO_CLUSTERS), np.float64, None),
+    "clusters-sin": (stx.linalg.sinm, _corner(_TWO_CLUSTERS), np.float64, np.imag),
+    "clusters-cos": (stx.linalg.cosm, _corner(_TWO_CLUSTERS), np.float64, np.real),
+    "underflow": (stx.expm, _corner(36 * np.eye(20, k=-1)), np.float32, None),
+}
+
+
+def _hard_case(name):
+    function, data, dtype, form = UNRELIABLE[name]
+    a, b, e, bar = data
+    if form is None:
+        reference = (
+            la.expm_frechet(a, e, compute_expm=False) @ b,
+            la.expm_frechet(a.T, np.outer(bar, b), compute_expm=False),
+        )
+    elif isinstance(form, tuple):
+        reference = _spectral_reference(*data, *form)
+    else:
+        reference = _trigonometric_reference(*data, form)
+    method = stx.methods.ArnoldiFunction(num_steps=len(a))
+
+    def action(x, rhs):
+        return stx.compute(stx.apply(function(stx.dense(x)), rhs, method=method), limits=LIMITS)
+
+    return action, tuple(x.astype(dtype) for x in data), reference
+
+
+def test_hard_references_match_known_entries():
+    # The corner entry of a chain of length n is a divided difference on 2n nodes.
+    (_, _, clusters), (_, _, chain) = map(_hard_case, ("clusters-exp", "underflow"))
+    np.testing.assert_allclose(clusters[0][-1], 2.5446860633e-8, rtol=1e-8)
+    np.testing.assert_allclose(chain[0][-1], 36**38 / factorial(39), rtol=1e-8)
+
+
+@pytest.mark.parametrize("name", UNRELIABLE)
+def test_unreliable_interpolation_never_passes(name):
+    action, (a, b, e, bar), expected = _hard_case(name)
+    a, b, e, bar = map(jnp.asarray, (a, b, e, bar))
+    value, back = jax.vjp(lambda x: action(x, b), a)
+    _, tangent = jax.jvp(lambda x: action(x, b), (a,), (e,))
+    assert np.isfinite(value).all()
+    for actual, target in zip((tangent, back(bar)[0]), expected, strict=True):
+        _accurate_or_nan(np.asarray(actual), target, a.dtype)
+
+
 @pytest.mark.parametrize("compiled", [False, True])
 def test_recover_on_failed_primal_lanes(compiled):
     # One step cannot converge from e₂, while e₁ spans an invariant subspace.
@@ -315,3 +408,53 @@ def test_torch_recover_on_failed_primal_lane():
         np.testing.assert_allclose(to_host_array(gs), 5.0)
         (active,) = torch.autograd.grad(stx.compute(_action(a, b, 1), limits=LIMITS).sum(), a)
         assert torch.isnan(active).all()
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("name", UNRELIABLE)
+def test_torch_unreliable_interpolation_never_passes(name):
+    torch = pytest.importorskip("torch")
+    forward = torch.autograd.forward_ad
+    with stx.use_backend("torch"):
+        action, arrays, expected = _hard_case(name)
+        a, b, e, bar = map(torch.tensor, arrays)
+        with forward.dual_level():
+            tangent = forward.unpack_dual(action(forward.make_dual(a, e), b)).tangent
+            tangent = to_host_array(tangent)
+        value = action(a.requires_grad_(), b)
+        assert torch.isfinite(value).all()
+        (gradient,) = torch.autograd.grad(value, a, bar)
+        for actual, target in zip((tangent, to_host_array(gradient)), expected, strict=True):
+            _accurate_or_nan(actual, target, arrays[0].dtype)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("transform", ["jacfwd", "jacrev", "vmap-grad", "vmap-jvp"])
+def test_torch_function_transforms(transform):
+    torch = pytest.importorskip("torch")
+    n = 3
+    matrix, start = _laplacian(n), np.eye(n)[1]
+    # Entry [i, j, k] differentiates output i with respect to A[j, k].
+    jacobian = np.stack(
+        [la.expm_frechet(matrix, np.outer(row, start), compute_expm=False) for row in np.eye(n)]
+    )
+    directions = np.random.default_rng(182).normal(size=(4, n, n))
+    shifts = np.array([0.0, 0.5])
+    with stx.use_backend("torch"):
+        a, b = torch.tensor(matrix), torch.tensor(start)
+
+        def action(x):
+            return stx.compute(_action(x, b, n), limits=LIMITS)
+
+        if transform in ("jacfwd", "jacrev"):
+            actual, expected = getattr(torch.func, transform)(action)(a), jacobian
+        elif transform == "vmap-grad":
+            batch = a + torch.tensor(shifts)[:, None, None] * torch.eye(n, dtype=a.dtype)
+            actual = torch.func.vmap(torch.func.grad(lambda x: action(x).sum()))(batch)
+            expected = np.exp(shifts)[:, None, None] * jacobian.sum(0)
+        else:
+            actual = torch.func.vmap(lambda e: torch.func.jvp(action, (a,), (e,))[1])(
+                torch.tensor(directions)
+            )
+            expected = np.einsum("ijk,bjk->bi", jacobian, directions)
+        np.testing.assert_allclose(to_host_array(actual), expected, rtol=1e-10, atol=1e-12)

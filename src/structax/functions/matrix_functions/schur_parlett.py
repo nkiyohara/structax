@@ -6,6 +6,8 @@ same order. Reordering returns that order along with its unitary change of basis
 
 from collections.abc import Sequence
 
+import numpy as np
+
 from ... import kernels
 from ...ir import ask, guard, require, verify_promise
 from ...operators import AppliedFunction, MatrixFunction, Operator
@@ -176,7 +178,7 @@ def _coefficient(function, center, k):
     return scale * kernels.power(center, exponent=exponent - k)
 
 
-def _taylor_table(function, values, labels):
+def _taylor_table(function, values, labels, *, degree=_TAYLOR_TAIL):
     """Newton divided differences within blocks, with a confluent Taylor expansion."""
     n = int(values.shape[0])
     same = kernels.eq(labels[:, None], labels[None, :])
@@ -184,7 +186,7 @@ def _taylor_table(function, values, labels):
     centers = kernels.sum(kernels.where(same, values[None, :], 0), axis=1)
     centers = centers / kernels.sum(weights, axis=1)
     has_taylor = not isinstance(function, _ScalarFunction) or function.taylor is not None
-    tail = _TAYLOR_TAIL if has_taylor or function is inv_sqrtm else 0
+    tail = degree if has_taylor or function is inv_sqrtm else 0
     coeff = [_coefficient(function, centers, k) for k in range(1, n + tail)]
     one = kernels.ones(values.shape, dtype=values.dtype, like=values)
     homogeneous = [one]
@@ -260,14 +262,30 @@ def parlett(core: Array, atomic: Array, labels: Array) -> Array:
     return result
 
 
+def _perturb(row, k, info):
+    """Change each entry by the unit roundoff plus the underflow threshold.
+
+    Divided differences weight neighbouring entries with alternating signs, so
+    a slowly varying pattern would cancel. Quadratic phases do not.
+    """
+    size = 0.5 * float(info.eps) * kernels.abs(row) + float(info.tiny)
+    index = kernels.arange(n=int(row.shape[0])) + k
+    return row + size * kernels.exp(1j * kernels.astype(index * index, dtype=size.dtype))
+
+
 def hermite(
-    a: AppliedFunction, values: Array, mapped: Array, labels: Array
+    a: AppliedFunction, values: Array, mapped: Array, labels: Array, *, perturbed: bool = False
 ) -> tuple[Array, list[Array]]:
     """Return Newton nodes and coefficients on two copies of the spectrum.
 
     The polynomial matches ``a.function`` and the derivatives needed for its
     Fréchet action. Values and mapped values must follow the same contiguous
     cluster order as labels. An empty spectrum returns an empty coefficient list.
+
+    ``perturbed`` coefficients measure how far to trust the ordinary ones. Every
+    divided difference then changes by its possible rounding and underflow, and
+    the Taylor expansions stop earlier. The changes grow as the errors do, by
+    division through each small gap.
     """
     n = int(values.shape[0])
     if not n:
@@ -278,12 +296,20 @@ def hermite(
     labels = kernels.reshape(pairs, shape=values.shape)
     doubled = kernels.concatenate((mapped[:, None], mapped[:, None]), axis=1)
     row = kernels.reshape(doubled, shape=values.shape)
+    # A callback may return a wider dtype, but the gaps still round at this one.
+    info = np.finfo(values.dtype)
+    if perturbed:
+        row = _perturb(row, 0, info)
+    degree = _TAYLOR_TAIL - 2 if perturbed else _TAYLOR_TAIL
+    table = _taylor_table(a.function, values, labels, degree=degree)
     coefficients = [row[0]]
-    for k, inside in enumerate(_taylor_table(a.function, values, labels), start=1):
+    for k, inside in enumerate(table, start=1):
         separated = kernels.ne(labels[k:], labels[:-k])
         gap = kernels.where(separated, values[k:] - values[:-k], 1)
         outside = (row[1:] - row[:-1]) / gap
         row = kernels.where(separated, outside, inside)
+        if perturbed:
+            row = _perturb(row, k, info)
         coefficients.append(row[0])
     return values, coefficients
 

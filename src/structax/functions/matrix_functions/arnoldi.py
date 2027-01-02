@@ -20,16 +20,7 @@ from ...rules.forwarding import as_original
 from ..spectral.queries import KrylovProjection
 from ._common import Array, _columns, _length
 from .derivatives import matrix_function_pullback, matrix_function_tangent
-from .scalar import (
-    _domain,
-    _factorial_inverse,
-    _map_nodes,
-    coshm,
-    cosm,
-    matrix_function,
-    sinhm,
-    sinm,
-)
+from .scalar import _factorial_inverse, _map_nodes, coshm, cosm, matrix_function, sinhm, sinm
 from .schur_parlett import atomic_blocks, cluster_labels, hermite, parlett, reorder
 from .taylor import phi_sum as _taylor_phi_sum
 
@@ -311,29 +302,21 @@ def _cutoff_error(operand, h, links, magnitude, time, order):
     return magnitude * kernels.exp(kernels.where(overflow, float("inf"), exponent))
 
 
-def _schur(a, h, size):
+def _function(a, h, size):
     # Place inactive modes at 1 for log/root domains.
     h += kernels.eye(n=h.shape[0], dtype=h.dtype) * (kernels.arange(n=h.shape[0]) >= size)
     core, rotation, status = kernels.schur(
         kernels.astype(h, dtype=working_dtype(h.dtype, "complex"))
     )
-    return core, rotation, cluster_labels(a.function, kernels.diagonal(core)), status
-
-
-def _present(rotation, size):
-    # Exact breakdown pads the projected matrix. Only Schur vectors belonging
-    # to the active leading block can contribute to the function or its domain.
-    rows = kernels.arange(n=rotation.shape[0]) < size
-    weights = kernels.abs(rotation)
-    return kernels.sum(kernels.where(rows[:, None], weights * weights, 0), axis=0) > 0.5
-
-
-def _function(a, h, size):
-    core, rotation, labels, status = _schur(a, h, size)
+    labels = cluster_labels(a.function, kernels.diagonal(core))
     core, change, labels = reorder(core, labels)
     nodes, mapped, allowed, finite = _map_nodes(a, kernels.diagonal(core), schur=True)
     rotation = rotation @ change
-    present = _present(rotation, size)
+    # Exact breakdown pads the projected matrix. Only Schur vectors belonging
+    # to the active leading block can contribute to the function or its domain.
+    rows = kernels.arange(n=h.shape[0]) < size
+    weights = kernels.abs(rotation)
+    present = kernels.sum(kernels.where(rows[:, None], weights * weights, 0), axis=0) > 0.5
     mapped = kernels.where(present, mapped, kernels.where(allowed & finite, mapped, 0))
     f = parlett(core, atomic_blocks(a, core, nodes, mapped, labels), labels)
     return (
@@ -405,7 +388,6 @@ def apply_function_arnoldi(a: AppliedFunction, vector: Array, method: ArnoldiFun
             f, nodes, mapped, labels, present, defined = _function(a, balanced, size)
             f *= scale[:, None] / scale[None, :]
             for name, item in (
-                ("scale", scale),
                 ("function", f),
                 ("nodes", nodes),
                 ("mapped", mapped),
@@ -472,7 +454,7 @@ def apply_function_arnoldi(a: AppliedFunction, vector: Array, method: ArnoldiFun
     )
 
 
-def _leja_order(nodes, labels, *, farthest):
+def _leja_order(nodes, labels):
     """Order clusters greedily by distance from the nodes already placed.
 
     Newton interpolation in an arbitrary order loses all accuracy on a few
@@ -483,7 +465,6 @@ def _leja_order(nodes, labels, *, farthest):
     active = labels < m
     count = kernels.maximum(kernels.sum(kernels.where(active, 1, 0)), 1)
     score = kernels.abs(nodes - kernels.sum(kernels.where(active, nodes, 0)) / count)
-    score = score if farthest else -score
     spread = score * 0
     rank = kernels.where(active, m, m + 1)
     for k in range(m):
@@ -499,83 +480,85 @@ def _leja_order(nodes, labels, *, farthest):
     return kernels.argsort(rank)
 
 
-def _newton(a, nodes, mapped, labels, present, size, *, farthest):
-    """Hermite data for the Fréchet derivative of f on the compression."""
+def _interpolants(a, held, i):
+    """Newton data at the held nodes, and the same data with every rounding error changed.
+
+    Computed eigenvalues are exact only for a perturbation of H of size ε‖H‖.
+    The second interpolant moves the nodes by that much, evaluates f there, and
+    perturbs each divided difference. An ill-conditioned spectrum, a small gap
+    or an underflow turns these changes into a large change of the derivative.
+    No new Schur form is needed, so this also runs inside function transforms.
+    """
+    names = ("nodes", "mapped", "labels", "present")
+    nodes, mapped, labels, present = (held[f"{name}_{i}"] for name in names)
     # Ignore artificial roots in the Newton polynomial. In particular,
     # they never increase the order of Taylor data needed from a callback.
-    labels = kernels.where(present, labels, int(nodes.shape[0]))
-    order = _leja_order(nodes, labels, farthest=farthest)
-    nodes, weights = hermite(a, *(kernels.gather(x, order) for x in (nodes, mapped, labels)))
-    return nodes, [kernels.where(size * 2 > j, w, 0) for j, w in enumerate(weights)]
-
-
-def _independent_newton(a, held, i):
-    """Newton data for the same derivative along two separate numerical routes.
-
-    The Schur forms of H and Hᴴ perturb an ill-conditioned spectrum
-    differently, and each uses its own Leja order. Reordering alone would
-    reproduce an error already present in the nodes.
-    """
-    names = ("nodes", "mapped", "labels", "present", "size")
-    nodes, mapped, labels, present, size = (held[f"{name}_{i}"] for name in names)
-    first = _newton(a, nodes, mapped, labels, present, size, farthest=True)
-    scale = held[f"scale_{i}"]
-    balanced = kernels.where(size > 0, held[f"core_{i}"], 0) * (scale[None, :] / scale[:, None])
-    core, rotation, labels, _ = _schur(a, balanced.conj().T, size)
-    roots = kernels.conj(kernels.diagonal(core))
-    if _domain(a.function) in ("positive", "nonnegative"):
-        # The value already checked that the spectrum is real up to rounding.
-        roots = kernels.real(roots)
-    other, mapped, _, _ = _map_nodes(a, roots, schur=True)
-    second = _newton(a, other, mapped, labels, _present(rotation, size), size, farthest=False)
-    slopes = kernels.abs(a.function.slope(nodes))
-    slopes = kernels.where(present & kernels.isfinite(slopes), slopes, 0)
-    return first, second, kernels.max(slopes)
-
-
-def _compressed_variation(h, newton, change, rhs):
-    """Upper block of the Newton polynomial on [[H,E],[0,H]], applied to rhs."""
-    nodes, weights = newton
-    lower = weights[-1] * rhs
-    upper = lower * 0
-    for j in reversed(range(len(weights) - 1)):
-        upper = h @ upper - nodes[j] * upper + change @ lower
-        lower = h @ lower - nodes[j] * lower + weights[j] * rhs
-    return upper
-
-
-def _compressed_gradient(h, newton, bar, rhs):
-    """The matrix G with Re⟨bar, L(H,E) rhs⟩ = Re⟨G, E⟩ for every E."""
-    nodes, weights = newton
-    right = [rhs * (weights[0] * 0 + 1)]
-    for j in range(len(weights) - 2):
-        right.append(h @ right[-1] - nodes[j] * right[-1])
-    left = [kernels.conj(weights[-1]) * bar]
-    for j in reversed(range(1, len(weights) - 1)):
-        step = h.conj().T @ left[-1] - kernels.conj(nodes[j]) * left[-1]
-        left.append(step + kernels.conj(weights[j]) * bar)
-    return (
-        kernels.stack(tuple(reversed(left)), axis=1) @ kernels.stack(tuple(right), axis=1).conj().T
+    active = kernels.where(present, labels, int(nodes.shape[0]))
+    order = _leja_order(nodes, active)
+    # Roots of one cluster move together, and different clusters unevenly.
+    rounding = float(np.finfo(nodes.dtype).eps) * _length(held[f"core_{i}"])
+    shifts = rounding * kernels.cos(kernels.astype(labels, dtype=rounding.dtype))
+    moved, image, allowed, _ = _map_nodes(a, nodes + shifts, schur=True)
+    # A root within rounding of the domain boundary has no reliable derivative.
+    image = kernels.where(allowed | ~present, image, float("nan"))
+    first, second = (
+        tuple(kernels.gather(x, order) for x in data)
+        for data in ((nodes, mapped, active), (moved, image, active))
     )
+    return hermite(a, *first), hermite(a, *second, perturbed=True)
 
 
-def _agreed(first, second, direction, rhs, slope):
-    """Accept the derivative only if both evaluations agree to half precision.
+def _frechet(h, newton, size, change, rhs):
+    """Apply L(H, E) to rhs, and sum the sizes of the terms added for it.
 
-    The second term admits roundoff relative to the derivative of f, so that
-    a direction with a negligible response does not fail. A zero direction
-    has a zero derivative however the interpolation behaves.
+    The Newton basis ωⱼ on [[H, E], [0, H]] has an upper block Dⱼ, and
+    L(H, E) is Σ cⱼ Dⱼ.
     """
-    eps = float(np.finfo(rhs.dtype).eps)
-    weight = _length(direction) * _length(rhs)
-    allowed = eps**0.5 * _length(first)
-    allowed += checks.relation_tolerance(rhs.shape[0], rhs.dtype) * slope * weight
-    error = _length(first - second)
-    passed = kernels.isfinite(error) & kernels.isfinite(allowed) & (error <= allowed)
+    nodes, weights = newton
+    product = rhs * (weights[0] * 0 + 1)
+    variation = product * 0
+    result, total = variation, kernels.abs(weights[0]) * 0
+    for j in range(1, len(weights)):
+        active = size * 2 > j
+        node = nodes[j - 1]
+        variation = h @ variation - node * variation + change @ product
+        variation = kernels.where(active, variation, 0)
+        product = kernels.where(active, h @ product - node * product, 0)
+        term = kernels.where(active, weights[j], 0) * variation
+        result += term
+        total += _length(term)
+    return result, total
+
+
+def _checked_frechet(a, held, i, change, rhs, weight, *, adjoint=False):
+    """Return L(H, E) rhs, or zero and a failed flag if it is not reliable.
+
+    The response to perturbed interpolation data and the cancellation in the
+    sum may not exceed √ε of the output. ``weight`` is the size of the direction
+    and the right-hand side. Rounding the direction alone already changes the
+    output by about ε min|f′| weight, so an error below that level is accepted.
+    Nothing here scales with the largest slope: a remote eigenvalue cannot
+    hide an error in the rest of the spectrum.
+    """
+    h, size = held[f"core_{i}"], held[f"size_{i}"]
+    nodes, present = held[f"nodes_{i}"], held[f"present_{i}"]
+    newtons = _interpolants(a, held, i)
+    if adjoint:
+        h = h.conj().T
+        newtons = tuple((kernels.conj(x), [kernels.conj(w) for w in c]) for x, c in newtons)
+    (result, total), (other, _) = (_frechet(h, data, size, change, rhs) for data in newtons)
+    eps = float(np.finfo(h.dtype).eps)
+    slopes = kernels.abs(a.function.slope(nodes))
+    slopes = kernels.where(present & kernels.isfinite(slopes), slopes, float("inf"))
+    slope = -kernels.max(-slopes)
+    floor = eps * kernels.where(kernels.isfinite(slope), slope, 0) * weight
+    error = _length(result - other) + eps * total
+    passed = kernels.isfinite(error) & (error <= eps**0.5 * _length(result) + floor)
+    # A zero direction has a zero derivative however the interpolation behaves.
     passed |= kernels.eq(weight, 0)
     # Keep a rejected column out of the sums shared with the healthy ones.
-    usable = passed & kernels.all(kernels.isfinite(first))
-    return kernels.where(usable, first, 0), passed
+    usable = passed & kernels.all(kernels.isfinite(result))
+    return kernels.where(usable, result, 0), passed
 
 
 def _accepted(value, passed, vector):
@@ -590,17 +573,10 @@ def _generic_tangent(query, d, held):
     fixed, changes = _columns(query.vector), d(lambda q: _columns(q.vector))
     output, passed = [], []
     for i in range(int(fixed.shape[1])):
-        q, h = held[f"basis_{i}"], held[f"core_{i}"]
+        q = held[f"basis_{i}"]
         change = d(lambda x, q=q: q.conj().T @ operator_variation(a.operand, x.operator.operand, q))
-        first, second, slope = _independent_newton(a, held, i)
         rhs = q.conj().T @ fixed[:, i]
-        result, valid = _agreed(
-            _compressed_variation(h, first, change, rhs),
-            _compressed_variation(h, second, change, rhs),
-            change,
-            rhs,
-            slope,
-        )
+        result, valid = _checked_frechet(a, held, i, change, rhs, _length(change) * _length(rhs))
         result += held[f"function_{i}"] @ (q.conj().T @ changes[:, i])
         output.append((q @ result)[:, None])
         passed.append(valid)
@@ -615,15 +591,13 @@ def _generic_gradient(query, cotangent, held):
     fixed, bars = _columns(query.vector), _columns(cotangent)
     gradients, passed = [], []
     for i in range(int(fixed.shape[1])):
-        q, h = held[f"basis_{i}"], held[f"core_{i}"]
-        first, second, slope = _independent_newton(a, held, i)
+        q = held[f"basis_{i}"]
         rhs, bar = q.conj().T @ fixed[:, i], q.conj().T @ bars[:, i]
-        gradient, valid = _agreed(
-            _compressed_gradient(h, first, bar, rhs),
-            _compressed_gradient(h, second, bar, rhs),
-            bar,
-            rhs,
-            slope,
+        # Re⟨bar, L(H, E) rhs⟩ = Re⟨L(Hᴴ, bar rhsᴴ), E⟩ for every E.
+        seed = bar[:, None] * rhs.conj()[None, :]
+        identity = kernels.eye(n=int(rhs.shape[0]), dtype=seed.dtype)
+        gradient, valid = _checked_frechet(
+            a, held, i, seed, identity, _length(bar) * _length(rhs), adjoint=True
         )
         gradients.append(gradient)
         passed.append(valid)
