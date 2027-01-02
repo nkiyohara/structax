@@ -89,12 +89,16 @@ quadratic_form(inv(K), y)
   quadratic_form_pullback  (K)
 logdet(K)
   logdet_pullback  (K)
+Reused from the forward plan: Cholesky factor
 Reused tensor contractions: product
 ```
 
 The quadratic form pullback reuses the saved product $K^{-1}y$. The log determinant
-pullback solves a separate $10 \times 10$ bordered system to avoid cancellation at
-small diagonal entries. Both pullbacks take linear work at fixed rank.
+pullback reuses the Cholesky factor of the $5 \times 5$ matrix
+$I + U^* D^{-1} U$, where $D = \operatorname{diag}(d)$. If a row has high leverage
+or the bound on the condition number is too large, the pullback uses thin QR
+factorizations to select and scale the pivots of a $10 \times 10$ bordered
+system. This avoids cancellation when leverage is close to one.
 
 A weight written as a Python number, as in `2.0 * A`, is part of the structure.
 Pass a weight you differentiate with respect to as an array.

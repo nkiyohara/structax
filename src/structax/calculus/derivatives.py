@@ -1217,9 +1217,7 @@ def logdet_pullback(
 ) -> Pullback:
     """d log det K = tr(K⁻¹ dK), so the scalar is ℓ̄ · Re tr(K₀⁻¹ K) with K₀ the operator
     at the current values, its factors held fixed."""
-    if direction is not None:
-        return second.determinant(query, original, direction, cotangent)
-    return _magnitude_pullback(query, cotangent, original)
+    return _magnitude_pullback(query, cotangent, original, direction)
 
 
 @pullback(
@@ -1229,12 +1227,13 @@ def logabsdet_pullback(
     query: LogAbsDet, value: Array, cotangent: Array, *, original=None, direction=None
 ) -> Pullback:
     """d log |det K| = Re tr(K⁻¹ dK) for nonsingular real or complex K."""
+    return _magnitude_pullback(query, cotangent, original, direction)
+
+
+def _magnitude_pullback(query, cotangent, original, direction):
     if direction is not None:
         return second.determinant(query, original, direction, cotangent)
-    return _magnitude_pullback(query, cotangent, original)
 
-
-def _magnitude_pullback(query, cotangent, original):
     def scalar(operator):
         return cotangent * kernels.real(jacobi_variation(query, operator, original))
 

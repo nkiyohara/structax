@@ -599,11 +599,53 @@ def _hilbert_vjp(function, x, cotangent, *, has_aux=False):
 
 
 def _call_if(predicate, x, *inputs, function, shape, dtype):
-    return jax.lax.cond(
-        predicate,
-        lambda: _call(x, *inputs, function=function, shape=shape, dtype=dtype),
-        lambda: jnp.zeros(shape, dtype=dtype),
-    )
+    def active(*args):
+        return _call(*args, function=function, shape=shape, dtype=dtype)
+
+    def zeros():
+        return jnp.zeros(shape, dtype=dtype)
+
+    # Avoid staging a fresh conditional on every eager pullback.
+    if not isinstance(predicate, Tracer):
+        return active(x, *inputs) if predicate else zeros()
+
+    # Make differentiable values captured by the callback explicit to custom_jvp.
+    evaluate, captured = jax.closure_convert(active, x, *inputs)
+
+    @jax.custom_jvp
+    def value(pending, *args):
+        # vmap turns cond into a select. A one-step loop skips the callback
+        # when no lane is pending and retains the zeros in inactive lanes.
+        def run(state):
+            # Tie the inputs to the loop flag so XLA cannot hoist expensive
+            # loop-invariant work (such as QR) out of an otherwise empty loop.
+            flag, operands = jax.lax.optimization_barrier((state[0], args))
+            return jnp.zeros_like(flag), evaluate(*operands)
+
+        return jax.lax.while_loop(lambda state: state[0], run, (pending, zeros()))[1]
+
+    @value.defjvp
+    def derivative(primals, tangents):
+        # A batched cond would put stop_gradient on linear tangents, which
+        # reverse mode cannot transpose. Stop only inactive primal derivatives
+        # and mask both sides of the JVP to isolate singular inactive lanes.
+        enabled = primals[0]
+
+        def primal(x):
+            if jnp.issubdtype(jnp.result_type(x), jnp.inexact):
+                return jnp.where(enabled, x, jax.lax.stop_gradient(x))
+            return x
+
+        def mask(x):
+            if getattr(x, "dtype", None) == jax.dtypes.float0:
+                return x
+            return jnp.where(enabled, x, jnp.zeros_like(x))
+
+        args = jax.tree.map(primal, primals[1:])
+        out, tangent = jax.jvp(evaluate, args, jax.tree.map(mask, tangents[1:]))
+        return mask(out), mask(tangent)
+
+    return value(predicate, x, *inputs, *captured)
 
 
 def _call_adjoint(y, *inputs, function, like, adjoint=None):
