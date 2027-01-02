@@ -7,7 +7,7 @@ from typing import Any, NamedTuple
 
 from array_api_compat import array_namespace
 
-from .._domain import adjoint as _adjoint
+from .._domain import adjoint
 from ..backends import array_dtype, register_kinds
 from ..families.lti_state_space.algorithms import time_scan
 from ..fields import PyTreeNode
@@ -19,7 +19,10 @@ from ._numerics import (
     _mv,
     _result,
     conditional_noise,
+    congruence,
+    contained,
     observed_count,
+    unchecked,
     variance_status,
 )
 from .parallel import parallel_filter
@@ -70,7 +73,9 @@ def _update(mean, p, h, r, y, *, limits, rules, verify_residuals, projected=None
     )
     correction = _eye(p) - gain @ h
     mu = mean + _mv(gain, residual)
-    cov = correction @ p @ _adjoint(correction) + gain @ r @ _adjoint(gain)
+    # K R Kᴴ ≼ P bounds |K R| by √(P_ii R_jj), so only the first term can overflow.
+    cov = congruence(correction, p) + gain @ r @ adjoint(gain)
+    code, mu, cov = contained(code, mu, cov)
     return _Update(mu, cov, code, term, projection)
 
 
@@ -78,7 +83,7 @@ def _predict(a, noise, mean, covariance, offset):
     prior = _mv(a, mean)
     if offset is not None:
         prior = prior + offset
-    return prior, a @ covariance @ _adjoint(a) + noise
+    return prior, congruence(a, covariance) + noise
 
 
 def _likelihood(total, mask, f):
@@ -149,9 +154,10 @@ def filter_observations(
             m, c = carry
             a, noise, hi, ri, yi = row[:5]
             prior, variance = _predict(a, noise, m, c, row[5] if offset is not None else None)
+            code, prior, variance = contained(unchecked(c), prior, variance)
             posterior = update(prior, variance, hi, ri, yi)
             state = posterior.mean, posterior.covariance
-            outputs = (*state, posterior.likelihood_term, posterior.status)
+            outputs = (*state, posterior.likelihood_term, xp.maximum(code, posterior.status))
             return state, (*outputs, prior, variance) if return_predictions else outputs
 
         _, outputs = time_scan(step, (mean, p), rows)

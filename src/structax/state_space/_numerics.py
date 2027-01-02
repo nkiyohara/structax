@@ -1,5 +1,6 @@
 """Normalized observations, local linear solves and checked trajectory results."""
 
+from math import prod
 from typing import Any, NamedTuple, cast
 
 from array_api_compat import array_namespace
@@ -45,6 +46,51 @@ def observed_count(mask, like):
     """
     xp = array_namespace(like)
     return xp.sum(xp.astype(mask, like.dtype))
+
+
+def contained(status, *values):
+    """Record nonfinite values and substitute zeros before they become factors.
+
+    The leading axes of `status` are independent lanes. The pullback of a
+    product multiplies its cotangent by the other factor, so a zero cotangent
+    is only safe when every stored factor is finite.
+    """
+    xp = array_namespace(status)
+    lanes = status.ndim
+
+    def flat(x):
+        return xp.reshape(x, (*status.shape, prod(x.shape[lanes:])))
+
+    # One reduction per call. Each costs a kernel in every step of a scan.
+    finite = xp.all(xp.concat([flat(xp.isfinite(x)) for x in values], axis=-1), axis=-1)
+    status = xp.where((status == 0) & ~finite, int(Status.UNRESOLVED), status)
+    return status, *(selected(status == 0, x, 0) for x in values)
+
+
+def selected(good, value, fallback):
+    """Choose `value` in each good lane and a constant elsewhere."""
+    xp = array_namespace(value)
+    good = xp.reshape(good, (*good.shape, *(1,) * (value.ndim - good.ndim)))
+    return xp.where(good, value, fallback)
+
+
+def unchecked(a):
+    """One zero status for each matrix in a stack."""
+    xp = array_namespace(a)
+    return xp.zeros_like(xp.real(a[..., 0, 0]), dtype=xp.int32)
+
+
+def finite_entries(x):
+    """Replace nonfinite entries of a factor whose lane a later check rejects."""
+    xp = array_namespace(x)
+    return xp.where(xp.isfinite(x), x, 0)
+
+
+def congruence(a, p):
+    """A P Aᴴ, with NaN in every lane where a factor or the product is not finite."""
+    factor = finite_entries(a)
+    status, factor, left = contained(unchecked(p), a, factor @ p)
+    return selected(status == 0, left @ adjoint(factor), float("nan"))
 
 
 def _field_array(xp, value, like):
@@ -93,18 +139,29 @@ def _innovation(mean, p, h, r, y, *, limits, rules, verify_residuals, projected=
     """Solve once for the gain and either a projection or the likelihood.
 
     Keep the gain columns even for likelihood-only calls. Their residual
-    checks contribute to the status of every innovation.
+    checks contribute to the status of every innovation. A failed lane keeps
+    its status and returns zeros, so no later product can differentiate a NaN.
     """
     xp = array_namespace(p)
     hp = h @ p
-    innovation = hp @ adjoint(h) + r
+    innovation = finite_entries(hp) @ adjoint(h) + r
     innovation = (innovation + adjoint(innovation)) / 2
     residual = y - _mv(h, mean)
     extra = residual[..., None] if projected is None else projected
+    status, hp, innovation, residual, extra = contained(
+        unchecked(p), hp, innovation, residual, extra
+    )
+    good = status == 0
     rhs = xp.concat((hp, extra), axis=-1)
     solved, determinant, code = _pd(
-        innovation, rhs, limits, rules, verify_residuals=verify_residuals, per_step=True
+        selected(good, innovation, _eye(r)),
+        rhs,
+        limits,
+        rules,
+        verify_residuals=verify_residuals,
+        per_step=True,
     )
+    status, solved, determinant = contained(xp.maximum(status, code), solved, determinant)
     d = hp.shape[-1]
     term = projection = None
     if projected is None:
@@ -112,7 +169,7 @@ def _innovation(mean, p, h, r, y, *, limits, rules, verify_residuals, projected=
         term = determinant + quadratic
     else:
         projection = solved[..., d:]
-    return _Innovation(residual, adjoint(solved[..., :d]), code, term, projection)
+    return _Innovation(residual, adjoint(solved[..., :d]), status, term, projection)
 
 
 def variance_status(status, covariance):
