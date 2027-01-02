@@ -629,7 +629,7 @@ Most planner rules also cite a theorem. A citation is a reference for the reader
 a conditional lemma, including one that assumes a transformation preserves a property, and
 it does not verify a plan.
 
-Of the 1072 default rules, 1065 cite a Lean 4 theorem. Of these, 1057 cite one of the
+Of the 1073 default rules, 1066 cite a Lean 4 theorem. Of these, 1058 cite one of the
 868 theorems in `lean/`, and 8 cite Mathlib directly. The other 7 rules propose
 numerical preconditioners and cite no theorem. The counts measure references only and do
 not establish that a selected program is correct.

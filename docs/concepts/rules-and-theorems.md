@@ -1,8 +1,8 @@
 # Rules and theorems
 
-Structax has 1072 default rules. The 7 automatic
+Structax has 1073 default rules. The 7 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 1057 cite one of the
+Lean 4 theorems. Of these, 1058 cite one of the
 868 theorems in the Structax library under `lean/`, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no `sorry` and
@@ -15,7 +15,7 @@ This page is generated from `structax.api.default_rules` and the Lean library.
 |---|---|---|
 | `equivalence` | 17 | Equates two storage-preserving operator representations |
 | `preconditioner` | 7 | Proposes an approximation whose inverse must have an exact plan |
-| `rewrite` | 31 | Offers an equal expression to choose from |
+| `rewrite` | 32 | Offers an equal expression to choose from |
 | `factorization` | 128 | Computes an equal operator of a named form |
 | `reduction` | 500 | Answers a query from smaller queries |
 | `fact` | 146 | Infers a property |
@@ -1500,6 +1500,7 @@ This page is generated from `structax.api.default_rules` and the Lean library.
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
 | `diagonal_inverse_block` | reduction | For multiplier F, add diag(Fᴴ S⁻¹ F) to the inverse pivot diagonal. | `Structax.BlockCongruence.inverse_diagonal` |
+| `distribute_weighted_inverse` | rewrite | (w A)⁻¹ = w⁻¹ A⁻¹, also as a factor or a term, where A⁻¹ can cancel or combine. | `Structax.Closure.solve_weighted` |
 | `eliminate_block` | rewrite | [[A, B], [C, D]] = [[I, 0], [C A⁻¹, I]] (A ⊕ (D − C A⁻¹ B)) [[I, A⁻¹ B], [0, I]], with adjoint multipliers in the Hermitian case (Structax.BlockCongruence.block_ldl), and the same with the roles of A and D exchanged. | `Structax.Updates.block_ldu` |
 | `factor_out_kronecker` | rewrite | A ⊗ B + A ⊗ C = A ⊗ (B + C), on any axis, for any two terms that agree on the other axes. | `Structax.Algebra.kron_add` |
 | `factor_out_product` | rewrite | A B + A C = A (B + C) and B A + C A = (B + C) A, for any two terms that share a leading or trailing factor. | `Structax.Algebra.mul_add` |

@@ -451,3 +451,76 @@ assert not any(m.startswith("structax.interop.lean") for m in sys.modules)
         ],
         check=True,
     )
+
+
+ROUNDED_THIRD_ERROR = Fraction(1, 54043195528445952)
+
+
+@pytest.mark.parametrize("mode", ["dyadic", "rump", "eft"])
+@pytest.mark.parametrize("sign", [1, -1])
+def test_literal_weight_is_not_rounded_before_the_check(mode, sign):
+    b = np.ones(1)
+    with stx.use_backend("numpy"):
+        q = stx.solve(3 * sign * stx.diag(np.ones(1)), b)
+        r = stx.results(q)
+        assert r.value[0] == sign * (1 / 3)
+        assert abs(Fraction(sign, 3) - Fraction(float(r.value[0]))) == ROUNDED_THIRD_ERROR
+        assert not stx.certify(q, r, rtol=0, atol=0, mode=mode).certified
+        report = stx.certify(q, r, mode=mode)
+        _oracle(report, _rational([[3.0 * sign]]), b, r.value)
+        assert report.columns[0].forward.upper >= ROUNDED_THIRD_ERROR
+        assert report.columns[0].residual.upper >= 3 * ROUNDED_THIRD_ERROR
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("weight", [3, -3, 5, 0.3, 2**60 + 1, np.array(3.0), 2, -4, 0.5])
+def test_scaled_solve_keeps_the_exact_coefficient(dtype, weight):
+    if isinstance(weight, np.ndarray):
+        weight = weight.astype(dtype)
+    d, a = np.array([1, 2], dtype), np.array([[4, 1], [-2, 5]], dtype)
+    w = Fraction(weight if isinstance(weight, int) else float(weight))
+    f, g = np.diag(_rational(d)), _rational(a)
+    # An exact reciprocal leaves the inverse, and the residual is that of A y = b / w.
+    divided = isinstance(weight, int | float) and weight in (2, -4, 0.5)
+    with stx.use_backend("numpy"):
+        for op, matrix in (
+            (stx.dense(a), g),
+            (stx.dense(a) @ stx.diag(d), g @ f),
+            (stx.kron(stx.diag(d), stx.dense(a)), np.kron(f, g)),
+            (stx.block_diag(stx.dense(a), stx.diag(d)), np.block([[g, 0 * g], [0 * g, f]])),
+        ):
+            b = np.ones(len(matrix), dtype)
+            q = stx.solve(weight * op, b)
+            r = stx.results(q)
+            report = stx.certify(q, r)
+            if divided:
+                _oracle(report, matrix, b / dtype(weight), r.value)
+            else:
+                _oracle(report, w * matrix, b, r.value)
+
+
+def test_exact_claims_for_exact_problems_are_still_certified():
+    b = np.ones(1)
+    a = stx.diag(np.ones(1))
+    with stx.use_backend("numpy"):
+        # The caller supplies the rounded 1/3 here, so it is the exact coefficient.
+        for op in (
+            (1 / 3) * stx.inv(a),
+            stx.inv(2 * a),
+            stx.inv(-0.5 * a),
+            stx.inv(stx.inv(3 * a)),
+        ):
+            q = op @ b
+            report = stx.certify(q, stx.results(q), rtol=0, atol=0)
+            assert report.certified, report
+            assert report.columns[0].forward.upper == 0
+
+
+@pytest.mark.parametrize("weight", [3, np.array(3.0)])
+def test_inverse_of_a_scaled_inverse_makes_no_rounded_claim(weight):
+    with stx.use_backend("numpy"):
+        q = stx.inv(weight * stx.inv(stx.diag(np.ones(1)))) @ np.ones(1)
+        r = stx.results(q)
+        assert r.value[0] == 1 / 3
+        # An inverse inside the coefficient is outside what `certify` can read.
+        assert not stx.certify(q, r, rtol=0, atol=0).certified
