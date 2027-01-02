@@ -28,6 +28,16 @@ def lineax_solve(d, e, rhs):
     return lx.linear_solve(op, rhs, solver=lx.Tridiagonal(), throw=False).value
 
 
+def guarded_gtsv(d, e, rhs):
+    """Probe a sufficient PD test on these inputs. No general fallback or AD contract."""
+    lo, hi = jnp.pad(e, (1, 0)), jnp.pad(e, (0, 1))
+    x = jax.lax.linalg.tridiagonal_solve(lo, d, hi, rhs[:, None])[:, 0]
+    residual = x * d + jnp.roll(x, 1) * lo + jnp.roll(x, -1) * hi - rhs
+    valid = jnp.all(d > abs(lo) + abs(hi)) & jnp.all(jnp.isfinite(d))
+    valid &= jnp.linalg.norm(residual) < 1e-12 * jnp.linalg.norm(rhs)
+    return jnp.where(valid, x, jnp.nan)
+
+
 @stx.compute
 def exponential(a, rhs):
     return stx.apply(stx.expm(stx.dense(a, stx.hermitian)), rhs)
@@ -82,7 +92,7 @@ def inputs(case, *, small, torch):
         rng = np.random.default_rng(165)
         n = 16 if small else 8192
         return rng.uniform(2, 3, n), rng.uniform(-0.4, 0.4, n - 1), rng.normal(size=n)
-    if case == "logdet":
+    if case in ("logdet", "logdet-grad"):
         return base.inputs("grad", small)[:2]
     if case == "expm":
         a, _, _ = base.inputs("sum", small)
@@ -113,11 +123,27 @@ def methods(case, xp, *, eager):
         }
     if case == "logdet":
         result = {"structax": logdet, "lemma": partial(determinant_lemma, xp=xp)}
+    elif case == "logdet-grad":
+        result = {
+            "structax": jax.value_and_grad(logdet, (0, 1)),
+            "lemma": jax.value_and_grad(partial(determinant_lemma, xp=xp), (0, 1)),
+        }
     elif case == "tridiagonal":
         result = {
             "structax": partial(tridiagonal, verify_residuals=True),
             "structax-off": partial(tridiagonal, verify_residuals=False),
             "lineax": lineax_solve,
+            "guarded-gtsv": guarded_gtsv,
+        }
+    elif case == "grad" and xp is not jnp:
+        result = {
+            "structax": partial(gp_loss, queries=gp_queries),
+            "structax-off": partial(
+                gp_loss, queries=gp_queries.with_options(verify_residuals=False)
+            ),
+            "gp_woodbury_grad": partial(
+                base.bind(base.gp_woodbury_grad, xp), value_and_grad=_forward
+            ),
         }
     else:
         primary, *others = base.CASES[case]
@@ -131,16 +157,6 @@ def methods(case, xp, *, eager):
         for method in others:
             if method is not base.pcg:  # Stochastic logdet cannot meet the exact contract.
                 result[method.__name__] = base.bind(method, xp)
-        if case == "grad" and xp is not jnp:
-            result = {
-                "structax": partial(gp_loss, queries=gp_queries),
-                "structax-off": partial(
-                    gp_loss, queries=gp_queries.with_options(verify_residuals=False)
-                ),
-                "gp_woodbury_grad": partial(
-                    base.bind(base.gp_woodbury_grad, xp), value_and_grad=_forward
-                ),
-            }
     if eager and case in ("logdet", "grad"):
         result["gpytorch"] = gpytorch_terms
     return result
