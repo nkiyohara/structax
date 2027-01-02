@@ -1,0 +1,6 @@
+# The shared benchmark functions import JAX even for Torch-only timings.
+-r matched-jax.txt
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.15.0+cpu
+gpytorch==1.16
+linear-operator==0.6.2
