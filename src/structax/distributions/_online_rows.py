@@ -255,7 +255,7 @@ def _flushed_step(update: _RowUpdate) -> Any:
 
 
 def _potter_underflow_risk(update: _RowUpdate, step: Any) -> Any:
-    """Whether `_potter_underflow_ok` could fail, from one reduction of the root.
+    """Whether `_potter_underflow_ok` could fail, without a pass over the root.
 
     An entry of u or the column below `tiny` is either a true zero or lost at most
     n products, each below `tiny`. `_potter_underflow_ok` rejects a loss only when
@@ -263,6 +263,10 @@ def _potter_underflow_risk(update: _RowUpdate, step: Any) -> Any:
     A lost entry of u moves row i by at most n² step max|S[i]|. A lost entry of the
     column moves it by at most n step. The factor of 2 covers rounding. A huge or
     NaN step is capped first, so scaling it cannot overflow. The cap is still a risk.
+
+    The pivot |S[i, i]| stands in for the largest entry of row i. It is never larger,
+    so a small or zero pivot can only request a check that the row did not need. Reading
+    n pivots instead of n² entries matters because every row of a scan pays for it.
     """
     ops = update.xp.kernels
     all_fn, max_fn = ops["all"], ops["max"]
@@ -273,8 +277,9 @@ def _potter_underflow_risk(update: _RowUpdate, step: Any) -> Any:
     u_risk = ~all_fn(update.u_mag >= tiny) & ~all_fn(2.0 * n * n * step < eps)
     peak = step if step.ndim == 0 else max_fn(step)
     lost = 2.0 * n * peak
-    row_peak = max_fn(ops["component_abs"](update.root), axis=1)
-    settled = (update.col_mag >= tiny) | (row_peak < tiny) | (eps * row_peak > lost)
+    # JAX forms an n x n mask to trace its own `diagonal`.
+    pivots = ops["component_abs"](ops["reshape"](update.root, shape=(-1,))[:: n + 1])
+    settled = (update.col_mag >= tiny) | (eps * pivots > lost)
     column_risk = ~update.rescale & ~(lost < tiny) & ~all_fn(settled)
     rescaled_risk = update.rescale & (max_fn(update.col_mag) < tiny)
     return update.row_subnormal | update.weight_subnormal | u_risk | column_risk | rescaled_risk

@@ -12,7 +12,7 @@ from support.arrays import assert_close, to_host_array
 import structax as stx
 from structax import kernels
 from structax.backends import scaled_mul3
-from structax.distributions import Gaussian, OnlineGaussian
+from structax.distributions import Gaussian, OnlineGaussian, _online_rows, _online_update
 from structax.distributions._online_noise import prepare_whitener
 from structax.distributions._online_rows import block_resolution
 from structax.distributions._online_update import (
@@ -4042,3 +4042,143 @@ def test_repeated_eager_row_updates_do_not_compile(dtype, entry):
         assert not compiled
     finally:
         jax.monitoring.unregister_event_duration_listener(record)
+
+
+def matrix_maxima(jaxpr, shape, branch=False):
+    """Count the maxima over operands of a shape: those that always run, and those in branches."""
+    always = taken = 0
+    for equation in jaxpr.eqns:
+        name = equation.primitive.name
+        if name == "reduce_max" and equation.invars[0].aval.shape == shape:
+            always, taken = always + (not branch), taken + branch
+        for value in equation.params.values():
+            for item in value if isinstance(value, (tuple, list)) else (value,):
+                program = getattr(item, "jaxpr", item)
+                if hasattr(program, "eqns"):
+                    inner = matrix_maxima(program, shape, branch or name == "cond")
+                    always, taken = always + inner[0], taken + inner[1]
+    return always, taken
+
+
+@pytest.mark.parametrize("m", [1, 2])
+def test_ordinary_rows_never_reduce_the_root(dtype, m, monkeypatch):
+    """Every row of a scan pays for what runs outside the underflow conditional."""
+    n = 5
+    state = Gaussian.from_covariance(stx.dense(jnp.eye(n, dtype=dtype) + 0.1)).online()
+    # JAX keeps the trace of a scan body that it has seen, so build a fresh one each time.
+    monkeypatch.setattr(_online_update, "_potter_step", _online_update._potter_step.__wrapped__)
+
+    def maxima():
+        def update(state, h, y):
+            return state.condition(stx.dense(h), y, noise=1.0)
+
+        h, y = jnp.ones((m, n), dtype=dtype), jnp.ones(m, dtype=dtype)
+        return matrix_maxima(jax.make_jaxpr(update)(state, h, y).jaxpr, (n, n))
+
+    always, in_branches = maxima()
+    assert always == 0
+    # The full check still reduces the root where a product could have been lost.
+    assert in_branches > 0
+    # Control: a flag that reads every entry of the root is counted.
+    risk = _online_rows._potter_underflow_risk
+
+    def scanning_risk(update, step):
+        return risk(update, step) | jnp.any(jnp.max(jnp.abs(update.root), axis=1) < 0)
+
+    monkeypatch.setattr(_online_rows, "_potter_underflow_risk", scanning_risk)
+    assert maxima() == (1, in_branches)
+
+
+ROOT_LAYOUTS = {
+    "dense": [[1.0, 0.5], [0.5, 1.0]],
+    "sparse": [[1.0, 0.0], [0.0, 1.0]],
+    # The same covariance as the sparse root, but every pivot is zero.
+    "zero pivots": [[0.0, 1.0], [1.0, 0.0]],
+}
+
+
+def faulty_row(fault, dtype):
+    """Row scales of the root, a row, an observation and a weight that must be refused."""
+    single, info = dtype == np.float32, np.finfo(dtype)
+    large = 1e35 if single else 1e300
+    if fault == "flushed column":
+        # Both entries of u are normal numbers, but the second entry of S u vanishes.
+        scales = (1e-15, 1e-25) if single else (1e-100, 1e-230)
+        return scales, [1.0, 1.0], *((1e30, 1e30) if single else (1e200, 1e200))
+    return (1.0, 1.0), *{
+        "subnormal row": ([0.0, info.tiny / 4], large, 1.0),
+        "subnormal weight": ([1.0, 1.0], large, info.tiny / 4),
+        "overflow": ([info.max / 4, info.max / 4], 1.0, 1.0),
+        "nonfinite": ([1.0, 1.0], np.inf, 1.0),
+    }[fault]
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+@pytest.mark.parametrize("layout", ROOT_LAYOUTS)
+@pytest.mark.parametrize(
+    "fault", ["flushed column", "subnormal row", "subnormal weight", "overflow", "nonfinite"]
+)
+def test_gated_checks_refuse_each_fault(dtype, fault, layout, compiled, monkeypatch):
+    def statuses(*cases):
+        def status(root, row, y, weight):
+            carry = root, jnp.zeros(2, dtype), jnp.zeros((), jnp.int32)
+            return _online_rows.potter_row(carry, (row, y, weight), lambda name, value: value)[2]
+
+        run = jax.jit(status) if compiled else status
+        return [int(run(*(jnp.asarray(np.asarray(x, dtype)) for x in case))) for case in cases]
+
+    scales, *data = faulty_row(fault, dtype)
+    shape = np.array(ROOT_LAYOUTS[layout])
+    bad = (np.array(scales)[:, None] * shape, *data)
+    healthy = [(shape, row, 1.0, 1.0) for row in ([1.0, 1.0], [0.0, 1.0])]
+    assert statuses(bad, *healthy) == [stx.Status.UNRESOLVED, stx.Status.OK, stx.Status.OK]
+    # Control: without the risk flag, only the faults that it does not gate are refused.
+    monkeypatch.setattr(
+        _online_rows, "_potter_underflow_risk", lambda *_: jnp.zeros((), dtype=bool)
+    )
+    gated = fault not in ("overflow", "nonfinite")
+    assert statuses(bad) == [stx.Status.OK if gated else stx.Status.UNRESOLVED]
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+def test_pivots_never_hide_a_lost_product(dtype, compiled, monkeypatch):
+    """Small or zero pivots beside large entries give the verdict of the full check."""
+    info, count = np.finfo(dtype), 2048 if compiled else 100
+    rng = np.random.default_rng(320)
+    xp = jnp if compiled else np
+
+    def draw(exponent, *shape):
+        power = np.clip(exponent + rng.uniform(-30, 30, (count, *shape)), info.minexp, 0)
+        return (np.exp2(power) * rng.choice([-1, 1], power.shape)).astype(dtype)
+
+    size = rng.uniform(0.6 * info.minexp, 0, (count, 1, 1))
+    # Small pivots beside large entries, and rows of the root with very different sizes.
+    root = draw(size + rng.uniform(0.4 * info.minexp, 0, (count, 4, 1)), 4, 4)
+    root = np.where(rng.random(root.shape) < 0.3, dtype(0), root)
+    root[:, range(4), range(4)] *= rng.choice([0, info.eps, 1], (count, 4)).astype(dtype)
+    row = np.where(rng.random((count, 4)) < 0.3, dtype(0), draw(0, 4))
+    with np.errstate(all="ignore"):
+        u = np.abs(np.einsum("bi,bij->bj", row, root)).max(axis=1)
+        power = -2 * np.log2(np.where(u > 0, u, 1)) + rng.uniform(-20, 5, count)
+    weight = np.exp2(np.clip(power, info.minexp, info.maxexp - 2)).astype(dtype)
+    y = np.exp2(rng.uniform(0, info.maxexp - 2, count)).astype(dtype)
+
+    def statuses(root):
+        def status(root, row, y, weight):
+            carry = root, xp.zeros(4, dtype), xp.zeros((), np.int32)
+            return _online_rows.potter_row(carry, (row, y, weight), lambda name, value: value)[2]
+
+        cases = root, row, y, weight
+        if compiled:
+            return np.asarray(jax.jit(lambda a: jax.lax.map(lambda x: status(*x), a))(cases))
+        with stx.use_backend("numpy"), np.errstate(all="ignore"):
+            return np.array([status(*case) for case in zip(*cases, strict=True)])
+
+    verdict = statuses(root)
+    with monkeypatch.context() as patch:
+        patch.setattr(_online_rows, "_potter_underflow_risk", lambda *_: xp.ones((), dtype=bool))
+        np.testing.assert_array_equal(verdict, statuses(root))
+    # Control: the full check refuses some of these rows, which a silent flag would accept.
+    with monkeypatch.context() as patch:
+        patch.setattr(_online_rows, "_potter_underflow_risk", lambda *_: xp.zeros((), dtype=bool))
+        assert np.sum(verdict != statuses(root)) > count // 50
