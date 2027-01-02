@@ -125,8 +125,15 @@ def _direct_factor(a, b, continuous):
 
     def pullback(args, result, seeds):
         zeros = tuple(xp.zeros_like(x) for x in args)
-        seed = xp.zeros_like(result[0]) if seeds[0] is None else seeds[0]
-        return backend.vjp(lambda ds: sqrt_factor_tangent(args, ds, result), zeros, seed)
+        seed = seeds[0]
+        if seed is None:
+            return zeros
+        # Transposing the singular-factor tangent would multiply a zero seed by NaN.
+        return backend.cond(
+            xp.all(seed == 0),
+            lambda: zeros,
+            lambda: backend.vjp(lambda ds: sqrt_factor_tangent(args, ds, result), zeros, seed),
+        )
 
     factor, _, _, status, gap = backend.implicit(
         lambda a, b: _schur_root(a, b, continuous), jvp=tangent, vjp=pullback

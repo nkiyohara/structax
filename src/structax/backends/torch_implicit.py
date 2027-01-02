@@ -28,7 +28,7 @@ def _substitute(lu, pivots, valid, rhs, adjoint, anchor):
     # torch 2.15 lu_solve can mix factors across nested vmap levels. In
     # A = P L U, apply P.T before the forward solves and P after the adjoints.
     permutation, lower, upper = torch.lu_unpack(lu, pivots)
-    source = -rhs.unsqueeze(-1)
+    source = -torch.where(valid[:, None], rhs, 0).unsqueeze(-1)
     if adjoint:
         y = torch.linalg.solve_triangular(upper.mT, source, upper=False)
         y = torch.linalg.solve_triangular(lower.mT, y, upper=True, unitriangular=True)
@@ -40,8 +40,14 @@ def _substitute(lu, pivots, valid, rhs, adjoint, anchor):
         y = torch.linalg.solve_triangular(upper, y, upper=True)
     y = y.squeeze(-1)
     valid = valid & y.isfinite().all(-1)
-    failed = torch.where(valid, torch.zeros_like(anchor), float("nan"))
-    return torch.where(valid[:, None], y, float("nan")), failed
+    # Recovery sends a zero cotangent to each rejected lane. Both the dual
+    # and the connection to unused parameters must vanish in that lane.
+    # A zero forward direction, in contrast, cannot certify a failed solve.
+    failed = ~valid
+    if adjoint:
+        failed = failed & (rhs != 0).any(-1)
+    fill = torch.where(failed, float("nan"), torch.zeros_like(anchor))
+    return torch.where(valid[:, None], y, fill[:, None]), fill
 
 
 class _Response(torch.autograd.Function):
@@ -345,7 +351,6 @@ def solve(
             status = torch.where(status == 0, code.int(), status)
 
     lu, pivots, info = torch.linalg.lu_factor_ex(matrix)
-    saved = CachedFactors.capture(_pytree, (lu, pivots))
     scale = matrix.abs().amax((-1, -2))
     threshold = _pivot_tolerance(n, matrix.dtype) * scale
     resolved = lu.diagonal(dim1=-2, dim2=-1).abs().amin(-1) > threshold
@@ -357,7 +362,23 @@ def solve(
         & lu.isfinite().all((-1, -2))
         & resolved
     )
-    f, _ = mapped(x, *params)
+    # Keep singular or nonfinite factors out of the triangular solves. The
+    # original validity mask still controls the derivative in _substitute.
+    unit = torch.eye(n, dtype=lu.dtype, device=lu.device)
+    saved = CachedFactors.capture(_pytree, (torch.where(valid[:, None, None], lu, unit), pivots))
+
+    def residual(vector, ok, *values):
+        # A zero dual alone cannot suppress a nonfinite callback derivative.
+        # Gate each leaf inside vmap, before shared parameters accumulate bars.
+        def guard(p):
+            if isinstance(p, torch.Tensor) and (p.is_floating_point() or p.is_complex()):
+                return torch.where(ok, p, p.detach())
+            return p
+
+        point = torch.where(ok, vector, torch.ones_like(vector))
+        return equation(point, *_pytree.tree_map(guard, values))[0]
+
+    f = torch.func.vmap(residual, in_dims=(0, 0, *axes))(x, valid, *params)
     zero = torch.func.vmap(_connect, in_dims=(0, *axes))(x, *params)
     primal = torch.where((status == 0)[:, None], x, float("nan"))
     value = _response(primal, f, zero, *saved.restore(), valid)
@@ -366,4 +387,10 @@ def solve(
     diagnostics = Diagnostics(
         missing, count.reshape(batch), missing, residual_norm=norm, origin=origin
     )
-    return Result(value.reshape(initial.shape), status.reshape(batch), diagnostics, _masked=True)
+    return Result(
+        value.reshape(initial.shape),
+        status.reshape(batch),
+        diagnostics,
+        _masked=True,
+        status_axes=("batch",) * ndims,
+    )

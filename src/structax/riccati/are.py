@@ -8,7 +8,7 @@ from operator import index
 
 from array_api_compat import array_namespace
 
-from .._domain import default_rtol, pd_status
+from .._domain import default_rtol, guard_derivatives, pd_status
 from .._domain import equation_operator as _equation_operator
 from .._domain import stability_status as _stability_status
 from .._domain import stop_gradient as _stop
@@ -133,11 +133,13 @@ def _solve(
     checked_status = xp.where(final_gain.ok, checked_status, xp.max(final_gain.status))
     status = xp.where(answer.ok, checked_status, answer.status)
     status = xp.where(initial_status != 0, _stop(initial_status), status)
-    value = x * xp.where(status == 0, _scalar(xp, 1.0, x), _scalar(xp, float("nan"), x))
+    # Multiplying by NaN would destroy the zero seed sent by recovery.
+    valid = status == int(Status.OK)
+    value = guard_derivatives(xp.where(valid, x, float("nan")), valid, (a, b, q, r))
     diagnostics = replace(
         answer.diagnostics,
         residual_norm=xp.where(answer.ok, norm, answer.diagnostics.residual_norm) * scale,
         stability_margin=gap,
         origin="solve_discrete_are" if discrete else "solve_continuous_are",
     )
-    return Result(value, status, diagnostics)
+    return Result(value, status, diagnostics, _masked=True)

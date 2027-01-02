@@ -260,7 +260,12 @@ def _vector_root(
             return None, (None,) * len(arrays)
 
         def failed():
-            return backend.cotangent_fill(arrays, float("nan"))
+            # Recovery sends a zero seed for the entire rejected solve.
+            return backend.cond(
+                xp.all(bar == 0),
+                lambda: backend.cotangent_fill(arrays, 0),
+                lambda: backend.cotangent_fill(arrays, float("nan")),
+            )
 
         def differentiate():
             if not n:
