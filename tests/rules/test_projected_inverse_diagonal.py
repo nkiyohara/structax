@@ -623,3 +623,41 @@ def test_roundoff_between_cyclic_solves(dtype, condition):
                 float((inverse @ inverse).trace()),
                 rtol=4 * np.finfo(dtype).eps * condition,
             )
+
+
+def test_kronecker_conditioning_skips_infeasible_column_policies(monkeypatch):
+    """Bound search work for the optional posterior diagonal, independent of CPU speed."""
+    from structax.api import clear_plan_caches
+    from structax.distributions import Gaussian
+    from structax.planner import extract
+
+    clear_plan_caches()
+    select = extract.select
+    attempts = 0
+
+    def bounded_select(graph):
+        nonlocal attempts
+        attempts += 1
+        assert attempts <= 100, "enumerating solve policies for a forbidden column loop"
+        return select(graph)
+
+    monkeypatch.setattr(extract, "select", bounded_select)
+    rng = np.random.default_rng(42)
+    a, b = rng.normal(size=(2, 4, 4))
+    a, b = a @ a.T + 4 * np.eye(4), b @ b.T + 4 * np.eye(4)
+    h = rng.normal(size=(2, 16))
+    covariance = stx.kron(
+        stx.dense(jnp.asarray(a), stx.positive_definite),
+        stx.dense(jnp.asarray(b), stx.positive_definite),
+    )
+    prior = Gaussian.from_covariance(
+        covariance,
+        limits=stx.Limits(max_dense_entries=0, max_column_loops=0),
+        method=stx.methods.CG(rtol=1e-12),
+    )
+    posterior = prior.condition(stx.dense(jnp.asarray(h)), jnp.ones(2), noise=1.0)
+    mean = posterior.mean.results()
+    assert mean.ok
+    cross = np.kron(a, b) @ h.T
+    expected = cross @ np.linalg.solve(h @ cross + np.eye(2), np.ones(2))
+    np.testing.assert_allclose(mean.value, expected, rtol=1e-9, atol=1e-12)

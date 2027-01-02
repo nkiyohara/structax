@@ -15,6 +15,7 @@ from ..calculus.closure_parts import Array, checked_reciprocal
 from ..calculus.closure_parts import selected_principal as _selected_principal
 from ..calculus.network_facts import diagonal_network
 from ..checks import pivot_tolerance, resolved, scaled_length
+from ..errors import Unsupported
 from ..fields import dataclass_fields, map_leaves
 from ..ir import Value, ask, guard, require
 from ..ir.trace import can_form_dense, current
@@ -1300,6 +1301,11 @@ def diagonal_by_columns(a: Operator, offset: int) -> Array:
     _, dtype = query.output_spec(frozenset())
     if not int(n):
         return kernels.zeros((n,), dtype=dtype)
+    # A failed structured reduction triggers a search with all rewrites.
+    # Reject the forbidden loop before that search enumerates every solve
+    # policy for both the original inverse and its Woodbury expansion.
+    if current().limits.max_column_loops == 0 and _has_inverse(a):
+        raise Unsupported("column_loops requires 1, limit 0")
     scale = _inverse_scale(a)
     if scale is not None:
         return _inverse_diagonal_by_columns(a, offset, dtype, scale)
