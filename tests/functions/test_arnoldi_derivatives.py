@@ -531,7 +531,15 @@ def test_numpy_value_keeps_its_status():
     with stx.use_backend("numpy"):
         result = stx.results(_action(a, b, 20), limits=LIMITS)
     assert result.status == stx.Status.OK
-    np.testing.assert_allclose(result.value, la.expm(a) @ b, rtol=1e-3)
+    expected = la.expm(a.astype(np.float64)) @ b.astype(np.float64)
+    expected_norm = np.linalg.norm(expected)
+    assert np.linalg.norm(result.value - expected) <= 5e-4 * expected_norm
+    np.testing.assert_allclose(
+        result.value,
+        expected,
+        rtol=1e-3,
+        atol=8 * np.finfo(np.float32).eps * expected_norm,
+    )
 
 
 @pytest.mark.torch
