@@ -154,3 +154,46 @@ def test_hermitian_projection_with_large_resolved_gain(dtype, small):
             np.testing.assert_allclose(
                 result.value, [1 / float(k[2, 2])], rtol=4 * np.finfo(dtype).eps
             )
+
+
+@pytest.mark.parametrize("dtype,small", [(np.float32, 1e-4), (np.float64, 1e-9)])
+def test_triangular_gram_uses_the_input_factor(dtype, small):
+    # The input is T, not a covariance with condition number cond(T)².
+    with stx.use_backend("numpy"):
+        basis = stx.dense(np.eye(2, dtype=dtype))
+
+        def query(pivot):
+            t = stx.triangular(np.diag(np.array([1, pivot], dtype)))
+            solved = stx.inv(t) @ basis
+            return stx.diagonal(solved.H @ solved)
+
+        healthy = stx.results(query(small))
+        assert healthy.ok
+        np.testing.assert_allclose(healthy.value, [1, small**-2], rtol=4 * np.finfo(dtype).eps)
+        assert int(stx.results(query(np.finfo(dtype).eps)).status) == stx.Status.UNRESOLVED
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_wide_gram_bounds_the_back_solve(stream):
+    with stx.use_backend("numpy"):
+        g = stx.dense(np.tile(np.eye(3), (1, 4)))
+
+        def query(pivot):
+            k = stx.dense(np.diag([1.0, 2.0, pivot]), stx.positive_definite)
+            return stx.trace(g.H @ stx.inv(k) @ g)
+
+        plan = stx.plan(query(0.5), limits=_limits(stream))
+        healthy = plan.results(query(0.5))
+        assert healthy.ok
+        np.testing.assert_allclose(healthy.value, 14)
+        assert int(plan.results(query(1e-16)).status) == stx.Status.UNRESOLVED
+
+
+def test_wide_single_precision_identity_retains_projected_check():
+    n = 128
+    with stx.use_backend("numpy"):
+        k = stx.dense(np.eye(n, dtype=np.float32), stx.positive_definite)
+        g = stx.dense(np.ones((n, n + 1), dtype=np.float32))
+        result = stx.results(stx.trace(g.H @ stx.inv(k) @ g))
+        assert result.ok
+        np.testing.assert_allclose(result.value, n * (n + 1))

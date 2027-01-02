@@ -17,6 +17,7 @@ from ..calculus.network_facts import diagonal_network
 from ..checks import pivot_tolerance, resolved, scaled_length
 from ..fields import map_leaves
 from ..ir import Value, ask, guard, require
+from ..ir.trace import can_form_dense
 from ..operators import (
     BandedLU,
     BlockDiagonal,
@@ -148,6 +149,38 @@ def _stored_thin_factor(part: Operator) -> bool:
     )
 
 
+def _woodbury_projection(a):
+    """Recognize G (I + Gᴴ D G)⁻¹ Gᴴ with the same G on both sides.
+
+    The capacitance solve belongs to the Woodbury update. Retain its
+    existing checked action and the narrow cut through the feature space.
+    """
+    if not isinstance(a, Product) or len(a.factors) != 3:
+        return False
+    left, middle, right = a.factors
+    if not isinstance(middle, Inverse) or not isinstance(middle.operand, Sum):
+        return False
+    core = middle.operand
+    if len(core.terms) != 2 or not factored_forms.positive_literal_weights(core):
+        return False
+    identity, update = core.terms
+    if (
+        not isinstance(identity, Identity)
+        or _has_inverse(left)
+        or not factored_forms.adjoint_pair(left, right)
+    ):
+        return False
+    parts = factored_forms.congruent_product(update)
+    if parts is None or not same(parts[0], right):
+        return False
+    metric = parts[1]
+    return isinstance(metric, Identity) or (
+        isinstance(metric, Inverse)
+        and isinstance(metric.operand, Diagonal)
+        and positive_definite in metric.operand.properties
+    )
+
+
 def _thin_product_forms(a: Product) -> tuple[factored_forms.FormRequest, ...]:
     left, right = _thin_product_halves(a)
     requests = []
@@ -171,7 +204,7 @@ def _dense_form_matrix(form: Operator) -> Array:
         isinstance(q.operator, Product)
         and not q.offset
         and q.operator.shape[0] == q.operator.shape[1]
-        and not _has_inverse(q.operator)
+        and (not _has_inverse(q.operator) or _woodbury_projection(q.operator))
         and any(int(p.shape[0]) < int(q.operator.shape[0]) for p in q.operator.factors[1:])
     ),
     forms=_thin_product_forms,
@@ -638,7 +671,40 @@ def _product_column(a, index, dtype):
 
 def _column_by_action(a, index, dtype, start):
     unit = kernels.one_hot(index, n=a.shape[1] - start if start else a.shape[1], dtype=dtype)
-    return _projected_apply(a, kernels.pad(unit, before=start) if start else unit)
+    rhs = kernels.pad(unit, before=start) if start else unit
+    if _woodbury_projection(a) or _retained_tensor_pair(a):
+        return ask(apply(a, rhs))
+    return _projected_apply(a, rhs)
+
+
+def _retained_update(a):
+    """A retained tensor root plus a low-rank Gram term in a pullback."""
+    if (
+        not isinstance(a, Sum)
+        or len(a.terms) != 2
+        or not factored_forms.positive_literal_weights(a)
+    ):
+        return False
+    root, update = map(factored_forms.gram_factor, a.terms)
+    return (
+        isinstance(root, Kronecker)
+        and all(isinstance(part, Triangular) for part in root.factors)
+        and isinstance(update, Dense)
+        and int(update.shape[1]) < int(update.shape[0])
+    )
+
+
+def _retained_tensor_pair(a):
+    # The log determinant pullback pairs the checked, retained tensor
+    # factors with a variation of the original Kronecker product.
+    if not isinstance(a, Product) or len(a.factors) != 2:
+        return False
+    fixed, variation = a.factors
+    return (
+        isinstance(fixed, Inverse)
+        and isinstance(variation, Kronecker)
+        and _retained_update(fixed.operand)
+    )
 
 
 def _inverse_scale(a):
@@ -815,16 +881,20 @@ def _hermitian_projection(a):
     if not isinstance(a, Product) or len(a.factors) != 3:
         return None
     left, middle, right = a.factors
-    if (
+    if not (
         isinstance(middle, Inverse)
         and isinstance(right, Dense)
-        and (
-            positive_definite in middle.operand.properties or hermitian in middle.operand.properties
-        )
         and factored_forms.adjoint_pair(left, right)
-        and (scale := _inverse_scale(middle)) is not None
     ):
-        return middle, right, scale
+        return None
+    coefficient = middle.operand
+    if _retained_update(coefficient):
+        # As for the tensor term, retain the checked action on the thin
+        # variation without differentiating the large coefficient norm.
+        return middle, right, None
+    if positive_definite in coefficient.properties or hermitian in coefficient.properties:
+        if (scale := _inverse_scale(middle)) is not None:
+            return middle, right, scale
     return None
 
 
@@ -842,7 +912,7 @@ def _gram_status(values, scale, solved, rhs):
 def _gram_entries(inverse, rhs, scale):
     solved = cast(Value, ask(apply(inverse, rhs)))
     values = kernels.sum(kernels.conj(rhs) * solved, axis=0)
-    return guard(values, _gram_status(values, scale, solved, rhs))
+    return values if scale is None else guard(values, _gram_status(values, scale, solved, rhs))
 
 
 def _projected_matrix(a):
@@ -861,11 +931,39 @@ def _projected_matrix(a):
     return ask(dense_entries(a))
 
 
+def _triangular_gram(a):
+    """For Z = T⁻¹ G the variation of ‖z‖² is -2 Re((T⁻ᴴ z)ᴴ δT z).
+
+    An explicit triangular factor is itself the input. Treating it as
+    the factorization of a perturbed T Tᴴ would square its conditioning.
+    """
+    basis = factored_forms.gram_factor(a)
+    if not isinstance(basis, Product):
+        return None
+    *prefix, last = basis.factors
+    if not isinstance(last, Inverse) or not isinstance(last.operand, Triangular):
+        return None
+    source = reduce(matmul, prefix).H
+    if _has_inverse(source) or (scale := _inverse_scale(last)) is None:
+        return None
+    rhs = _projected_matrix(source)
+    solved = ask(apply(last.H, rhs))
+    dual = ask(apply(last, solved))
+    values = kernels.sum_squares(solved)
+    solution = scaled_length(solved)
+    power, length = _norm_product(scaled_length(dual), solution)
+    source_norm = _norm_product(scaled_length(rhs), solution)
+    ok = _resolved_projection(values, scale, (power + 1, length), source_norm)
+    return guard(values, require(ok))
+
+
 def _projected_product(query):
     """Contract at the narrow cut and reuse stored inverse rows for dual solves."""
     left, right = _thin_product_halves(query.operator)
     row, col, count = query.span()
     _, dtype = query.output_spec(frozenset())
+    if not query.offset and (gram := _triangular_gram(query.operator)) is not None:
+        return as_original(gram, dtype)
     if not query.offset and (projection := _hermitian_projection(query.operator)) is not None:
         inverse, basis, scale = projection
         return as_original(_gram_entries(inverse, basis.in_orientation(basis.matrix), scale), dtype)
@@ -939,6 +1037,8 @@ def _streamed_pair(a, dtype, row, col, count):
     Both solves share the coefficient factorization and use vector workspace.
     """
     if not isinstance(a, Product) or len(a.factors) != 2 or a.shape[0] != a.shape[1]:
+        return None
+    if _retained_tensor_pair(a):
         return None
     left, right = a.factors
     if isinstance(left, Inverse) and not _has_inverse(right):
@@ -1226,21 +1326,52 @@ def _cholesky_gram(query):
 def trace_cholesky_gram(query: Trace | DiagonalEntries, forms: Any) -> Array:
     """tr(A⁻¹ R Rᴴ) = ‖L⁻¹ R‖²_F for A = L Lᴴ: one triangular solve per column of R,
     without A⁻¹ or a product of side n × n. This computes the values. The error
-    bound needs one additional adjoint solve per column with the same factor.
+    bound uses the same factor for adjoint solves on R or the smaller identity.
     Keep the column squares separate when returning a diagonal."""
     cholesky = factored_forms.sqrt_factor.parts(forms[0])
     assert cholesky is not None
     (root,) = cholesky
     factor = _cholesky_gram(query)
     assert factor is not None
-    rhs = ask(dense_entries(factor))
+    rhs = cast(Value, ask(dense_entries(factor)))
     whitened = ask(apply(inv(root), rhs))
     values = kernels.sum_squares(whitened)
     parts = _inverse_and_rest(query.operator)
     assert parts is not None
     coefficient = parts[0]
-    values = guard(values, *cholesky_checks(coefficient, root))
-    if int(coefficient.shape[0]) and (bound := coefficient.norm_bound()) is not None:
+    checks = cholesky_checks(coefficient, root)
+    n = coefficient.shape[0]
+    if (
+        int(n)
+        and int(rhs.shape[1]) > int(n)
+        # tr(A) tr(A⁻¹) ≥ n². If even the identity would fail the bound,
+        # keep the projected solves, especially for large float32 systems.
+        and pivot_tolerance(n, values.dtype) * int(n) ** 2 < 1
+        and isinstance(coefficient, Dense)
+        and isinstance(root, Triangular)
+        and can_form_dense(root.shape, explicit_only=False)
+    ):
+        # For wide R bound every back-solve by ‖L⁻ᴴ‖F ‖L⁻¹ r‖.
+        # The second factor squared is exactly the entry being checked.
+        # tr(A) bounds ‖A‖ and this product also dominates the squared
+        # ratio of largest to smallest Cholesky pivot.
+        eye = kernels.eye(n=n, dtype=root.matrix.dtype)
+        back = kernels.solve_triangular(
+            root.matrix,
+            eye,
+            lower=root.lower,
+            unit=root.unit,
+            orientation=cast(Triangular, root.H).orientation,
+        )
+        norm2 = kernels.sum_squares(kernels.reshape(back, shape=(n * n,)))
+        upper = kernels.real(kernels.sum(kernels.diagonal(coefficient.matrix)))
+        stable = norm2 * upper * pivot_tolerance(n, values.dtype) < 1
+        # Replace only the triangular pivot test. Preserve every stored
+        # Hermitian check, including checks on nested leaves.
+        _, *hermitian_checks = checks
+        values = guard(values, require(stable), *hermitian_checks)
+    elif int(n) and (bound := coefficient.norm_bound()) is not None:
+        values = guard(values, *checks)
         if isinstance(root, Triangular):
             # The forward solve already checked these same pivots.
             solved = kernels.solve_triangular(
@@ -1254,6 +1385,8 @@ def trace_cholesky_gram(query: Trace | DiagonalEntries, forms: Any) -> Array:
             solved = ask(apply(inv(root.H), whitened))
         scale = (bound, 0, coefficient.shape[0])
         values = guard(values, _gram_status(values, scale, solved, rhs))
+    else:
+        values = guard(values, *checks)
     answer = kernels.sum(values) if isinstance(query, Trace) else values
     return as_original(answer, query.output_spec(frozenset())[1])
 
