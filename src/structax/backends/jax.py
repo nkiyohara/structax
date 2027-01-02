@@ -616,11 +616,13 @@ def _call_if(predicate, x, *inputs, function, shape, dtype):
     def value(pending, *args):
         # vmap turns cond into a select. A one-step loop skips the callback
         # when no lane is pending and retains the zeros in inactive lanes.
-        return jax.lax.while_loop(
-            lambda state: state[0],
-            lambda state: (jnp.zeros_like(state[0]), evaluate(*args)),
-            (pending, zeros()),
-        )[1]
+        def run(state):
+            # Tie the inputs to the loop flag so XLA cannot hoist expensive
+            # loop-invariant work (such as QR) out of an otherwise empty loop.
+            flag, operands = jax.lax.optimization_barrier((state[0], args))
+            return jnp.zeros_like(flag), evaluate(*operands)
+
+        return jax.lax.while_loop(lambda state: state[0], run, (pending, zeros()))[1]
 
     @value.defjvp
     def derivative(primals, tangents):

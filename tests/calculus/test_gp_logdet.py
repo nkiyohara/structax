@@ -335,3 +335,14 @@ def test_gp_batched_failure_and_shared_recovery():
         np.testing.assert_array_equal(primary, diagonal.at[2:].set(0))
         np.testing.assert_array_equal(backup, diagonal.at[:2].set(0))
         np.testing.assert_array_equal(shared, basis)
+
+
+def test_gp_vmap_keeps_qr_out_of_the_entry_computation():
+    # XLA can hoist both QRs while leaving a debug callback in the loop.
+    # Inspect the optimized executable without instrumentation as well.
+    with stx.use_backend("jax"):
+        evaluate = jax.jit(jax.vmap(jax.value_and_grad(_logdet, (0, 1))))
+        hlo = evaluate.lower(*_batch(False)).compile().as_text()
+    entry = next(block for block in hlo.split("\n\n") if block.startswith("ENTRY"))
+    assert "geqrf" in hlo
+    assert "geqrf" not in entry
