@@ -325,6 +325,16 @@ def test_gram_small_component_in_sensitive_direction(backend, dtype, condition):
                         rules=stx.api.default_rules.without("trace_cholesky_gram"),
                     )
                 )
+            elif backend == "numpy":
+                # A joint trace plan can otherwise diagonalize the completed
+                # Gram matrix and lose all information about the solve.
+                plans.append(
+                    stx.plan(
+                        sensitive,
+                        optimize="joint",
+                        rules=stx.api.default_rules.without("trace_from_diagonal"),
+                    )
+                )
             for plan in plans:
                 assert int(plan.results(sensitive).status) == stx.Status.UNRESOLVED
                 healthy = plan.results(benign)

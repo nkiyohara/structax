@@ -217,6 +217,8 @@ def diagonal_permutation_conjugate(query: DiagonalEntries) -> Array:
 
 @reduction(
     Trace,
+    # Factoring a completed projection loses the two solve directions.
+    where=lambda a: not (isinstance(a, Product) and _has_inverse(a)),
     forms=lambda a: (factored_forms.FormRequest(a, factored_forms.eigen),),
     proof="Structax.Closure.trace_from_eigen",
 )
@@ -1205,6 +1207,7 @@ def _cholesky_gram(query):
         left, middle, right = a.factors
         if (
             isinstance(middle, Inverse)
+            and isinstance(middle.operand, Dense)
             and isinstance(right, Dense)
             and factored_forms.adjoint_pair(left, right)
         ):
@@ -1221,8 +1224,10 @@ def _cholesky_gram(query):
     proof="Structax.ClosureIdentities.trace_cholesky_gram",
 )
 def trace_cholesky_gram(query: Trace | DiagonalEntries, forms: Any) -> Array:
-    """Each gᴴ A⁻¹ g = ‖L⁻¹ g‖² for A = L Lᴴ. Sum the entries for a trace.
-    Reuse L for the adjoint solve without forming A⁻¹ or the Gram matrix."""
+    """tr(A⁻¹ R Rᴴ) = ‖L⁻¹ R‖²_F for A = L Lᴴ: one triangular solve per column of R,
+    without A⁻¹ or a product of side n × n. This computes the values. The error
+    bound needs one additional adjoint solve per column with the same factor.
+    Keep the column squares separate when returning a diagonal."""
     cholesky = factored_forms.sqrt_factor.parts(forms[0])
     assert cholesky is not None
     (root,) = cholesky
