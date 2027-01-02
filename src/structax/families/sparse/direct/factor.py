@@ -9,9 +9,8 @@ from typing import Any, ClassVar, cast
 from .... import kernels as k
 from ....backends import canonical_dtype
 from ....calculus.derivatives import pseudoinverse_pullback
-from ....calculus.symmetry import assembled_around
+from ....calculus.symmetry import assembled_around, entries_match
 from ....calculus.tangents import pseudoinverse_tangent
-from ....checks import structure_tolerance
 from ....errors import Unsupported
 from ....fields import static
 from ....ir import ask, guard, require, verify_promise
@@ -315,12 +314,17 @@ def _verify_hermitian(a, values, pattern, resolved):
     pairs = sorted({(max(i, j), min(i, j)) for i, j in pattern})
     sentinel = len(pattern)
     padded = k.concatenate((values, k.zeros((1,), dtype=values.dtype, like=values)))
-    lower = k.gather(padded, _indices(tuple(pattern.get(p, sentinel) for p in pairs), padded))
-    upper = k.gather(padded, _indices(tuple(pattern.get(p[::-1], sentinel) for p in pairs), padded))
-    scale = k.max(k.abs(padded))
-    # Halve before subtraction so the comparison is defined for large finite values.
-    error = k.abs(k.sub(k.mul(lower, 0.5), k.mul(k.conj(upper), 0.5)))
-    holds = k.all(error <= k.mul(0.5 * structure_tolerance(a.shape[0], values.dtype), scale))
+
+    def gather(coords):
+        slots = tuple(pattern.get(pair, sentinel) for pair in coords)
+        return k.gather(padded, _indices(slots, padded))
+
+    lower = gather(pairs)
+    upper = gather((j, i) for i, j in pairs)
+    # Missing diagonals contribute zero, leaving the pair's own scale intact.
+    left = k.sqrt(k.abs(gather((i, i) for i, _ in pairs)))
+    right = k.sqrt(k.abs(gather((j, j) for _, j in pairs)))
+    _, holds = entries_match(lower, upper, left * right, a.shape[0])
     status = verify_promise(hermitian, a, k.where(resolved, holds, True))
     return padded, status, resolved & holds
 
@@ -400,6 +404,10 @@ def _factor_columns(a, *, cholesky):
     triangular = SparseTriangular(entries, analysis.rows, analysis.cols, a.size, unit=not cholesky)
     permutation = _sparse_permutation(analysis.permutation, values)
     pivots = k.real(k.gather(entries, _indices(analysis.column_ptr[:-1], values)))
+    if not cholesky:
+        # The guarded zeros substituted for unresolved storage say nothing about
+        # definiteness. Keep their status without refuting positivity in logdet.
+        pivots = k.where(resolved, pivots, 1)
     return permutation, triangular, pivots
 
 

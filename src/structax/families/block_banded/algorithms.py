@@ -6,7 +6,8 @@ from operator import add
 
 from ... import kernels as k
 from ...backends import canonical_dtype, working_dtype
-from ...checks import resolved, structure_tolerance
+from ...calculus.symmetry import entries_match
+from ...checks import resolved
 from ...families.banded import Banded, banded
 from ...families.dense import Dense
 from ...fields import array_leaves
@@ -81,16 +82,14 @@ def _block_diagonal(blocks):
     return _transpose(k.gather(_transpose(entries), indices))
 
 
-def _adjoints_agree(blocks, opposite):
-    adjoint = _adjoint(opposite)
-    magnitude = k.maximum(k.abs(blocks), k.abs(adjoint))
-    if blocks.shape[0] == 0 or blocks.shape[-1] == 0:
-        return k.all(k.isfinite(magnitude))
-    scale = k.reshape(k.max(magnitude, axis=(-2, -1)), shape=(blocks.shape[0], 1, 1))
-    close = (
-        k.abs(blocks - adjoint) <= structure_tolerance(blocks.shape[-1], magnitude.dtype) * scale
-    )
-    return k.all(k.isfinite(magnitude) & close)
+def _adjoints_agree(lower, diagonal, upper):
+    roots = k.sqrt(k.abs(_block_diagonal(diagonal)))
+    rows, cols = roots[:, :, None], roots[:, None, :]
+    width = diagonal.shape[-1]
+    finite, matches = entries_match(diagonal, _transpose(diagonal), rows * cols, width)
+    # Upper block i connects the rows of block i to the columns of block i + 1.
+    off_finite, off_matches = entries_match(upper, _transpose(lower), rows[:-1] * cols[1:], width)
+    return finite & off_finite, matches & off_matches
 
 
 def block_tridiagonal_cholesky(a: BlockBanded) -> Operator:
@@ -104,9 +103,11 @@ def block_tridiagonal_cholesky(a: BlockBanded) -> Operator:
         return k.matmul(off, _adjoint(off)), factor, off
 
     _, factors, off = semiseparable_factor_scan(step, state, diagonal, k.pad(lower, after=1))
-    is_hermitian = _adjoints_agree(diagonal, diagonal) & _adjoints_agree(upper, lower)
-    status = verify_promise(positive_definite, a, is_hermitian & k.all(k.isfinite(factors)))
-    root = BlockBidiagonal(guard(factors, status), guard(off[:-1], status))
+    finite, matches = _adjoints_agree(lower, diagonal, upper)
+    holds = matches & k.all(k.isfinite(factors))
+    status = verify_promise(positive_definite, a, k.where(finite, holds, True))
+    statuses = require(finite), status
+    root = BlockBidiagonal(guard(factors, *statuses), guard(off[:-1], *statuses))
     return root @ root.H
 
 
