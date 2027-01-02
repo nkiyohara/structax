@@ -539,14 +539,31 @@ derivative holds $Q_k$ fixed and differentiates that expression, with Fréchet d
 differences of $f$ on the small projection (repeated nodes included); no Lanczos or
 Arnoldi iteration and no eigenvector is differentiated.
 
-This is the full derivative of $f(A)\,b$ when the basis is complete, or when the
-variation stays inside the held invariant subspace. Otherwise the directions outside the
-subspace are projected out; at early breakdown, and for a zero right-hand side, whose
-held subspace is empty, that loss can be large.
+In exact arithmetic this is the full derivative of $f(A)\,b$ when the basis is complete,
+or when the variation stays inside the held invariant subspace. Otherwise it is the
+derivative of the projected model, and the directions outside the subspace are projected
+out; at early breakdown, and for a zero right-hand side, whose held subspace is empty,
+that loss can be large. Primal convergence alone does not certify that the derivative has
+converged, and directions outside the subspace need more steps. The small projection may
+be formed under `Limits(max_dense_entries=0)`; $A$ is not formed.
 
-Primal convergence alone does not certify that the derivative has converged: when you
-need derivatives in more directions, take more steps. The small projection may be formed
-under `Limits(max_dense_entries=0)`; $A$ is not formed.
+With `ArnoldiFunction`, more steps can also make the derivative less accurate. In floating
+point its accuracy depends on the spectrum and conditioning of $Q_k^{\mathsf H} A Q_k$.
+It can be lost as `num_steps` grows, for complete and partial bases alike, and earlier in
+single precision or for nonnormal operators. Structax therefore checks the derivative with
+respect to $A$ for each right-hand side. It evaluates the derivative again with the
+eigenvalues of the projection and the divided differences perturbed at the level of
+rounding, and returns NaN if the change, together with the cancellation in the sum,
+exceeds $\sqrt\varepsilon$ relative to the derivative.
+
+The check estimates conditioning from one perturbation and is not an error bound. It can
+reject an accurate derivative, and a derivative near or below the rounding and underflow
+levels can be finite without relative accuracy. The value and its `Status` do not change,
+so `Status.OK` does not promise a finite derivative. If the derivative is NaN, take fewer
+steps or use double precision. For the exponential, use `exp_action`: its derivatives and
+those of `stx.linalg.phi_actions` go through the matrix exponential of the projection and
+skip this check. The [`ArnoldiFunction` reference](../reference/methods.md#structax.methods.ArnoldiFunction)
+states the thresholds.
 
 `stx.linalg.rational_action` holds the poles and weights fixed. Its derivative is exact for that
 rational function: $x_j = (A - \sigma_j I)^{-1} b$ changes by

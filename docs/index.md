@@ -57,6 +57,43 @@ shows the chosen rules before anything runs.
 ![Solve and log determinant sharing one core factorization](figures/plan-light.svg#only-light)
 ![Solve and log determinant sharing one core factorization](figures/plan-dark.svg#only-dark)
 
+## Direct calls and decorated functions
+
+The example above decorates a function that builds the queries. `stx.compute` also takes
+the queries themselves, one at a time or several together:
+
+```python
+import numpy as np
+import structax as stx
+
+d = np.array([1.0, 2.0, 4.0])
+U = np.ones((3, 1))
+y = np.array([1.0, 2.0, 3.0])
+K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)
+
+x = stx.compute(stx.inv(K) @ y)
+print(x.round(4))
+
+x, logdet = stx.compute((stx.inv(K) @ y, stx.logdet(K)))  # planned together
+print(f"{logdet:.4f}")
+```
+
+```text
+[0.  0.5 0.5]
+3.0910
+```
+
+| Style | Suited to |
+|---|---|
+| `stx.compute(query)`, `stx.compute((q1, q2))` | One-off queries, notebooks, and queries chosen at run time |
+| `@stx.compute` | Functions called repeatedly, such as a loss in a training loop: call `.explain(...)` on the decorated function to see its plan, and compile it with `jax.jit` |
+
+Both styles use the same planner and work with `jax.jit` and `jax.grad`. The function that
+`jax.jit` returns has no `.explain`, so keep the decorated function under its own name if
+you want both: `fast_terms = jax.jit(terms)`. Queries share factors only within one call,
+so pass related queries together.
+[Get started](getting-started.md#direct-calls) shows both.
+
 ## What is Structax?
 
 ![The layers of Structax between applications and the JAX, PyTorch and NumPy backends](figures/stack-light.svg#only-light)
