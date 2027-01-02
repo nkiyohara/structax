@@ -166,3 +166,58 @@ def test_torch_gram_derivatives(high):
         expected = torch.autograd.grad(dense, (d, u))
         for got, want in zip(actual, expected, strict=True):
             torch.testing.assert_close(got, want, rtol=2e-12, atol=2e-12)
+
+
+@pytest.fixture
+def bordered_pivots(monkeypatch):
+    from structax.calculus import second
+
+    # JAX traces both branches. Record only the LU solves that actually run.
+    pivots = []
+    solve = second._bordered_gram_inverse
+
+    def record(u, d, h, indices):
+        jax.debug.callback(pivots.append, indices)
+        return solve(u, d, h, indices)
+
+    monkeypatch.setattr(second, "_bordered_gram_inverse", record)
+    return pivots
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_gp_reuse_across_signal_levels(dtype, bordered_pivots):
+    rank, repeats = 20, 2048
+    basis = np.tile(np.eye(rank, dtype=dtype), (repeats, 1))
+    d = jnp.ones(len(basis), dtype=dtype)
+    tol = 2e-5 if dtype == np.float32 else 2e-12
+    with stx.use_backend("jax"):
+        grad = jax.jit(jax.grad(_logdet, (0, 1)))
+        for signal in (0.01, 0.1, 1.0, 10.0):
+            u = basis * dtype(np.sqrt(signal))
+            diagonal, action = grad(d, jnp.asarray(u))
+            # UᴴU = repeats * signal * I. Each row has leverage < 1/repeats.
+            scale = 1 / (1 + repeats * signal)
+            np.testing.assert_allclose(diagonal, 1 - signal * scale, rtol=tol)
+            np.testing.assert_allclose(action, 2 * scale * u, rtol=tol)
+            jax.effects_barrier()
+            assert not bordered_pivots
+
+        # Even with small leverages, a badly conditioned capacitance must
+        # take the bordered branch. Keep the same shape and compiled gradient.
+        u = basis.copy()
+        u[:, 0] *= 1e5
+        jax.block_until_ready(grad(d, jnp.asarray(u)))
+        jax.effects_barrier()
+        assert len(bordered_pivots) == 1
+
+
+def test_high_leverage_pivots_follow_diagonal_order(bordered_pivots):
+    d = jnp.ones(9).at[:3].set(jnp.array([1.0, 4.0, 2.0]) * 2**-56)
+    u = jnp.eye(9, 3)
+    with stx.use_backend("jax"):
+        actual = jax.jit(jax.grad(_logdet, (0, 1)))(d, u)
+        expected = jax.grad(_dense, (0, 1))(d, u)
+        for got, want in zip(actual, expected, strict=True):
+            np.testing.assert_allclose(got, want, rtol=2e-12, atol=2e-12)
+        jax.effects_barrier()
+        np.testing.assert_array_equal(bordered_pivots, [[0, 2, 1]])

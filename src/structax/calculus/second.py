@@ -5,6 +5,7 @@ from typing import Any, NamedTuple
 import numpy as np
 
 from .. import kernels as k
+from ..backends import canonical_dtype
 from ..checks import resolved
 from ..errors import Unsupported
 from ..fields import literal_one
@@ -177,19 +178,14 @@ def _row_tiles(x):
     return k.pad(x, after=count * rows - n).reshape((count, rows, *x.shape[1:]))
 
 
-def _border_rows(d, u, inverse):
+def _border_rows(d, leverage, rank):
     """Prioritize high leverage, then the smallest remaining diagonal pivots."""
-    n, rank = u.shape
-
-    def quadratic(c, rows):
-        return c, k.real(k.sum((rows @ c) * k.conj(rows), axis=1))
-
-    # Large parallel rows can have low leverage. As in _excluded_rows,
-    # at most r rows can exceed r/(r+1). Break ties as in _border.
-    scores = k.scan(quadratic, inverse, _row_tiles(u))[1].reshape(-1)[:n]
-    high = scores > (rank / (rank + 1)) * k.real(d)
+    # At most r rows can exceed r/(r+1). Break ties as in _border.
+    high = leverage > (rank / (rank + 1))
     priority = k.where(high, 0, k.abs(d))
-    return n - 1 - k.argsort(k.flip(priority))[:rank]
+    rows = d.shape[0] - 1 - k.argsort(k.flip(priority))[:rank]
+    # The LU pivot checks depend on the order, even for the same set of rows.
+    return k.gather(rows, k.argsort(k.abs(k.gather(d, rows))))
 
 
 def _bordered_gram_inverse(u, d, h, indices):
@@ -217,41 +213,48 @@ def _bordered_gram_inverse(u, d, h, indices):
     return k.where(valid & k.all(k.isfinite(inverse)), inverse, float("nan"))
 
 
-def _gram_actions(d, u, inverse):
-    """Return diag(A⁻¹), A⁻¹ U with one thin product on either branch."""
+def _bordered_gram_actions(u, d, leverage):
+    """Compute diag(A⁻¹) and A⁻¹ U without subtracting nearly equal terms."""
     n, rank = u.shape
-    # C_i >= I, so the row-deleted quadratic form is at most ||u_i||².
-    # For mass < 1 the leverage cannot exceed one half. The sum also
-    # bounds the condition number of C minus one.
-    u = k.astype(u, dtype=inverse.dtype)
-    mass = k.sum(_abs2(u), axis=1) / k.real(d)
-    safe = k.all(mass < 1) & (k.sum(mass) < float(np.finfo(mass.dtype).eps) ** -0.5)
-    indices = k.call_if(~safe, _border_rows, d, u, inverse, shape=(rank,), dtype=np.dtype("int32"))
-    selected = k.scatter_add(k.ones((rank,), dtype=mass.dtype, like=d), indices, n=n)
-    high = ~safe & (selected > 0)
+    indices = _border_rows(d, leverage, rank)
+    selected = k.scatter_add(k.ones((rank,), dtype=leverage.dtype, like=d), indices, n=n)
+    high = selected > 0
     h = k.where(high, 0, 1 / k.where(high, 1, d))
-    bordered = k.call_if(
-        ~safe,
-        _bordered_gram_inverse,
-        u,
-        d,
-        h,
-        indices,
-        shape=(2 * rank, 2 * rank),
-        dtype=inverse.dtype,
-    )
+    bordered = _bordered_gram_inverse(u, d, h, indices)
     # E selects the bordered rows. For B⁻¹ = [[P,Q],[R,S]] use
     # A⁻¹ U = H U S − E Q and diag(A⁻¹) = diag(H − H U S Uᴴ H + E P Eᵀ).
     p, q = bordered[:rank, :rank], bordered[:rank, rank:]
-    s = k.where(safe, inverse, bordered[rank:, rank:])
-    w = (h[:, None] * u) @ s
+
+    def apply_tile(s, block):
+        basis, weight = block
+        return s, (weight[:, None] * basis) @ s
+
+    _, tiles = k.scan(apply_tile, bordered[rank:, rank:], (_row_tiles(u), _row_tiles(h)))
+    w = tiles.reshape((-1, rank))[:n]
     gap = 1 - k.real(k.sum(w * k.conj(u), axis=1))
     # If the capacitance was too ill-conditioned to identify all such
     # rows, never report a cancelled diagonal as a zero derivative.
-    valid = _failed_unless(k.all(gap > float(np.finfo(gap.dtype).eps) ** 0.5))
-    diagonal = h * gap * valid
-    w = w * valid
-    return diagonal + k.scatter_add(k.diagonal(p), indices, n=n), w - k.scatter_add(q, indices, n=n)
+    valid = _failed_unless(k.all(gap > float(np.finfo(canonical_dtype(gap)).eps) ** 0.5))
+    diagonal = h * gap * valid + k.scatter_add(k.diagonal(p), indices, n=n)
+    w = w * valid - k.scatter_add(q, indices, n=n)
+    return k.concatenate((diagonal[None, :], w.T))
+
+
+def _gram_actions(d, u, inverse):
+    """Use the thin action both for leverage and for the basis derivative."""
+    n, rank = u.shape
+    u = k.astype(u, dtype=inverse.dtype)
+    w = (u @ inverse) / d[:, None]
+    leverage = k.real(k.sum(w * k.conj(u), axis=1))
+    # tr(C) tr(C⁻¹) bounds the condition number without rejecting a
+    # uniformly large, well-conditioned capacitance on signal-rich data.
+    mass = k.sum(_abs2(u), axis=1) / k.real(d)
+    bound = (int(rank) + k.sum(mass)) * k.sum(k.real(k.diagonal(inverse)))
+    safe = k.all(leverage < 0.5) & (bound < float(np.finfo(mass.dtype).eps) ** -0.5)
+    fallback = k.call_if(
+        ~safe, _bordered_gram_actions, u, d, leverage, shape=(rank + 1, n), dtype=inverse.dtype
+    )
+    return k.where(safe, (1 - leverage) / d, fallback[0]), k.where(safe, w, fallback[1:].T)
 
 
 def _gram_trace(source, d, u, e, f, g, retained=None):
