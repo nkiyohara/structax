@@ -29,10 +29,11 @@ import enum
 import inspect
 import warnings
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, fields, is_dataclass
+from dataclasses import KW_ONLY, InitVar, dataclass, fields, is_dataclass
 from dataclasses import field as dataclass_field
+from functools import wraps
 from types import MemberDescriptorType
-from typing import Any, Generic, Literal, NamedTuple, Protocol, TypeVar
+from typing import Any, ClassVar, Generic, Literal, NamedTuple, Protocol, TypeVar
 
 import numpy as np
 from array_api_compat import numpy as np_api
@@ -141,6 +142,18 @@ _remedies = {
 }
 
 
+def _valid_codes(status):
+    """Status codes with each value outside `Status` counted as `VIOLATED`.
+
+    Apply this before a reduction, where an `OK` lane would hide a negative code.
+    """
+    if isinstance(status, int):
+        return int(status) if 0 <= status <= Status.VIOLATED else int(Status.VIOLATED)
+    xp = _runtime.array_namespace(status)
+    valid = (status >= 0) & (status <= int(Status.VIOLATED))
+    return xp.where(valid, status, int(Status.VIOLATED))
+
+
 def _host_array(value):
     # Concrete diagnostics may live on an accelerator or require gradients.
     return np.asarray(value.tolist() if hasattr(value, "tolist") else value)
@@ -222,15 +235,20 @@ def _concrete_reduction(value, reduce):
     return scalar.item()
 
 
+def _worst_code(status):
+    """The worst code of a concrete, nonempty status."""
+    if getattr(status, "shape", ()):
+        return _concrete_reduction(
+            status, lambda s: _runtime.array_namespace(s).max(_valid_codes(s))
+        )
+    return _valid_codes(int(status))
+
+
 def _status_text(status):
     shape = getattr(status, "shape", ())
     if _is_concrete(status) and all(shape):
         if isinstance(status, int) or _dtype(status).kind in "iu":
-            code = int(_concrete_reduction(status, lambda s: s.max()) if shape else status)
-            try:
-                name = Status(code).name
-            except ValueError:
-                name = str(code)
+            name = Status(_worst_code(status)).name
             return f"{tuple(shape)} (worst {name})" if shape else name
     return _summary(status)
 
@@ -342,6 +360,93 @@ DIAGNOSTIC_FIELDS = frozenset(
 )
 
 
+class _MaskOrigin:
+    """The record that `dataclasses.replace` copies, true if its value is masked.
+
+    Without a record, it is a caller's own ``_masked=True``.
+    """
+
+    __slots__ = ("record",)
+
+    def __init__(self, record):
+        self.record = record
+
+    def __bool__(self):
+        return self.record is None or self.record._premasked
+
+
+def _remember_mask(record, value):
+    """Keep a `_masked` argument in `_premasked` until `__post_init__` reads it.
+
+    An outer constructor may have stored the argument of its caller already. The default
+    of an inner constructor or hook, None or False, must not erase it.
+    """
+    if value is None or (not value and isinstance(record._premasked, _MaskOrigin)):
+        return
+    object.__setattr__(record, "_premasked", value)
+
+
+class _MaskArgument:
+    """The `_masked` constructor argument, which a record keeps only as `_premasked`.
+
+    `dataclasses.replace` reads each argument that the caller omits from the source
+    record. Reading this one names the source, so the constructor can tell a copied
+    mask from an explicit ``_masked=True``. The class attribute is the default, None.
+    """
+
+    def __get__(self, record, owner=None):
+        return None if record is None else _MaskOrigin(record)
+
+    def __set__(self, record, value):
+        # A handwritten constructor can assign every argument before `__post_init__`.
+        _remember_mask(record, value)
+
+
+def _without_mask_argument(hook):
+    """Let a subclass define `__post_init__` without naming the `_masked` argument."""
+
+    @wraps(hook)
+    def __post_init__(self, *arguments):
+        if type(self).__post_init__ is not __post_init__:
+            # A further subclass has called this hook through super().
+            return hook(self, *arguments)
+        # The constructor of `Result` reads the argument from its own slot. A handwritten
+        # constructor calls the hook without one.
+        if arguments:
+            _remember_mask(self, arguments[0])
+        hook(self, *arguments[1:])
+        object.__setattr__(self, "_premasked", self._premasked is True)
+
+    return __post_init__
+
+
+def _with_mask_arguments(constructor):
+    """Let a handwritten constructor ignore the private arguments that `replace` copies."""
+    parameters = inspect.signature(constructor).parameters
+    open_ended = any(item.kind is item.VAR_KEYWORD for item in parameters.values())
+    dropped = tuple(
+        name for name in ("_masked", "_event_axis") if not (open_ended or name in parameters)
+    )
+
+    @wraps(constructor)
+    def __init__(self, *arguments, **options):
+        private = {name: options.pop(name, None) for name in dropped}
+        masked = private.get("_masked", options.get("_masked"))
+        event = private.get("_event_axis")
+        stated = private.get("_masked")
+        _remember_mask(self, _MaskOrigin(None) if stated is True else stated)
+        constructor(self, *arguments, **options)
+        object.__setattr__(self, "_premasked", self._premasked is True)
+        if event is not None:
+            # As in `__post_init__`, a column role or new roles drop the copied layout.
+            axes = self.status_axes
+            copied = not isinstance(masked, _MaskOrigin) or axes == masked.record.status_axes
+            if copied and axes[-1:] != ("column",):
+                object.__setattr__(self, "_event_axis", event)
+
+    return __init__
+
+
 @dataclass(frozen=True, repr=False)
 class Result(PyTreeNode, Generic[T]):
     """The answer to one query.
@@ -356,17 +461,46 @@ class Result(PyTreeNode, Generic[T]):
     output permutation. Use leading axes for the canonical layout. Floating
     and complex arrays with column status are masked at construction, so
     `values` also works with nonleading mapped output axes.
+    ``dataclasses.replace`` masks again when it changes the value, the status or its
+    axes, and reads the new arrays in the canonical layout.
     """
 
     value: T
     status: Array = dataclass_field(metadata=status_metadata(lambda _: len(Status)))
     diagnostics: Diagnostics
-    _masked: bool = static(kw_only=True, default=False, repr=False, compare=False)
-    status_axes: tuple[Literal["batch", "column"], ...] = static(kw_only=True, default=None)
+    _: KW_ONLY
+    # Pass True only if the value already carries the failures of this status.
+    _masked: InitVar[Any] = _MaskArgument()
+    # Derived by the constructor, so `replace` cannot pass it on by itself.
+    _premasked: bool = static(init=False, default=False, repr=False, compare=False)
+    # The one value axis that `status` lacks, counted from the end, for batch axes
+    # that do not lead the value. Read it through `_lane_shape`.
+    _event_axis: int | None = static(default=None, repr=False, compare=False)
+    status_axes: tuple[Literal["batch", "column"], ...] = static(default=None)
 
-    def __post_init__(self):
+    # Whether this class or a base defines its own constructor.
+    _handwritten: ClassVar[bool] = False
+
+    def __init_subclass__(cls, **options):
+        super().__init_subclass__(**options)
+        # The dataclass decorator runs later and keeps a constructor written here.
+        if "__init__" in cls.__dict__:
+            setattr(cls, "__init__", _with_mask_arguments(cls.__dict__["__init__"]))
+            setattr(cls, "_handwritten", True)
+        hook = cls.__dict__.get("__post_init__")
+        if hook is not None and "_masked" not in inspect.signature(hook).parameters:
+            setattr(cls, "__post_init__", _without_mask_argument(hook))
+
+    def __post_init__(self, _masked=None):
         if _prepare is not None:
             _prepare()
+        _remember_mask(self, _masked)
+        _masked = self._premasked
+        source = _masked.record if isinstance(_masked, _MaskOrigin) else None
+        object.__setattr__(self, "_premasked", bool(_masked))
+        if source is not None and self._event_axis is None:
+            # A handwritten constructor may not accept the layout that goes with the mask.
+            object.__setattr__(self, "_event_axis", source._event_axis)
         # Mapped transforms prepend axes and retain the original static roles.
         shape = tuple(getattr(self.status, "shape", ()))
         axes = self.status_axes
@@ -391,10 +525,27 @@ class Result(PyTreeNode, Generic[T]):
         ):
             raise ValueError("status_axes must label each status axis as batch or a final column")
 
+        if axes[-1:] == ("column",) or (source is not None and axes != source.status_axes):
+            # A column role and new roles both describe the canonical layout.
+            object.__setattr__(self, "_event_axis", None)
+
         # Mask before vmap can move the axes, even for a prebuilt result.
-        # The static _masked flag must agree across eager and traced branches.
+        # The static _premasked flag must agree across eager and traced branches.
         if (
-            not self._masked
+            source is not None
+            and self._premasked
+            and not (
+                self.value is source.value
+                and self.status is source.status
+                and self.status_axes == source.status_axes
+            )
+        ):
+            # The copied mask describes the source, not the replaced fields.
+            object.__setattr__(self, "_premasked", False)
+            object.__setattr__(self, "value", _map_results(self, "mask"))
+            object.__setattr__(self, "_premasked", True)
+        elif (
+            not self._premasked
             and axes[-1:] == ("column",)
             and (dtype := getattr(self.value, "dtype", None)) is not None
             and _runtime.array_namespace(self.value).isdtype(
@@ -402,7 +553,16 @@ class Result(PyTreeNode, Generic[T]):
             )
         ):
             object.__setattr__(self, "value", _nan_leaf(self.value, self, "output"))
-            object.__setattr__(self, "_masked", True)
+            object.__setattr__(self, "_premasked", True)
+
+    def __setstate__(self, state):
+        """Restore a pickle or a copy, including one that stored `_masked` itself."""
+        attributes, slots = state if isinstance(state, tuple) else (state, None)
+        values = {**(attributes or {}), **(slots or {})}
+        if "_masked" in values:
+            values["_premasked"] = bool(values.pop("_masked"))
+        for name, value in values.items():
+            object.__setattr__(self, name, value)
 
     def _restore_axes(self):
         """Keep the column role when a PyTree transform changes the batch rank."""
@@ -420,7 +580,7 @@ class Result(PyTreeNode, Generic[T]):
     def status_name(self) -> str | None:
         """The enum name of a concrete scalar status, or None for arrays and tracers."""
         if not getattr(self.status, "shape", ()) and _is_concrete(self.status):
-            return Status(int(self.status)).name
+            return Status(_worst_code(self.status)).name
         return None
 
     @property
@@ -454,14 +614,16 @@ class Result(PyTreeNode, Generic[T]):
         if mode == "assert":
             diagnostics = self.diagnostics._concrete()
             _runtime.native_backend_of(self.status).assert_status(
-                self.status, message, lambda code: _failed_status(code, diagnostics, path)
+                _valid_codes(self.status),
+                message,
+                lambda code: _failed_status(code, diagnostics, path),
             )
             return self.value
         if not _is_concrete(self.status):
             if mode == "auto":
                 diagnostics = self.diagnostics._concrete()
                 _runtime.native_backend_of(self.status).check_traced_status(
-                    self.status, lambda code: _failed_status(code, diagnostics, path)
+                    _valid_codes(self.status), lambda code: _failed_status(code, diagnostics, path)
                 )
                 return self.value
             raise RuntimeError(
@@ -471,7 +633,7 @@ class Result(PyTreeNode, Generic[T]):
         shape = getattr(self.status, "shape", ())
         if shape and 0 in shape:
             return self.value
-        code = _concrete_reduction(self.status, lambda s: s.max()) if shape else int(self.status)
+        code = _worst_code(self.status)
         if code:
             if warn:
                 message = _failure_message(
@@ -493,11 +655,16 @@ class _Check(NamedTuple):
 
 
 def _stored_field(kind, name):
-    # Never read a computed attribute to decide whether a record is checked.
-    descriptor = inspect.getattr_static(kind, name, None)
-    return not hasattr(descriptor, "__get__") or isinstance(
-        descriptor, (MemberDescriptorType, type(_Check.status))
-    )
+    # Never read a computed attribute to decide whether a record is checked. Class
+    # dictionaries hold the descriptor itself, and Dynamo can trace this lookup where
+    # it cannot trace inspect.getattr_static.
+    for base in kind.__mro__:
+        if name in base.__dict__:
+            descriptor = base.__dict__[name]
+            return not hasattr(descriptor, "__get__") or isinstance(
+                descriptor, (MemberDescriptorType, type(_Check.status))
+            )
+    return True
 
 
 def _status_fields(node, *, recovering=True):
@@ -606,10 +773,7 @@ def worst_status(tree, /):
         code = _status_array(check.status)
         if 0 in code.shape:
             continue
-        # A negative invalid code must not disappear behind a successful lane.
-        xp = _runtime.array_namespace(code)
-        valid = (code >= 0) & (code <= int(Status.VIOLATED))
-        codes.append(xp.max(xp.where(valid, code, int(Status.VIOLATED))))
+        codes.append(_runtime.array_namespace(code).max(_valid_codes(code)))
     like = _runtime.status_reference(codes)
     if like is not None:
         xp = _runtime.array_namespace(like)
@@ -694,17 +858,34 @@ def recover(candidate: T, fallback: T, /) -> T:
     return _runtime.run_handle(_recover, (candidate, fallback), shared_only=True)
 
 
+def _takes_every_field(result):
+    """Whether the constructor of this record is generated from all of its fields."""
+    kind = type(result)
+    if kind is Result:
+        return True
+    # Dynamo reads the fields of an instance, but not those of a class.
+    return (
+        not kind._handwritten
+        and kind.__dataclass_params__.init
+        and all(item.init or item.name == "_premasked" for item in fields(result))
+    )
+
+
 def _recover(candidate, fallback):
     ok, columns = _acceptance(candidate, fallback)
     batch = tuple(ok.shape[:-1] if columns else ok.shape)
     mismatch = "recover requires identical PyTree structure and static metadata"
 
-    def select(a, b, sharing=None):
+    def select(a, b, sharing=None, event=None):
         if not is_dataclass(a) and not isinstance(a, tuple) and hasattr(a, "dtype"):
             if not hasattr(b, "dtype") or is_dataclass(b):
                 raise TypeError(mismatch)
             _compatible(a, b)
-            if a.shape[: len(batch)] != batch:
+            shape = tuple(a.shape)
+            lanes = tuple(ok.shape)
+            if event is not None and len(shape) == len(lanes) + 1:
+                shape = (*shape[:event], *shape[len(shape) + event + 1 :])
+            if shape[: len(batch)] != batch:
                 raise ValueError("every leaf must have the batch prefix; try vmap over recover")
             if columns and (a.ndim <= len(batch) or a.shape[-1] != ok.shape[-1]):
                 raise ValueError("every dynamic leaf needs a matching final column axis")
@@ -728,11 +909,11 @@ def _recover(candidate, fallback):
                     backend = _runtime.native_backend_of(ok)
                     a, b = backend.asarray(a, like=ok), backend.asarray(b, like=ok)
             xp = _runtime.array_namespace(a, mask)
-            shape = (*batch, *((1,) * (a.ndim - ok.ndim)), *ok.shape[len(batch) :])
+            mask = xp.reshape(mask, _lane_shape(lanes, a.shape, column=columns, event=event))
             if sharing is None:
-                return xp.where(xp.reshape(mask, shape), a, b)
+                return xp.where(mask, a, b)
             if id(a) not in selected:
-                selected[id(a)] = xp.where(xp.reshape(mask, shape), a, b)
+                selected[id(a)] = xp.where(mask, a, b)
             return selected[id(a)]
         if type(a) is not type(b):
             raise TypeError(mismatch)
@@ -743,7 +924,7 @@ def _recover(candidate, fallback):
         if isinstance(a, Mapping):
             if a.keys() != b.keys():
                 raise TypeError(mismatch)
-            return map_container(a, lambda key, child: select(child, b[key], sharing))
+            return map_container(a, lambda key, child: select(child, b[key], sharing, event))
         statuses = _status_fields(a)
         if isinstance(a, (tuple, list)):
             if len(a) != len(b):
@@ -752,13 +933,13 @@ def _recover(candidate, fallback):
                 names = getattr(type(a), "_fields", ())
                 return type(a)(
                     *(
-                        select(_status_array(x), _status_array(y), sharing)
+                        select(_status_array(x), _status_array(y), sharing, event)
                         if name in statuses
-                        else select(x, y, sharing)
+                        else select(x, y, sharing, event)
                         for name, x, y in zip(names, a, b, strict=True)
                     )
                 )
-            return map_container(a, lambda i, child: select(child, b[i], sharing))
+            return map_container(a, lambda i, child: select(child, b[i], sharing, event))
         shared = getattr(type(a), "_preserve_sharing", False)
         if not isinstance(a, PyTreeNode) or shared:
             native = _runtime.flatten(a)
@@ -767,7 +948,9 @@ def _recover(candidate, fallback):
                 leaves, spec = native
                 if other is None or spec != other[1]:
                     raise ValueError(mismatch)
-                return spec.unflatten([select(x, y) for x, y in zip(leaves, other[0], strict=True)])
+                return spec.unflatten(
+                    [select(x, y, None, event) for x, y in zip(leaves, other[0], strict=True)]
+                )
             if shared and sharing is None:
                 sharing = ({}, {}, {})
         if not is_dataclass(a):
@@ -782,11 +965,18 @@ def _recover(candidate, fallback):
             else:
                 if f.name in statuses:
                     x, y = _status_array(x), _status_array(y)
-                values[f.name] = select(x, y, sharing)
+                inner = event
+                if isinstance(a, Result):
+                    # Only the value has an event axis, not its status or measurements.
+                    inner = a._event_axis if f.name == "value" else None
+                values[f.name] = select(x, y, sharing, inner)
         # Graph capture needs ordinary constructors to return frozen records.
         # Operator constructors, conversely, may perform numerical checks.
-        if isinstance(a, (Result, Diagnostics)):
+        if isinstance(a, Diagnostics):
             return type(a)(**values)
+        if isinstance(a, Result) and _takes_every_field(a):
+            masked = values.pop("_premasked")
+            return type(a)(**values, _masked=masked)
         result = object.__new__(type(a))
         for name, value in values.items():
             object.__setattr__(result, name, value)
@@ -976,7 +1166,22 @@ def result_values(results, errors, tolerances=()):
     return _map_results(results, errors, tolerances)
 
 
-def _nan_leaf(value, result, path):
+def _lane_shape(lanes, shape, *, column, event=None):
+    """The shape that broadcasts one entry per lane against a leaf.
+
+    Lanes lead the leaf, except that a column lane is its last axis. An `event` axis,
+    counted from the end, is the one leaf axis between the lanes instead.
+    """
+    if event is not None and len(shape) == len(lanes) + 1 and 0 <= len(shape) + event:
+        split = len(shape) + event
+        placed = (*lanes[:split], 1, *lanes[split:])
+    else:
+        padding = (1,) * (len(shape) - len(lanes))
+        placed = (*lanes[:-1], *padding, lanes[-1]) if column else (*lanes, *padding)
+    return placed
+
+
+def _nan_leaf(value, result, path, *, check_exact=True):
     status = result.status
     is_array = hasattr(value, "dtype")
     if not is_array and not isinstance(value, (float, int, complex)):
@@ -984,24 +1189,45 @@ def _nan_leaf(value, result, path):
     xp = _runtime.array_namespace(value) if is_array else np_api
     dtype = value.dtype if is_array else _dtype(value)
     if xp.isdtype(dtype, ("bool", "integral")):
-        result._unwrap(
-            "assert" if _runtime.native_backend_of(status).is_compiling() else "auto", path
-        )
+        if check_exact:
+            result._unwrap(
+                "assert" if _runtime.native_backend_of(status).is_compiling() else "auto", path
+            )
         return value
-    if result._masked or not xp.isdtype(dtype, ("real floating", "complex floating")):
+    if result._premasked or not xp.isdtype(dtype, ("real floating", "complex floating")):
         return value
-    arrays = [v for v in (value, status) if hasattr(v, "shape")]
+    host = is_array and isinstance(status, (np.ndarray, np.generic))
+    if is_array and not host and hasattr(status, "shape"):
+        backend = _runtime.native_backend_of(status)
+        if backend is not _runtime.native_backend_of(value):
+            if _is_concrete(status):
+                # An empty nested list has lost the axes after its first empty one.
+                status, host = _host_array(status).reshape(tuple(status.shape)), True
+            else:
+                # A traced status cannot be copied to the host, so the value joins it.
+                value = backend.asarray(value, like=status)
+                dtype = value.dtype
+    # The mask joins the value's backend, so a host status needs no common namespace.
+    arrays = [v for v in ((value,) if host else (value, status)) if hasattr(v, "shape")]
     xp = _runtime.array_namespace(*arrays) if arrays else np
     like = arrays[0] if arrays else None
     ok = _runtime.native_backend_of(like).asarray(status == 0, like=like)
     # Batched column statuses have shape (*batch, k) for values (*batch, n, k).
     if ok.ndim and ok.ndim < getattr(value, "ndim", 0):
+        column = result.status_axes[-1:] == ("column",)
         shape = tuple(value.shape)
-        padding = (1,) * (len(shape) - ok.ndim)
-        if result.status_axes[-1:] == ("column",):
-            ok = xp.reshape(ok, (*ok.shape[:-1], *padding, ok.shape[-1]))
-        else:
-            ok = xp.reshape(ok, (*ok.shape, *padding))
+        ok = xp.reshape(ok, _lane_shape(ok.shape, shape, column=column, event=result._event_axis))
+    if not check_exact:
+        # Masking a copied NaN again would turn its failed derivative into zero.
+        if xp.isdtype(dtype, "complex floating"):
+            # One NaN component does not mask the other. Only failed lanes read `masked`,
+            # since multiplying a healthy infinite part by 1j would give a NaN.
+            real, imag = xp.real(value), xp.imag(value)
+            real = xp.where(xp.isnan(real), real, float("nan"))
+            imag = xp.where(xp.isnan(imag), imag, 0.0)
+            masked = xp.astype(real + 1j * imag, dtype)
+            return xp.where(ok, value, masked)
+        ok = ok | xp.isnan(value)
     return xp.where(ok, value, float("nan"))
 
 
@@ -1011,6 +1237,11 @@ def _unchecked_values(tree):
 
 
 def _map_results(tree, errors, tolerances=()):
+    """Project results to their values under a policy of `values`.
+
+    The internal policy "mask" keeps nested results and failed exact leaves, so the
+    projected value can be stored in a result that `values` will still check.
+    """
     cutoffs = iter(tolerances)
     if _runtime.tree is None and _prepare is not None:
         _prepare()
@@ -1026,6 +1257,13 @@ def _map_results(tree, errors, tolerances=()):
 
     def transform(node, masks, path):
         if isinstance(node, Result):
+            if errors == "mask" and masks:
+                value = visit(node.value, masks, path)
+                if value is node.value:
+                    return node
+                result = copy_structure(node)
+                object.__setattr__(result, "value", value)
+                return result
             if errors == "warn":
                 tolerance = next(cutoffs, None)
                 if _is_concrete(node.status):
@@ -1035,8 +1273,9 @@ def _map_results(tree, errors, tolerances=()):
                     "assert" if _runtime.native_backend_of(node.status).is_compiling() else "auto"
                 )
                 return visit(node._unwrap(mode, path, next(cutoffs, None)), path=path)
-            if errors in ("nan", "warn") and not (
-                isinstance(node.status, (int, np.integer)) and node.status == 0
+            if errors == "mask" or (
+                errors in ("nan", "warn")
+                and not (isinstance(node.status, (int, np.integer)) and node.status == 0)
             ):
                 masks = (*masks, node)
             return visit(node.value, masks, path)
@@ -1079,7 +1318,7 @@ def _map_results(tree, errors, tolerances=()):
                     return tree_api.tree_unflatten(definition, projected)
                 return node
         for result in reversed(masks):
-            node = _nan_leaf(node, result, path)
+            node = _nan_leaf(node, result, path, check_exact=errors != "mask")
         return node
 
     return visit(tree)

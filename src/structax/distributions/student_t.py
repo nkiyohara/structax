@@ -406,7 +406,7 @@ class StudentT(PyTreeNode):
         # only for active unresolved events, preserving the invalid-df policy.
         valid = answer.status != int(Status.UNRESOLVED)
         shared = _connect(answer.value, valid, self)
-        return replace(answer, value=_connect_events(shared, valid, x))
+        return replace(answer, value=_connect_events(shared, valid, x), _masked=True)
 
     @domain_function
     def whiten(self, x, *, event_axis: int | None = None) -> Result[Any]:

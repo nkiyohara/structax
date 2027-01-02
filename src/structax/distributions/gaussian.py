@@ -546,7 +546,7 @@ class Gaussian(PyTreeNode):
             status = kernels.maximum(status, code)
         ok = status == int(Status.OK)
         value = _connect(answer.value, ok, self.operator, self._parameter, inputs)
-        return replace(answer, value=value)
+        return replace(answer, value=value, _masked=True)
 
     @domain_function
     def variance(self, *, key=None) -> Result[Any]:

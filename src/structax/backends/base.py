@@ -485,7 +485,9 @@ class Backend(Protocol):
     def assert_status(status: Any, message: str, fail: Callable) -> None:
         """Assert that every status is zero, with the backend's runtime assertion."""
         ok = status == 0
-        assert ok if isinstance(ok, bool) else ok.all(), message
+        # An assert statement would disappear under python -O.
+        if not (ok if isinstance(ok, bool) else ok.all()):
+            raise AssertionError(message)
 
     def register(self, kind: type, data: tuple[str, ...], static: tuple[str, ...]) -> None:
         """Make instances of `kind` containers of arrays for the backend's
