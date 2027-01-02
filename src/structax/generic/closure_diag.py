@@ -42,6 +42,7 @@ from ..operators import (
     kron,
     multi_dot,
     multiply,
+    same,
     selected_kronecker_positions,
 )
 from ..operators.helpers import weight_value
@@ -948,6 +949,21 @@ def _cuts(a):
 def trace_of_stored_product(a: Product, forms: Any) -> Array:
     """tr(A B) = Σᵢⱼ Aᵢⱼ Bⱼᵢ for two stored matrices, cut anywhere in the product."""
     if _has_inverse(a):
+        # The pullback of diag(K⁻¹) pairs K⁻¹ D K⁻¹ with a variation
+        # of K. Form the checked inverse once and reuse the same columns
+        # on both sides of D instead of solving against two full RHS.
+        if len(a.factors) == 4:
+            first, weight, third, variation = a.factors
+            if (
+                isinstance(weight, Diagonal)
+                and isinstance(variation, Dense)
+                and same(first, third)
+                and (scale := _inverse_scale(first)) is not None
+            ):
+                matrix = _checked_inverse(first, scale).matrix
+                weighted = ask(apply(weight, matrix))
+                entries = variation.in_orientation(variation.matrix)
+                return kernels.sum((matrix @ weighted) * kernels.transpose(entries))
         return kernels.sum(_checked_product(diagonal(a)))
     left, right = map(_dense_form_matrix, forms)
     return kernels.sum(left * kernels.transpose(right))

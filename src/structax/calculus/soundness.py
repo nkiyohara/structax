@@ -16,6 +16,7 @@ from ..operators import (
     Product,
     RealPart,
     Sum,
+    Triangular,
     dense,
     diag,
     inv,
@@ -85,17 +86,31 @@ def complex_part_dense_entries(a: RealPart | ImagPart, forms):
     )
 
 
+def _diagonal_congruence(query):
+    if query.offset:
+        return False
+    parts = factored_forms.congruent_product(query.operator)
+    if parts is None:
+        return False
+    basis, middle = parts
+    # A Cholesky inverse L⁻ᴴ L⁻¹ needs only the column squares of L⁻¹.
+    # There is no intervening projection or second triangular solve.
+    if (
+        isinstance(middle, Identity)
+        and isinstance(basis, Inverse)
+        and isinstance(basis.operand, Triangular)
+    ):
+        return True
+    # A quadratic form hides the projected solve needed to check inverse growth.
+    return not any(
+        isinstance(p, Inverse) and not factored_forms.diagonal_expression(p)
+        for p in operators_in(query.operator)
+    )
+
+
 @reduction(
     DiagonalEntries,
-    # The quadratic form hides the projected solve needed to check inverse growth.
-    where=lambda q: (
-        q.offset == 0
-        and factored_forms.congruent_product(q.operator) is not None
-        and not any(
-            isinstance(p, Inverse) and not factored_forms.diagonal_expression(p)
-            for p in operators_in(q.operator)
-        )
-    ),
+    where=_diagonal_congruence,
     proof=_PROOF + "diagonal_congruence",
 )
 def diagonal_congruence(query: DiagonalEntries):

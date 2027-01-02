@@ -231,3 +231,15 @@ def test_partial_projection_cannot_hide_the_schur_correction(dtype, stream):
         result = stx.results(stx.diagonal(inverse @ fourth, -3), limits=_limits(stream))
         assert result.ok
         np.testing.assert_array_equal(result.value, [1])
+
+
+def test_covariance_inverse_diagonal_joint_cost():
+    # Cholesky and one triangular solve cost 4n³/3. The reverse pass
+    # can reuse that solve to form K⁻¹ once and do one matrix product.
+    with stx.use_backend("numpy"):
+        n = 32
+        k = stx.dense(np.eye(n) + np.ones((n, n)), stx.positive_definite)
+        plan = stx.plan(stx.diagonal(stx.inv(k)), optimize="joint")
+        assert int(plan.joint_cost.forward.flops) < 2 * n**3
+        assert int(plan.joint_cost.reverse.flops) < 6 * n**3
+        assert [i.op for i in plan._program.body].count("solve_triangular") == 1
