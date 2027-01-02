@@ -27,6 +27,8 @@ from ..rules import Rules
 from . import geometry
 from ._common import (
     _array,
+    _columns,
+    _connect,
     _density_result,
     _positive_operator,
     _replace,
@@ -95,10 +97,28 @@ def _log_gamma_ratio(df, n):
     return kernels.where(large, asymptotic, direct)
 
 
-def _log_tail(quadratic, df, n):
-    """Evaluate (df + n) log1p(quadratic / df), including its limit for large df."""
+def _scaled_form(gaussian, form, key):
+    """Choose units from the squared Mahalanobis distance of each event."""
+    # A large event can still be close to the center in units of the scale.
+    # Only the exponent and status of this probe enter the differentiated form.
+    with np.errstate(over="ignore", invalid="ignore"):
+        probe = gaussian._compute(form, key=key)
+    q = kernels.real(probe.value)
+    _, exponent = kernels.frexp(q)
+    power = kernels.maximum(exponent - 1, 0) // 2
+    x = kernels.where(probe.status == int(Status.OK), form.vector, 0)
+    scaled = replace(form, vector=kernels.ldexp(x, -power))
+    # Pass the exact power of two as an inexact input to apply_jvp. A
+    # captured tensor would escape its batch level under nested transforms.
+    unit = kernels.ones(q.shape, dtype=q.dtype, like=q)
+    return scaled, kernels.ldexp(unit, 2 * power), probe
 
-    def value(q, df):
+
+def _log_tail(quadratic, df, n, scale):
+    """Evaluate (df + n) log1p(scale * quadratic / df)."""
+
+    def value(q, df, scale):
+        q = q * scale
         ratio = q / df
         log = array_namespace(df).log1p(ratio)
         # Keep q where the ratio underflows. The terms in df and n stay apart,
@@ -108,8 +128,13 @@ def _log_tail(quadratic, df, n):
     def tangent(inputs, directions, _):
         # Differentiating the quotient would form q/df², which underflows. The
         # partial derivatives of df log1p(q/df) depend only on r = q/df.
-        (q, df), (dq, ddf) = inputs, directions
-        ratio = q / df
+        (q, df, scale), (dq, ddf, _) = inputs, directions
+        ratio = q * scale / df
+        # The checked density supplies NaN for active failures. Keep the
+        # coefficients finite so a recovered event can send a zero cotangent.
+        finite = kernels.isfinite(ratio)
+        ratio = kernels.where(finite, ratio, 0)
+        q = kernels.where(finite, q, 1)
         small = ratio <= 1 / 4
         # With s = r/(2 + r), log1p(r) - r/(1 + r) = 2 atanh(s) - 2s/(1 + s). Its
         # expansion has only positive terms.
@@ -122,12 +147,41 @@ def _log_tail(quadratic, df, n):
         r = kernels.where(small, 1, ratio)
         limit = 1 - 1 / (1 + r)
         excess = kernels.where(small, series, array_namespace(df).log1p(r) - limit)
-        by_q = (1 + n / df) / (1 + ratio)
+        # For x = 2**power * z and q = zᵀ P z, absorb the square of the
+        # scale into df. With unscaled x, d(by_q)/dx decays as 1/x³ and
+        # can vanish before multiplication by x in the Hessian.
+        by_q = (df + n) / (q + df / scale)
         by_df = excess - n / df * kernels.where(small, fraction, limit)
         return (by_q * dq + by_df * ddf,)
 
     quadratic = kernels.astype(quadratic, dtype=df.dtype)
-    return backend_of(df).apply_jvp(value, tangent, quadratic, df)[0]
+    return backend_of(df).apply_jvp(value, tangent, quadratic, df, scale)[0]
+
+
+def _connect_events(value, valid, x):
+    """Fail only the event columns that receive a nonzero cotangent."""
+    xp = array_namespace(value)
+
+    def tangent(arguments, directions, result):
+        change = directions[0] if directions[0] is not None else xp.zeros_like(result)
+        return xp.where(arguments[1], change, float("nan"))
+
+    def pullback(arguments, result, seed):
+        if seed is None:
+            return None, None, None
+        _, ok, events = arguments
+        # The density has its original batch shape, while _columns flattened
+        # those axes in the input. Broadcast over coordinates within each event.
+        failed = xp.reshape(~ok & (seed != 0), events.shape[1:])
+        direct = xp.where(failed, xp.full_like(events, float("nan")), xp.zeros_like(events))
+        return seed, None, direct
+
+    def second(arguments, result, seeds, directions):
+        return None, None, None
+
+    return backend_of(value).implicit(
+        lambda value, valid, x: value, jvp=tangent, vjp=pullback, second=second
+    )(value, valid, x)
 
 
 @dataclass(frozen=True, eq=False, init=False)
@@ -332,13 +386,27 @@ class StudentT(PyTreeNode):
     @domain_function
     def log_prob(self, x, *, event_axis: int | None = None, key=None) -> Result[Any]:
         """Return the multivariate Student-t log density of each event."""
-        quadratic, magnitude, parts, batch = self._gaussian()._density_terms(x, event_axis, key=key)
+        n = self.operator.shape[0]
+        x, batch = _columns(x, n, self.event_axis if event_axis is None else event_axis)
+        gaussian = self._gaussian()
+        parameter = gaussian._parameter_result()
+        form, determinant = gaussian._density_queries(x, parameter, batch)
+        form, scale, probe = _scaled_form(gaussian, form, key)
+        distance, volume = gaussian._compute((form, determinant), key=key)
+        quadratic, magnitude = kernels.real(distance.value), kernels.real(volume.value)
+        if self.parameterization == "inverse_scale":
+            magnitude = -magnitude
         df, status = self._degrees()
         df = kernels.astype(df, dtype=working_precision(self.operator, df, quadratic))
-        n = self.operator.shape[0]
         normalizer = _log_gamma_ratio(df, n) - n * log(2 * pi) / 2
-        value = normalizer - (magnitude + _log_tail(quadratic, df, n)) / 2
-        return _density_result(value, parts, batch, 0.5, status=status)
+        value = normalizer - (magnitude + _log_tail(quadratic, df, n, scale)) / 2
+        parts = probe, distance, volume, parameter
+        answer = _density_result(value, parts, batch, 0.5, status=status)
+        # Substitution can remove the path to x. Restore the failed derivative
+        # only for active unresolved events, preserving the invalid-df policy.
+        valid = answer.status != int(Status.UNRESOLVED)
+        shared = _connect(answer.value, valid, self)
+        return replace(answer, value=_connect_events(shared, valid, x))
 
     @domain_function
     def whiten(self, x, *, event_axis: int | None = None) -> Result[Any]:
