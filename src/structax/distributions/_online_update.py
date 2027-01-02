@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from functools import lru_cache
-from math import ceil, log2, prod
+from math import prod
 from typing import Any
 
 import numpy as np
@@ -27,12 +27,16 @@ from ._online_noise import (
     RootWhitener,
     _exact_nonzero,
     _floor_exp,
+    _half_exponent_cap,
     _info_underflow_status,
     _matrix_linear_and_check,
     _mul3_div,
     _mul4,
     _peak_exponent,
+    _ReachedEntries,
+    _root_exponents,
     _rows,
+    _scaled_targets_ok,
     is_correlated,
     mask_nonfinite,
 )
@@ -386,7 +390,6 @@ class BandedMixedUpdate(BandedGramUpdate):
         weight = storage.hold("weight", whitener.weight)
         m, n = whitener.rows, rhs.shape[0]
         width, half_cap = factor.shape[0] - 1, _half_exponent_cap(y)
-        outside = k.abs(indices[:, None] - indices[None, :]) > width
         w_mag = k.abs(stop_gradient(weight))
         half_w, hat_w = whitener.scaled_cholesky_weights(half_cap)
         row_peak = (
@@ -413,9 +416,7 @@ class BandedMixedUpdate(BandedGramUpdate):
             "gram", (_adjoint(gram_h) * stop_gradient(hat_w)[None, :]) @ gram_h
         )
         gram = k.ldexp(norm_gram, 2 * peak_gram_exp)
-        gate = gate.require_finite(gram)
-        fits = k.all(~outside | (norm_gram == 0) | ~k.isfinite(norm_gram))
-        gate = gate.require(fits, failure=Status.VIOLATED)
+        gate = _check_band(gate, gram, norm_gram, indices, width)
         # Keep zero-weight columns for the signed update's weight derivative.
         # Only a missing row outside the envelope must be removed entirely.
         first = -k.max(k.where(design != 0, -indices[None, :], -n), axis=1)
@@ -445,54 +446,15 @@ class BandedCorrelatedUpdate(BandedGramUpdate):
         assert isinstance(whitener, RootWhitener)
         m, n = whitener.rows, rhs.shape[0]
         width, half_cap = factor.shape[0] - 1, _half_exponent_cap(y)
-        real_info = np.finfo(canonical_dtype(k.real(y)))
-        outside = k.abs(indices[:, None] - indices[None, :]) > width
 
         # Extract per-column noise root scales so C = hat_c * diag(s) with O(1) hat_c.
         # This preserves mixed-scale coordinates without global peak erasure.
-        c_col_peak = (
-            k.max(k.component_abs(stop_gradient(whitener.root)), axis=0)
-            if m
-            else k.zeros((m,), dtype=k.real(y).dtype, like=y)
-        )
-        _, c_col_raw = k.frexp(k.where(k.isfinite(c_col_peak) & (c_col_peak > 0), c_col_peak, 1))
-        c_col_exp = k.where(c_col_peak > 0, c_col_raw - 1, 0)
-        c_col_exp = k.where(
-            c_col_exp > half_cap,
-            half_cap,
-            k.where(c_col_exp < -half_cap, -half_cap, c_col_exp),
-        )
-        hat_c = k.ldexp(whitener.root, -c_col_exp[None, :])
-        s = k.ldexp(k.ones((m,), like=y, dtype=k.real(y).dtype), c_col_exp)
-
-        # Per-column normalized Gram check (non-differentiable) catches band fill
-        # at arbitrarily small scales without erasing mixed-scale columns.
-        hat_c_det = stop_gradient(hat_c)
-        design_det = stop_gradient(design)
-        if design.ndim == 1:
-            h_exp = k.where(_exact_nonzero(design_det), _floor_exp(design_det), 0)
-            col_exp = c_col_exp + h_exp
-            hat_h = k.ldexp(design_det, -h_exp)
-            norm_a = hat_c_det * hat_h[None, :]
-        else:
-            k_cols = design.shape[1]
-            h_nz = _exact_nonzero(design_det)
-            entry_exps = c_col_exp[:, None] + _floor_exp(design_det)
-            min_i32 = np.iinfo(np.int32).min // 4
-            col_exp = (
-                k.max(k.where(h_nz, entry_exps, min_i32), axis=0)
-                if m
-                else k.zeros((k_cols,), dtype=np.int32, like=y)
-            )
-            col_nz = ~k.all(~h_nz, axis=0) if m else k.zeros((k_cols,), dtype=np.bool_, like=y)
-            col_exp = k.where(col_nz, col_exp, 0)
-            norm_h = k.where(h_nz, k.ldexp(design_det, c_col_exp[:, None] - col_exp[None, :]), 0)
-            norm_a = hat_c_det @ norm_h
+        root_exp = _root_exponents(whitener.root, half_cap, axis=0)
+        hat_c = k.ldexp(whitener.root, -root_exp[None, :])
+        norm_a, col_exp = _unit_whitened_design(stop_gradient(hat_c), root_exp, design, y)
         norm_gram = storage.hold("gram", _adjoint(norm_a) @ norm_a)
         gram = k.ldexp(norm_gram, col_exp[:, None] + col_exp[None, :])
-        gate = gate.require_finite(gram)
-        fits = k.all(~outside | (norm_gram == 0) | ~k.isfinite(norm_gram))
-        gate = gate.require(fits, failure=Status.VIOLATED)
+        gate = _check_band(gate, gram, norm_gram, indices, width)
 
         ones_w = storage.hold("weight", k.ones((m,), like=y, dtype=k.real(y).dtype))
         keep = k.ones((m,), like=y, dtype=np.bool_)
@@ -502,32 +464,16 @@ class BandedCorrelatedUpdate(BandedGramUpdate):
         factor, code = cholesky_update(factor, u, ones_w, bandwidth=width)
         gate = gate.merge(code)
 
-        # Linear term H^H diag(s_left) (hat_c^H hat_c) diag(s_right) y.
-        # Shift a per-channel power of two across hat_c^H hat_c only when s * y
-        # would overflow or underflow, so independent channels never mask each other.
-        y_nz = _exact_nonzero(y)
-        if m and prod(y.shape):
-            max_exp_hi = real_info.maxexp - 3
-            min_exp_lo = real_info.minexp + 3
-            c_max = k.max(c_col_exp)
-            c_min = -k.max(-c_col_exp)
-            up_cap = max_exp_hi - c_max
-            dn_cap = c_min - min_exp_lo
-            pos_shift = k.where(c_max > 0, k.where(c_max < up_cap, c_max, up_cap), 0)
-            neg_shift = k.where(c_min < 0, k.where(-c_min < dn_cap, c_min, -dn_cap), 0)
-            if y.ndim == 1:
-                sy_exp = c_col_exp + _floor_exp(y)
-                sy_hi = ~k.all(~(y_nz & (sy_exp > max_exp_hi)))
-                sy_lo = ~k.all(~(y_nz & (sy_exp < min_exp_lo)))
-            else:
-                sy_exp = c_col_exp[:, None] + _floor_exp(y)
-                sy_hi = ~k.all(~(y_nz & (sy_exp > max_exp_hi)), axis=0)
-                sy_lo = ~k.all(~(y_nz & (sy_exp < min_exp_lo)), axis=0)
-            shift = k.where(sy_hi, pos_shift, k.where(sy_lo, neg_shift, 0))
-        elif y.ndim == 1:
-            shift = k.zeros((), dtype=np.int32, like=y)
-        else:
-            shift = k.zeros((y.shape[1],), dtype=np.int32, like=y)
+        new_rhs, status = self._correlated_rhs(storage, factor[0], rhs, hat_c, root_exp, rows, gate)
+        factor, rhs = guard_band_weights(factor, new_rhs, ones_w, keep)
+        return factor, rhs, status
+
+    def _correlated_rhs(self, storage, factor_diag, rhs, hat_c, root_exp, rows, gate):
+        """Add `Hᴴ diag(s_left) (hat_cᴴ hat_c) diag(s_right) y` and check what it flushed."""
+        indices, design, y = rows.indices, rows.design, rows.observed
+        m, n = y.shape[0], rhs.shape[0]
+        s = k.ldexp(k.ones((m,), like=y, dtype=k.real(y).dtype), root_exp)
+        shift = _channel_shift(y, root_exp)
         if y.ndim == 1:
             s_right = k.ldexp(s, -shift)
             s_left = k.ldexp(s, shift)
@@ -539,104 +485,83 @@ class BandedCorrelatedUpdate(BandedGramUpdate):
         status = gate.status
         if design.ndim == 1:
             safe_h = gate.sanitize(design)
-            corr_factors = (_rows(k.conj(safe_h), v), s_left, v)
-            linear_cols = _mul3_div(*corr_factors, prefer_ab=True)
+            factors = (_rows(k.conj(safe_h), v), s_left, v)
+            linear_cols = _mul3_div(*factors, prefer_ab=True)
             linear = k.scatter_add(storage.hold("linear", linear_cols), indices, n=n)
             new_rhs = rhs + linear
-            prec_exp = _rows(2 * k.gather(_floor_exp(factor[0]), indices), linear_cols)
-            status = _info_underflow_status(
-                status, linear_cols, corr_factors, prec_exp, k.gather(new_rhs, indices)
-            )
+            prec_exp = _rows(2 * k.gather(_floor_exp(factor_diag), indices), linear_cols)
+            coord_rhs = k.gather(new_rhs, indices)
+            status = _info_underflow_status(status, linear_cols, factors, prec_exp, coord_rhs)
             # Also catch if s_right * y flushed before reaching v on mixed-scale C.
-            status = _info_underflow_status(
-                status,
-                sy,
-                (_rows(k.conj(safe_h), y), s_left, s_right, y),
-                prec_exp,
-                k.gather(new_rhs, indices),
-            )
-        else:
-            columns = gate.sanitize(_adjoint(design))
-            linear_cols, status = _matrix_linear_and_check(
-                columns, s, v, indices, factor[0], rhs, status, channel_shift=shift
-            )
-            linear = k.scatter_add(storage.hold("linear", linear_cols), indices, n=n)
-            new_rhs = rhs + linear
-            # Also catch if s_right * y flushed before reaching v on mixed-scale C.
-            if m and prod(y.shape):
-                tiny = float(real_info.tiny)
-                sy_flushed = y_nz & (k.component_abs(stop_gradient(sy)) < tiny)
-                col_prec = 2 * _floor_exp(k.gather(factor[0], indices))
-                col_rhs = k.gather(new_rhs, indices)
-                col_rhs_mag = k.component_abs(stop_gradient(col_rhs))
-                c_nz = _exact_nonzero(columns)
-                c_exp = _floor_exp(columns)
-                if y.ndim == 1:
-                    active_sy = c_nz & sy_flushed[None, :]
-                    prod_exp = c_exp + (2 * c_col_exp)[None, :] + _floor_exp(y)[None, :]
-                    col_rhs_exp = _floor_exp(col_rhs)
-                    matters = (col_rhs_mag[:, None] < tiny) | (
-                        prod_exp >= col_rhs_exp[:, None] - real_info.nmant
-                    )
-                    mean_rep = (prod_exp - col_prec[:, None]) >= real_info.minexp
-                    sy_ok = k.all(~(active_sy & mean_rep & matters))
-                else:
-                    inv_p_exp = k.maximum(0, -col_prec)
-                    min_i32 = np.iinfo(np.int32).min // 4
-                    y_f_exp = _floor_exp(y)
-                    row_has_f = ~k.all(~sy_flushed, axis=1)
-                    y_f_max = k.where(
-                        row_has_f, k.max(k.where(sy_flushed, y_f_exp, min_i32), axis=1), 0
-                    )
-                    y_f_min = k.where(
-                        row_has_f, -k.max(k.where(sy_flushed, -y_f_exp, min_i32), axis=1), 0
-                    )
-                    y_f_mid = (y_f_max + y_f_min) // 2
-                    fmax = float(real_info.max)
-                    fmax_s = k.ones((), dtype=real_info.dtype, like=col_rhs_mag) * fmax
-                    c_unit = k.ldexp(k.component_abs(stop_gradient(columns)), -c_exp)
-                    cw2_base = c_exp + (2 * c_col_exp)[None, :] + inv_p_exp[:, None]
-                    y_f_mag = k.where(sy_flushed, k.component_abs(stop_gradient(y)), 0)
-                    rhs_mean = k.ldexp(col_rhs_mag, inv_p_exp[:, None])
-                    headroom = min(int(ceil(log2(max(m, 1)))) + 4, real_info.maxexp // 4)
-                    lift_limit = real_info.maxexp - 2 * headroom
-                    sy_ok = k.ones((), dtype=np.bool_, like=col_rhs_mag)
-                    for y_ref in (y_f_max, y_f_mid, y_f_min):
-                        band_f = sy_flushed & (y_f_exp <= y_ref[:, None])
-                        y_ref_hi = k.where(y_ref < real_info.maxexp, y_ref + 1, real_info.maxexp)
-                        cw2_exp_pass = cw2_base + y_ref_hi[None, :]
-                        can_lift = cw2_exp_pass <= lift_limit
-                        cw2_hi = k.where(~can_lift, k.ldexp(c_unit, cw2_exp_pass), 0)
-                        cw2_hi = k.where(
-                            k.isfinite(cw2_hi), k.where(cw2_hi < tiny, 0, cw2_hi), fmax_s
-                        )
-                        cw2_lo = k.where(can_lift, k.ldexp(c_unit, cw2_exp_pass + headroom), 0)
-                        cw2_lo = k.where(
-                            k.isfinite(cw2_lo), k.where(cw2_lo < tiny, 0, cw2_lo), fmax_s
-                        )
-                        y_f_scaled = k.where(band_f, k.ldexp(y_f_mag, -y_ref_hi[:, None]), 0)
-                        y_f_scaled = k.where(
-                            k.isfinite(y_f_scaled),
-                            k.where(y_f_scaled < tiny, 0, y_f_scaled),
-                            fmax_s,
-                        )
-                        sy_mean_contrib = (cw2_hi @ y_f_scaled) + k.ldexp(
-                            cw2_lo @ y_f_scaled, -headroom
-                        )
-                        sy_lost = (sy_mean_contrib >= tiny) & (
-                            (col_rhs_mag < tiny)
-                            | (sy_mean_contrib >= float(real_info.eps) * rhs_mean)
-                        )
-                        sy_ok = sy_ok & k.all(~sy_lost)
-                status = k.maximum(status, k.where(sy_ok, 0, int(Status.UNRESOLVED)))
-        factor, rhs = guard_band_weights(factor, new_rhs, ones_w, keep)
-        return factor, rhs, status
+            sy_factors = (_rows(k.conj(safe_h), y), s_left, s_right, y)
+            return new_rhs, _info_underflow_status(status, sy, sy_factors, prec_exp, coord_rhs)
+        columns = gate.sanitize(_adjoint(design))
+        linear_cols, status = _matrix_linear_and_check(
+            columns, s, v, indices, factor_diag, rhs, status, channel_shift=shift
+        )
+        linear = k.scatter_add(storage.hold("linear", linear_cols), indices, n=n)
+        new_rhs = rhs + linear
+        # Also catch if s_right * y flushed before reaching v on mixed-scale C.
+        if m and prod(y.shape):
+            reached = _ReachedEntries.gather(factor_diag, new_rhs, indices)
+            kept = _scaled_targets_ok(columns, root_exp, y, sy, reached)
+            status = Gate.start(status).require(kept).status
+        return new_rhs, status
 
 
-def _half_exponent_cap(like: Any) -> int:
-    """The largest binary exponent whose square stays normal, with a small margin."""
-    info = np.finfo(canonical_dtype(k.real(like)))
-    return min(-info.minexp, info.maxexp - 1) // 2 - 2
+def _check_band(gate: Gate, gram: Any, unit_gram: Any, indices: Any, width: int) -> Gate:
+    """Require a finite Gram matrix whose couplings between coordinates stay in the band.
+
+    Scaling can flush an entry of `gram`, so its band is read from `unit_gram`.
+    """
+    outside = k.abs(indices[:, None] - indices[None, :]) > width
+    gate = gate.require_finite(gram)
+    fits = k.all(~outside | (unit_gram == 0) | ~k.isfinite(unit_gram))
+    return gate.require(fits, failure=Status.VIOLATED)
+
+
+def _unit_whitened_design(hat_c: Any, root_exp: Any, design: Any, y: Any) -> tuple[Any, Any]:
+    """Write the whitened design as `A diag(2^col_exp)`, and return A and `col_exp`.
+
+    Scaling each column on its own catches band fill at arbitrarily small scales
+    without erasing mixed-scale columns. No derivative passes through it.
+    """
+    design = stop_gradient(design)
+    if design.ndim == 1:
+        h_exp = k.where(_exact_nonzero(design), _floor_exp(design), 0)
+        return hat_c * k.ldexp(design, -h_exp)[None, :], root_exp + h_exp
+    m, columns = design.shape
+    nonzero = _exact_nonzero(design)
+    if m:
+        absent = np.iinfo(np.int32).min // 4
+        exponents = root_exp[:, None] + _floor_exp(design)
+        col_exp = k.max(k.where(nonzero, exponents, absent), axis=0)
+        col_exp = k.where(~k.all(~nonzero, axis=0), col_exp, 0)
+    else:
+        col_exp = k.zeros((columns,), dtype=np.int32, like=y)
+    scaled = k.ldexp(design, root_exp[:, None] - col_exp[None, :])
+    return hat_c @ k.where(nonzero, scaled, 0), col_exp
+
+
+def _channel_shift(y: Any, root_exp: Any) -> Any:
+    """A power of two per channel to move across `hat_cᴴ hat_c`, or zero.
+
+    It is used only when `s * y` would overflow or underflow, so independent channels
+    never mask each other.
+    """
+    if not prod(y.shape):
+        return k.zeros(y.shape[1:], dtype=np.int32, like=y)
+    info = np.finfo(canonical_dtype(k.real(y)))
+    highest, lowest = info.maxexp - 3, info.minexp + 3
+    top, bottom = k.max(root_exp), -k.max(-root_exp)
+    room_up, room_down = highest - top, bottom - lowest
+    down = k.where(top > 0, k.where(top < room_up, top, room_up), 0)
+    up = k.where(bottom < 0, k.where(-bottom < room_down, bottom, -room_down), 0)
+    present = _exact_nonzero(y)
+    exponent = _rows(root_exp, y) + _floor_exp(y)
+    over = ~k.all(~(present & (exponent > highest)), axis=0)
+    under = ~k.all(~(present & (exponent < lowest)), axis=0)
+    return k.where(over, down, k.where(under, up, 0))
 
 
 def plan_update(

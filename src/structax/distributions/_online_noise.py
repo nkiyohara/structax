@@ -15,7 +15,6 @@ from ..kernels.safe_math import Gate
 from ..operators import Diagonal, Identity, Operator, dense, diag
 from ..operators.positive_scalars import PositiveScalar
 from ..properties import positive_definite
-from ..result import Status
 from ._common import _adjoint
 from .geometry import _checked_entries
 
@@ -123,6 +122,11 @@ def _is_wholly_subnormal(x: Any) -> Any:
     return _exact_nonzero(x) & (k.component_abs(x) < float(np.finfo(canonical_dtype(x)).tiny))
 
 
+def _normal(x: Any) -> Any:
+    """Entries whose exponent `_floor_exp` gives exactly: neither zero nor subnormal."""
+    return _exact_nonzero(x) & ~_is_subnormal(x)
+
+
 def _scaled(x: Any, exponent: Any) -> Any:
     """`ldexp(x, exponent)` that also reads subnormal entries where the processor flushes them.
 
@@ -168,29 +172,56 @@ def _peak_exponent(x: Any, *, axis: int | None = None) -> Any:
     return exponent
 
 
+def _half_exponent_cap(like: Any) -> int:
+    """The largest binary exponent whose square stays normal, with a small margin."""
+    info = np.finfo(canonical_dtype(k.real(like)))
+    return min(-info.minexp, info.maxexp - 1) // 2 - 2
+
+
+def _clamp(exponent: Any, cap: int) -> Any:
+    """Restrict exponents to `[-cap, cap]`."""
+    return k.where(exponent > cap, cap, k.where(exponent < -cap, -cap, exponent))
+
+
+def _root_exponents(root: Any, cap: int, *, axis: int) -> Any:
+    """Clamped exponents of the peaks of a square root along `axis`, zero for zero peaks."""
+    m = root.shape[0]
+    real = k.component_abs(stop_gradient(root))
+    peak = k.max(real, axis=axis) if m else k.zeros((m,), dtype=real.dtype, like=root)
+    _, exponent = k.frexp(k.where(k.isfinite(peak) & (peak > 0), peak, 1))
+    return _clamp(k.where(peak > 0, exponent - 1, 0), cap)
+
+
+def _promoted(*factors: Any) -> tuple[Any, ...]:
+    """Bring factors of different precisions to their common dtype."""
+    dtypes = [canonical_dtype(factor) for factor in factors]
+    if all(dtype == dtypes[0] for dtype in dtypes):
+        return factors
+    common = np.result_type(*dtypes)
+    return tuple(
+        factor if dtype == common else k.astype(factor, dtype=common)
+        for factor, dtype in zip(factors, dtypes, strict=True)
+    )
+
+
+def _exchange(swap: Any, low: Any, high: Any) -> tuple[Any, Any]:
+    """One comparator of a sorting network: trade the operands where `swap` holds."""
+    return k.where(swap, high, low), k.where(swap, low, high)
+
+
 def _scalar_pair3(a: Any, b: Any, c: Any, denom: Any = None) -> tuple[Any, Any]:
     """Order three factors into ``(p_ab, third)`` whose product equals ``a * b * c / denom``."""
-    da, db, dc = canonical_dtype(a), canonical_dtype(b), canonical_dtype(c)
-    if not (da == db == dc):
-        dtype = np.result_type(da, db, dc)
-        if da != dtype:
-            a = k.astype(a, dtype=dtype)
-        if db != dtype:
-            b = k.astype(b, dtype=dtype)
-        if dc != dtype:
-            c = k.astype(c, dtype=dtype)
-    ma = k.component_abs(stop_gradient(a))
-    mb = k.component_abs(stop_gradient(b))
-    mc = k.component_abs(stop_gradient(c))
-    s1 = ma > mb
-    lo, hi = k.where(s1, b, a), k.where(s1, a, b)
-    mlo, mhi = k.where(s1, mb, ma), k.where(s1, ma, mb)
-    s2 = mhi > mc
-    mid, v3 = k.where(s2, c, hi), k.where(s2, hi, c)
-    mmid, m3 = k.where(s2, mc, mhi), k.where(s2, mhi, mc)
-    s3 = mlo > mmid
-    v1, v2 = k.where(s3, mid, lo), k.where(s3, lo, mid)
-    m1 = k.where(s3, mmid, mlo)
+    a, b, c = _promoted(a, b, c)
+    ma, mb, mc = (k.component_abs(stop_gradient(x)) for x in (a, b, c))
+    swap = ma > mb
+    lo, hi = _exchange(swap, a, b)
+    mlo, mhi = _exchange(swap, ma, mb)
+    swap = mhi > mc
+    mid, v3 = _exchange(swap, hi, c)
+    mmid, m3 = _exchange(swap, mhi, mc)
+    swap = mlo > mmid
+    v1, v2 = _exchange(swap, lo, mid)
+    m1 = k.where(swap, mmid, mlo)
     if denom is not None:
         v3 = v3 / denom
     all_small = m3 < 1
@@ -211,41 +242,22 @@ def _mul3_div(a: Any, b: Any, c: Any, denom: Any = None, *, prefer_ab: bool = Fa
 
 def _mul4(a: Any, b: Any, c: Any, d: Any, denom: Any = None) -> Any:
     """Multiply four arrays in magnitude-safe order without scaling cotangents."""
-    da, db, dc, dd = (
-        canonical_dtype(a),
-        canonical_dtype(b),
-        canonical_dtype(c),
-        canonical_dtype(d),
-    )
-    if not (da == db == dc == dd):
-        dtype = np.result_type(da, db, dc, dd)
-        if da != dtype:
-            a = k.astype(a, dtype=dtype)
-        if db != dtype:
-            b = k.astype(b, dtype=dtype)
-        if dc != dtype:
-            c = k.astype(c, dtype=dtype)
-        if dd != dtype:
-            d = k.astype(d, dtype=dtype)
-    ma = k.component_abs(stop_gradient(a))
-    mb = k.component_abs(stop_gradient(b))
-    mc = k.component_abs(stop_gradient(c))
-    md = k.component_abs(stop_gradient(d))
+    a, b, c, d = _promoted(a, b, c, d)
+    ma, mb, mc, md = (k.component_abs(stop_gradient(x)) for x in (a, b, c, d))
     # 4-element sorting network -> v1 <= v2 <= v3 <= v4.
-    s = ma > mb
-    a1, b1 = k.where(s, b, a), k.where(s, a, b)
-    ma1, mb1 = k.where(s, mb, ma), k.where(s, ma, mb)
-    s = mc > md
-    c1, d1 = k.where(s, d, c), k.where(s, c, d)
-    mc1, md1 = k.where(s, md, mc), k.where(s, mc, md)
-    s = ma1 > mc1
-    v1, c2 = k.where(s, c1, a1), k.where(s, a1, c1)
-    m1, mc2 = k.where(s, mc1, ma1), k.where(s, ma1, mc1)
-    s = mb1 > md1
-    b2, v4 = k.where(s, d1, b1), k.where(s, b1, d1)
-    mb2, m4 = k.where(s, md1, mb1), k.where(s, mb1, md1)
-    s = mb2 > mc2
-    v2, v3 = k.where(s, c2, b2), k.where(s, b2, c2)
+    swap = ma > mb
+    a1, b1 = _exchange(swap, a, b)
+    ma1, mb1 = _exchange(swap, ma, mb)
+    swap = mc > md
+    c1, d1 = _exchange(swap, c, d)
+    mc1, md1 = _exchange(swap, mc, md)
+    swap = ma1 > mc1
+    v1, c2 = _exchange(swap, a1, c1)
+    m1, mc2 = _exchange(swap, ma1, mc1)
+    swap = mb1 > md1
+    b2, v4 = _exchange(swap, b1, d1)
+    mb2, m4 = _exchange(swap, mb1, md1)
+    v2, v3 = _exchange(mb2 > mc2, b2, c2)
     if denom is not None:
         v4 = v4 / denom
     all_small = m4 < 1
@@ -262,6 +274,16 @@ def _balanced_shift_pair(exponent: Any, left_exp: Any, right_exp: Any) -> tuple[
     target = (exponent + right_exp - left_exp) // 2
     s_left = k.where(target < exponent, exponent, k.where(target > 0, 0, target))
     return s_left, exponent - s_left
+
+
+def _reaches_rhs(exponent: Any, rhs_mag: Any, rhs_exp: Any, info: Any) -> Any:
+    """Whether a term of this exponent changes digits of its information entry."""
+    return (rhs_mag < float(info.tiny)) | (exponent >= rhs_exp - info.nmant)
+
+
+def _reaches_mean(exponent: Any, prec_exp: Any, info: Any) -> Any:
+    """Whether a term of this exponent is still a normal number once the precision divides it."""
+    return (exponent - prec_exp) >= info.minexp
 
 
 def _info_underflow_status(
@@ -286,13 +308,244 @@ def _info_underflow_status(
     true_exp = true_exp + extra_exp
     term_mag = k.component_abs(stop_gradient(term))
     info = np.finfo(canonical_dtype(term_mag))
-    tiny = float(info.tiny)
     rhs_mag = k.component_abs(stop_gradient(coord_rhs))
-    rhs_exp = _floor_exp(coord_rhs)
-    matters = (rhs_mag < tiny) | (true_exp >= rhs_exp - info.nmant)
-    mean_representable = (true_exp - prec_exp) >= info.minexp
-    lost = nonzero & (input_sub | (term_mag < tiny)) & mean_representable & matters
-    return k.maximum(status, k.where(k.all(~lost), 0, int(Status.UNRESOLVED)))
+    matters = _reaches_rhs(true_exp, rhs_mag, _floor_exp(coord_rhs), info)
+    lost = nonzero & (input_sub | (term_mag < float(info.tiny)))
+    lost = lost & _reaches_mean(true_exp, prec_exp, info) & matters
+    return Gate.start(status).require(k.all(~lost)).status
+
+
+def _clipped(magnitude: Any, largest: Any, info: Any) -> Any:
+    """Cap infinite magnitudes and drop subnormal ones, which products could not keep."""
+    kept = k.where(magnitude < float(info.tiny), 0, magnitude)
+    return k.where(k.isfinite(magnitude), kept, largest)
+
+
+def _exponent_bands(present: Any, exponent: Any, info: Any) -> list[tuple[Any, Any]]:
+    """Cover the entries of each row by three bands that share one power of two.
+
+    A band holds the entries up to the largest, middle or smallest exponent of the row.
+    Dividing it by two to the returned exponent brings its largest entry below one.
+    """
+    occupied = ~k.all(~present, axis=1)
+    absent = np.iinfo(np.int32).min // 4
+    high = k.where(occupied, k.max(k.where(present, exponent, absent), axis=1), 0)
+    low = k.where(occupied, -k.max(k.where(present, -exponent, absent), axis=1), 0)
+    return [
+        (
+            present & (exponent <= reference[:, None]),
+            k.where(reference < info.maxexp, reference + 1, info.maxexp),
+        )
+        for reference in (high, (high + low) // 2, low)
+    ]
+
+
+@dataclass(frozen=True)
+class _LiftedMagnitudes:
+    """Magnitudes held as `high + 2^-headroom * low`, where `low` is used if it fits.
+
+    The lift keeps small products normal. The headroom keeps sums of them finite.
+    """
+
+    high: Any
+    low: Any
+    headroom: int
+
+    @classmethod
+    def build(
+        cls, unit: Any, exponent: Any, terms: int, largest: Any, info: Any
+    ) -> _LiftedMagnitudes:
+        """Hold `2^exponent * unit` for sums of this many terms."""
+        headroom = min(int(ceil(log2(max(terms, 1)))) + 4, info.maxexp // 4)
+        fits = exponent <= info.maxexp - 2 * headroom
+        high = k.where(~fits, k.ldexp(unit, exponent), 0)
+        low = k.where(fits, k.ldexp(unit, exponent + headroom), 0)
+        return cls(_clipped(high, largest, info), _clipped(low, largest, info), headroom)
+
+    def matmul(self, right: Any, keep: Any = None) -> Any:
+        """Multiply by `right`, using only the entries in `keep` if it is given."""
+        high = self.high if keep is None else k.where(keep, self.high, 0)
+        low = self.low if keep is None else k.where(keep, self.low, 0)
+        return (high @ right) + k.ldexp(low @ right, -self.headroom)
+
+
+@dataclass(frozen=True)
+class _ReachedEntries:
+    """The updated information entries that design columns add to, and their precisions."""
+
+    precision_exp: Any
+    magnitude: Any
+    exponent: Any
+
+    @classmethod
+    def gather(cls, factor_diag: Any, rhs: Any, indices: Any) -> _ReachedEntries:
+        """Read the entries at `indices` beside the diagonal of a precision factor."""
+        entries = k.gather(rhs, indices)
+        return cls(
+            2 * _floor_exp(k.gather(factor_diag, indices)),
+            k.component_abs(stop_gradient(entries)),
+            _floor_exp(entries),
+        )
+
+    @property
+    def lift(self) -> Any:
+        """Powers of two that bring the change of a mean with small precision into range."""
+        return k.maximum(0, -self.precision_exp)
+
+
+@dataclass(frozen=True)
+class _LinearTerms:
+    """The product `columns @ diag(2^weight_exp * weight) @ y` and the factors that formed it.
+
+    Each weight and its power of two are split over `left` and `right`. Every channel of
+    the product still has to be scaled by `2^channel_shift`.
+    """
+
+    columns: Any
+    weight: Any
+    y: Any
+    weight_exp: Any
+    channel_shift: Any
+    left: Any
+    right: Any
+
+    @classmethod
+    def split(
+        cls, columns: Any, weight: Any, y: Any, weight_exp: Any, channel_shift: Any
+    ) -> _LinearTerms:
+        """Attach each weight to the side that moves the intermediate closer to one."""
+        # Per row i, split any power-of-two weight exponent across columns and y first.
+        if weight_exp is not None:
+            c_row_exp = _peak_exponent(columns, axis=0) - 1
+            y_row_exp = _peak_exponent(y, axis=1) - 1 if y.ndim == 2 else _floor_exp(y)
+            s_c, s_y = _balanced_shift_pair(weight_exp, c_row_exp, y_row_exp)
+            cols_eff = k.ldexp(columns, s_c[None, :])
+            y_eff = k.ldexp(y, _rows(s_y, y))
+        else:
+            cols_eff, y_eff = columns, y
+        c_row = k.max(k.component_abs(stop_gradient(cols_eff)), axis=0)
+        y_row = k.component_abs(stop_gradient(y_eff))
+        if y.ndim == 2:
+            y_row = k.max(y_row, axis=1)
+        on_y = k.where(k.abs(stop_gradient(weight)) < 1, y_row > c_row, y_row < c_row)
+        left = cols_eff * k.where(on_y, 1, weight)[None, :]
+        right = _rows(k.where(on_y, weight, 1), y_eff) * y_eff
+        return cls(columns, weight, y, weight_exp, channel_shift, left, right)
+
+    def product(self) -> Any:
+        raw = self.left @ self.right
+        if self.channel_shift is None:
+            return raw
+        return k.ldexp(raw, self.channel_shift if raw.ndim == 1 else self.channel_shift[None, :])
+
+    def total_weight_exp(self) -> Any:
+        exponent = _floor_exp(self.weight)
+        return exponent if self.weight_exp is None else exponent + self.weight_exp
+
+
+def _vector_terms_ok(terms: _LinearTerms, reached: _ReachedEntries, info: Any) -> Any:
+    """Whether one channel keeps every product `columns[j, i] * weight[i] * y[i]` that matters."""
+    columns, weight, y, shift = terms.columns, terms.weight, terms.y, terms.channel_shift
+    precision_exp, rhs_mag = reached.precision_exp[:, None], reached.magnitude[:, None]
+    rhs_exp, tiny = reached.exponent[:, None], float(info.tiny)
+    active = _exact_nonzero(columns) & _exact_nonzero(weight)[None, :]
+    active = active & _exact_nonzero(y)[None, :]
+    subnormal = _is_subnormal(columns) | _is_subnormal(weight)[None, :]
+    subnormal = subnormal | _is_subnormal(y)[None, :]
+    exponent = _floor_exp(columns) + terms.total_weight_exp()[None, :] + _floor_exp(y)[None, :]
+    exponent = exponent + (0 if shift is None else shift)
+    left_abs = k.component_abs(stop_gradient(terms.left))
+    magnitude = left_abs * k.component_abs(stop_gradient(terms.right))[None, :]
+    if shift is not None:
+        magnitude = k.ldexp(magnitude, shift)
+    # Compare a subnormal input with the prior deviation too, since its digits are lost.
+    prior_exp = -precision_exp // 2
+    scale_exp = k.maximum(rhs_exp - precision_exp, prior_exp)
+    scale_exp = k.where(rhs_mag < tiny, prior_exp, scale_exp)
+    inexact = subnormal & ((exponent - precision_exp) >= scale_exp - info.nmant)
+    flushed = (magnitude < tiny) & _reaches_rhs(exponent, rhs_mag, rhs_exp, info)
+    lost = active & _reaches_mean(exponent, precision_exp, info) & (inexact | flushed)
+    return k.all(~lost)
+
+
+def _matrix_terms_ok(terms: _LinearTerms, reached: _ReachedEntries, info: Any) -> Any:
+    """Whether several channels keep every product that matters, without a third dimension.
+
+    Sums of magnitudes stand in for the separate products. They are formed in units of the
+    mean, once per exponent band of `y`, so that they hold what the product itself lost.
+    """
+    columns, weight, y, shift = terms.columns, terms.weight, terms.y, terms.channel_shift
+    m = weight.shape[0]
+    tiny, fmax, eps = float(info.tiny), float(info.max), float(info.eps)
+    real = info.dtype
+    shifts = 0 if shift is None else shift[None, :]
+    sub_c, sub_w, sub_y = _is_subnormal(columns), _is_subnormal(weight), _is_subnormal(y)
+    c_exp, y_nz = _floor_exp(columns), _exact_nonzero(y)
+    active = _exact_nonzero(columns) & _exact_nonzero(weight)[None, :]
+    cw_normal = active & ~sub_c & ~sub_w[None, :]
+    cw_subnormal = active & (sub_c | sub_w[None, :])
+    y_normal = y_nz & ~sub_y
+
+    def meet(left: Any, right: Any) -> Any:
+        """Count the rows in which both masks hold."""
+        return k.astype(left, dtype=real) @ k.astype(right, dtype=real)
+
+    has_normal = meet(cw_normal, y_normal) > 0
+    has_subnormal = (meet(cw_subnormal, y_nz) + meet(active, y_nz & sub_y)) > 0
+
+    left_abs = k.component_abs(stop_gradient(terms.left))
+    right_abs = k.component_abs(stop_gradient(terms.right))
+    computed = left_abs @ right_abs
+    if shift is not None:
+        computed = k.ldexp(computed, shift[None, :])
+    left_flushed = cw_normal & (left_abs < tiny)
+    right_flushed = y_normal & ~sub_w[:, None] & (right_abs < tiny)
+
+    largest = k.ones((), dtype=real, like=computed) * fmax
+    lift = reached.lift[:, None]
+    computed_mean = k.ldexp(computed, lift)
+    rhs_mean = k.ldexp(reached.magnitude, lift)
+    prior_sd = k.ldexp(
+        k.ones(reached.precision_exp.shape, dtype=real, like=computed), -reached.precision_exp // 2
+    )
+    prior_sd = k.where(k.isfinite(prior_sd), prior_sd, largest)
+    subnormal_scale = k.maximum(rhs_mean, prior_sd[:, None])
+
+    # A subnormal entry counts as half the smallest normal number, whatever its digits.
+    c_mag = k.where(sub_c, tiny * 0.5, k.component_abs(stop_gradient(columns)))
+    w_mag = k.where(sub_w, tiny * 0.5, k.abs(stop_gradient(weight)))
+    y_mag = k.where(sub_y, tiny * 0.5, k.component_abs(stop_gradient(y)))
+    cw_unit = k.ldexp(c_mag, -c_exp) * k.ldexp(w_mag, -_floor_exp(weight))[None, :]
+    cw_exp = c_exp + terms.total_weight_exp()[None, :] + lift
+
+    ok = k.ones((), dtype=np.bool_, like=computed)
+    for band, top in _exponent_bands(y_nz, _floor_exp(y) + shifts, info):
+        cw = _LiftedMagnitudes.build(cw_unit, cw_exp + top[None, :], m, largest, info)
+        values = k.where(band, k.ldexp(y_mag, shifts - top[:, None]), 0)
+        values = _clipped(values, largest, info)
+        normal_values = k.where(y_normal, values, 0)
+
+        expected = cw.matmul(normal_values, cw_normal)
+        flushed = cw.matmul(normal_values, left_flushed) + cw.matmul(
+            k.where(right_flushed, normal_values, 0), cw_normal
+        )
+        comparable = k.isfinite(expected) & k.isfinite(computed_mean) & (expected < 0.5 * fmax)
+        gap = k.where(comparable, k.maximum(0, expected - computed_mean), 0)
+        gap = k.where(gap > (4 * m + 16) * eps * expected, gap, 0)
+        missing = k.maximum(flushed, gap)
+        vanished = computed < tiny
+        flush_lost = (
+            has_normal
+            & ((vanished & (expected >= tiny)) | (missing >= tiny))
+            & (
+                (reached.magnitude < tiny)
+                | (k.where(vanished, expected, missing) >= eps * rhs_mean)
+            )
+        )
+        inexact = cw.matmul(values, cw_subnormal) + cw.matmul(k.where(sub_y, values, 0))
+        sub_lost = has_subnormal & (inexact >= tiny) & (inexact >= eps * subnormal_scale)
+        ok = ok & k.all(~(flush_lost | sub_lost))
+    return ok
 
 
 def _matrix_linear_and_check(
@@ -308,172 +561,50 @@ def _matrix_linear_and_check(
     weight_exp: Any = None,
 ) -> tuple[Any, Any]:
     """Compute ``(columns * (2^weight_exp * weight)) @ y`` and check entrywise underflow in 2D."""
-    m = weight.shape[0]
-    if not m or not prod(y.shape):
-        linear_cols = (columns * weight[None, :]) @ y
-        return linear_cols, status
-    # Per row i, split any power-of-two weight exponent across columns and y before
-    # attaching weight[i] to whichever side moves the intermediate closer to 1.
-    if weight_exp is not None:
-        c_row_exp = _peak_exponent(columns, axis=0) - 1
-        y_row_exp = _peak_exponent(y, axis=1) - 1 if y.ndim == 2 else _floor_exp(y)
-        s_c, s_y = _balanced_shift_pair(weight_exp, c_row_exp, y_row_exp)
-        cols_eff = k.ldexp(columns, s_c[None, :])
-        y_eff = k.ldexp(y, _rows(s_y, y))
-    else:
-        cols_eff, y_eff = columns, y
-    c_row = k.max(k.component_abs(stop_gradient(cols_eff)), axis=0)
-    y_row = (
-        k.component_abs(stop_gradient(y_eff))
-        if y.ndim == 1
-        else k.max(k.component_abs(stop_gradient(y_eff)), axis=1)
-    )
-    w_row = k.abs(stop_gradient(weight))
-    on_y = k.where(w_row < 1, y_row > c_row, y_row < c_row)
-    left = cols_eff * k.where(on_y, 1, weight)[None, :]
-    right = _rows(k.where(on_y, weight, 1), y_eff) * y_eff
-    raw_linear = left @ right
-    if channel_shift is None:
-        linear_cols = raw_linear
-    elif y.ndim == 1:
-        linear_cols = k.ldexp(raw_linear, channel_shift)
-    else:
-        linear_cols = k.ldexp(raw_linear, channel_shift[None, :])
+    if not weight.shape[0] or not prod(y.shape):
+        return (columns * weight[None, :]) @ y, status
+    terms = _LinearTerms.split(columns, weight, y, weight_exp, channel_shift)
+    linear = terms.product()
+    new_rhs = rhs + k.scatter_add(linear, indices, n=rhs.shape[0])
+    reached = _ReachedEntries.gather(factor_diag, new_rhs, indices)
+    info = np.finfo(canonical_dtype(k.real(y)))
+    terms_ok = _vector_terms_ok if y.ndim == 1 else _matrix_terms_ok
+    return linear, Gate.start(status).require(terms_ok(terms, reached, info)).status
 
-    # Bit-exact, relevance-gated subnormal and entrywise underflow check strictly in 2D.
-    real_dtype = canonical_dtype(k.real(y))
-    info = np.finfo(real_dtype)
+
+def _scaled_targets_ok(
+    columns: Any, scale_exp: Any, y: Any, scaled_y: Any, reached: _ReachedEntries
+) -> Any:
+    """Whether targets that `2^scale_exp` flushed could not have moved a mean.
+
+    The noise root applies that scale twice, before and after its unit-size core.
+    """
+    info = np.finfo(canonical_dtype(k.real(y)))
     tiny = float(info.tiny)
-    fmax = float(info.max)
-    active_ji = _exact_nonzero(columns) & _exact_nonzero(weight)[None, :]
-    y_nz = _exact_nonzero(y)
-    new_rhs = rhs + k.scatter_add(linear_cols, indices, n=rhs.shape[0])
-    col_prec = 2 * _floor_exp(k.gather(factor_diag, indices))
-    col_rhs = k.gather(new_rhs, indices)
-    col_rhs_mag = k.component_abs(stop_gradient(col_rhs))
-    c_exp = _floor_exp(columns)
-    w_exp = _floor_exp(weight) if weight_exp is None else _floor_exp(weight) + weight_exp
-    sub_c = _is_subnormal(columns)
-    sub_w = _is_subnormal(weight)
-    sub_y = _is_subnormal(y)
+    flushed = _exact_nonzero(y) & (k.component_abs(stop_gradient(scaled_y)) < tiny)
+    c_exp, y_exp = _floor_exp(columns), _floor_exp(y)
+    both_exp = c_exp + (2 * scale_exp)[None, :]
     if y.ndim == 1:
-        active = active_ji & y_nz[None, :]
-        entry_sub = sub_c | sub_w[None, :] | sub_y[None, :]
-        shift_exp = 0 if channel_shift is None else channel_shift
-        prod_exp = c_exp + w_exp[None, :] + _floor_exp(y)[None, :] + shift_exp
-        col_rhs_exp = _floor_exp(col_rhs)
-        entry_mag = (
-            k.component_abs(stop_gradient(left)) * k.component_abs(stop_gradient(right))[None, :]
+        exponent = both_exp + y_exp[None, :]
+        rhs_mag, rhs_exp = reached.magnitude[:, None], reached.exponent[:, None]
+        lost = _exact_nonzero(columns) & flushed[None, :]
+        lost = lost & _reaches_mean(exponent, reached.precision_exp[:, None], info)
+        return k.all(~(lost & _reaches_rhs(exponent, rhs_mag, rhs_exp, info)))
+    rhs_mag, lift = reached.magnitude, reached.lift[:, None]
+    largest = k.ones((), dtype=info.dtype, like=rhs_mag) * float(info.max)
+    c_unit = k.ldexp(k.component_abs(stop_gradient(columns)), -c_exp)
+    y_mag = k.where(flushed, k.component_abs(stop_gradient(y)), 0)
+    rhs_mean = k.ldexp(rhs_mag, lift)
+    ok = k.ones((), dtype=np.bool_, like=rhs_mag)
+    for band, top in _exponent_bands(flushed, y_exp, info):
+        factor = _LiftedMagnitudes.build(
+            c_unit, both_exp + lift + top[None, :], y.shape[0], largest, info
         )
-        if channel_shift is not None:
-            entry_mag = k.ldexp(entry_mag, channel_shift)
-        matters = (col_rhs_mag[:, None] < tiny) | (prod_exp >= col_rhs_exp[:, None] - info.nmant)
-        sub_scale_exp = k.where(
-            col_rhs_mag[:, None] < tiny,
-            -col_prec[:, None] // 2,
-            k.maximum(col_rhs_exp[:, None] - col_prec[:, None], -col_prec[:, None] // 2),
-        )
-        sub_matters = (prod_exp - col_prec[:, None]) >= sub_scale_exp - info.nmant
-        mean_rep = (prod_exp - col_prec[:, None]) >= info.minexp
-        lost = active & mean_rep & ((entry_sub & sub_matters) | ((entry_mag < tiny) & matters))
-        ok = k.all(~lost)
-    else:
-        left_abs = k.component_abs(stop_gradient(left))
-        right_abs = k.component_abs(stop_gradient(right))
-        norm_ji = active_ji & ~sub_c & ~sub_w[None, :]
-        y_norm_nz = y_nz & ~sub_y
-        has_norm_contrib = (
-            k.astype(norm_ji, dtype=real_dtype) @ k.astype(y_norm_nz, dtype=real_dtype)
-        ) > 0
-        abs_lin = left_abs @ right_abs
-        if channel_shift is not None:
-            abs_lin = k.ldexp(abs_lin, channel_shift[None, :])
-        sub_cw = active_ji & (sub_c | sub_w[None, :])
-        has_sub = (
-            (k.astype(sub_cw, dtype=real_dtype) @ k.astype(y_nz, dtype=real_dtype))
-            + (k.astype(active_ji, dtype=real_dtype) @ k.astype(y_nz & sub_y, dtype=real_dtype))
-        ) > 0
-        inv_p_exp = k.maximum(0, -col_prec)
-        min_i32 = np.iinfo(np.int32).min // 4
-        y_eff_exp = _floor_exp(y) + (0 if channel_shift is None else channel_shift[None, :])
-        row_has_y = ~k.all(~y_nz, axis=1)
-        y_row_max = k.where(row_has_y, k.max(k.where(y_nz, y_eff_exp, min_i32), axis=1), 0)
-        y_row_min = k.where(row_has_y, -k.max(k.where(y_nz, -y_eff_exp, min_i32), axis=1), 0)
-        y_row_mid = (y_row_max + y_row_min) // 2
-        c_mag = k.where(sub_c, tiny * 0.5, k.component_abs(stop_gradient(columns)))
-        w_mag_eff = k.where(sub_w, tiny * 0.5, w_row)
-        y_mag_eff = k.where(sub_y, tiny * 0.5, k.component_abs(stop_gradient(y)))
-        c_unit = k.ldexp(c_mag, -c_exp)
-        w_unit = k.ldexp(w_mag_eff, -_floor_exp(weight))
-        cw_unit = c_unit * w_unit[None, :]
-        cw_base_exp = c_exp + w_exp[None, :] + inv_p_exp[:, None]
-        left_flushed = norm_ji & (left_abs < tiny)
-        right_flushed = y_norm_nz & ~sub_w[:, None] & (right_abs < tiny)
-        computed_lin_mean = k.ldexp(abs_lin, inv_p_exp[:, None])
-        rhs_mean = k.ldexp(col_rhs_mag, inv_p_exp[:, None])
-        rhs_small = col_rhs_mag < tiny
-        fmax_s = k.ones((), dtype=real_dtype, like=abs_lin) * fmax
-        prior_sd = k.ldexp(k.ones(col_prec.shape, dtype=real_dtype, like=abs_lin), -col_prec // 2)
-        prior_sd = k.where(k.isfinite(prior_sd), prior_sd, fmax_s)
-        sub_scale = k.maximum(rhs_mean, prior_sd[:, None])
-        y_shift_base = 0 if channel_shift is None else channel_shift[None, :]
-
-        headroom = min(int(ceil(log2(max(m, 1)))) + 4, info.maxexp // 4)
-        lift_limit = info.maxexp - 2 * headroom
-        ok = k.ones((), dtype=np.bool_, like=abs_lin)
-        for y_ref in (y_row_max, y_row_mid, y_row_min):
-            band = y_nz & (y_eff_exp <= y_ref[:, None])
-            y_ref_hi = k.where(y_ref < info.maxexp, y_ref + 1, info.maxexp)
-            cw_exp_pass = cw_base_exp + y_ref_hi[None, :]
-            can_lift = cw_exp_pass <= lift_limit
-            cw_hi = k.where(~can_lift, k.ldexp(cw_unit, cw_exp_pass), 0)
-            cw_hi = k.where(k.isfinite(cw_hi), k.where(cw_hi < tiny, 0, cw_hi), fmax_s)
-            cw_lo = k.where(can_lift, k.ldexp(cw_unit, cw_exp_pass + headroom), 0)
-            cw_lo = k.where(k.isfinite(cw_lo), k.where(cw_lo < tiny, 0, cw_lo), fmax_s)
-            y_mag_scaled = k.where(band, k.ldexp(y_mag_eff, y_shift_base - y_ref_hi[:, None]), 0)
-            y_mag_scaled = k.where(
-                k.isfinite(y_mag_scaled), k.where(y_mag_scaled < tiny, 0, y_mag_scaled), fmax_s
-            )
-            y_norm_scaled = k.where(y_norm_nz, y_mag_scaled, 0)
-
-            def _sum_scaled(mask_left: Any, right_mat: Any, _hi: Any = cw_hi, _lo: Any = cw_lo):
-                m_hi = _hi if mask_left is None else k.where(mask_left, _hi, 0)
-                m_lo = _lo if mask_left is None else k.where(mask_left, _lo, 0)
-                return (m_hi @ right_mat) + k.ldexp(m_lo @ right_mat, -headroom)
-
-            mean_contrib = _sum_scaled(norm_ji, y_norm_scaled)
-            sub_contrib = _sum_scaled(sub_cw, y_mag_scaled) + _sum_scaled(
-                None, k.where(sub_y, y_mag_scaled, 0)
-            )
-            flushed_contrib = _sum_scaled(left_flushed, y_norm_scaled) + _sum_scaled(
-                norm_ji, k.where(right_flushed, y_norm_scaled, 0)
-            )
-            gap = k.where(
-                k.isfinite(mean_contrib)
-                & k.isfinite(computed_lin_mean)
-                & (mean_contrib < 0.5 * fmax),
-                k.maximum(0, mean_contrib - computed_lin_mean),
-                0,
-            )
-            gap_tol = (4 * m + 16) * float(info.eps) * mean_contrib
-            gap_lost_contrib = k.where(gap > gap_tol, gap, 0)
-            row_lost = k.maximum(flushed_contrib, gap_lost_contrib)
-            flush_lost = (
-                has_norm_contrib
-                & (((abs_lin < tiny) & (mean_contrib >= tiny)) | (row_lost >= tiny))
-                & (
-                    rhs_small
-                    | (
-                        k.where(abs_lin < tiny, mean_contrib, row_lost)
-                        >= float(info.eps) * rhs_mean
-                    )
-                )
-            )
-            sub_lost = (
-                has_sub & (sub_contrib >= tiny) & (sub_contrib >= float(info.eps) * sub_scale)
-            )
-            ok = ok & k.all(~(flush_lost | sub_lost))
-    return linear_cols, k.maximum(status, k.where(ok, 0, int(Status.UNRESOLVED)))
+        values = _clipped(k.where(band, k.ldexp(y_mag, -top[:, None]), 0), largest, info)
+        moved = factor.matmul(values)
+        relevant = (rhs_mag < tiny) | (moved >= float(info.eps) * rhs_mean)
+        ok = ok & k.all(~((moved >= tiny) & relevant))
+    return ok
 
 
 @dataclass(frozen=True)
@@ -520,7 +651,7 @@ class DiagonalWhitener:
         w_mag = k.abs(stop_gradient(self.weight))
         w_exp = self.effective_exp()
         half = k.where(w_mag > 0, w_exp // 2, 0)
-        half = k.where(half > half_cap, half_cap, k.where(half < -half_cap, -half_cap, half))
+        half = _clamp(half, half_cap)
         rem = -2 * half if self.exponent is None else self.exponent - 2 * half
         return half, k.ldexp(self.weight, rem)
 
@@ -553,16 +684,7 @@ class RootWhitener:
     def potter_rows(self, design: Any, observed: Any) -> tuple[Any, Any, Any, Any]:
         """Equilibrate rows of ``C`` by exact powers of two and whiten ``(design, observed)``."""
         m = self.rows
-        info = np.finfo(canonical_dtype(k.real(observed)))
-        half_cap = min(-info.minexp, info.maxexp - 1) // 2 - 2
-        c_row_peak = (
-            k.max(k.component_abs(stop_gradient(self.root)), axis=1)
-            if m
-            else k.zeros((m,), dtype=k.real(observed).dtype, like=observed)
-        )
-        _, c_row_raw = k.frexp(k.where(k.isfinite(c_row_peak) & (c_row_peak > 0), c_row_peak, 1))
-        shift = k.where(c_row_peak > 0, c_row_raw - 1, 0)
-        shift = k.where(shift > half_cap, half_cap, k.where(shift < -half_cap, -half_cap, shift))
+        shift = _root_exponents(self.root, _half_exponent_cap(observed), axis=1)
         hat_c = k.ldexp(self.root, -shift[:, None])
         weight = k.ldexp(k.ones((m,), like=observed, dtype=k.real(observed).dtype), 2 * shift)
         return hat_c @ design, hat_c @ observed, weight, None
@@ -617,11 +739,8 @@ def prepare_whitener(
             # Jacobi diagonal equilibration preserves mixed-scale diagonals
             # while keeping Cholesky and triangular solves well-scaled.
             diag_mag = k.abs(k.real(k.diagonal(stop_gradient(matrix))))
-            info = np.finfo(canonical_dtype(diag_mag))
-            half_cap = min(-info.minexp, info.maxexp - 1) // 2 - 2
             _, d_exp = k.frexp(k.where(k.isfinite(diag_mag) & (diag_mag > 0), diag_mag, 1))
-            half = (d_exp - 1) // 2
-            half = k.where(half > half_cap, half_cap, k.where(half < -half_cap, -half_cap, half))
+            half = _clamp((d_exp - 1) // 2, _half_exponent_cap(like))
             scaled = _scaled(matrix, -(half[:, None] + half[None, :]))
             root = k.cholesky(scaled)
             c = _adjoint(root) if noise is None else k.solve_triangular(root, eye, lower=True)
