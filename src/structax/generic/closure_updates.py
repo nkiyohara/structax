@@ -14,7 +14,7 @@ from ..calculus.closure_parts import (
     weighted_dense_parts,
 )
 from ..calculus.closure_parts import selected_principal as _selected_principal
-from ..calculus.factorizations import diagonal_values as _diagonal_values
+from ..calculus.factorizations import diagonal_root, diagonal_values
 from ..calculus.second import bordered_core
 from ..calculus.update_parts import (
     LowRankChoice,
@@ -438,11 +438,7 @@ def _laplace_forms(a: Operator) -> tuple[factored_forms.FormRequest, ...]:
 def sqrt_factor_semidefinite_diagonal(a: Diagonal) -> Operator:
     """diag(d) = S Sᴴ with S = diag(√d), for finite d ≥ 0. A zero entry keeps a zero
     column, and a negative or nonfinite entry is reported as `VIOLATED`."""
-    values = _diagonal_values(a)
-    entries = kernels.real(values)
-    valid = kernels.isfinite(entries) & (entries >= 0) & kernels.eq(kernels.imag(values), 0)
-    status = verify_promise(positive_semidefinite, a, kernels.all(valid))
-    factor = diag(guard(kernels.sqrt(kernels.where(valid, entries, 0)), status))
+    factor = diagonal_root(diagonal_values(a), a, semidefinite=True)
     return factor @ factor.H
 
 
