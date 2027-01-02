@@ -1,16 +1,17 @@
 """Normalized observations, local linear solves and checked trajectory results."""
 
-from math import prod
+from math import log, prod
 from typing import Any, NamedTuple, cast
 
+import numpy as np
 from array_api_compat import array_namespace
 
 from .._domain import adjoint, eye_like, pd_status, stop_gradient
 from ..api import batch
 from ..api import results as execute_results
-from ..backends import array_dtype, native_backend_of
+from ..backends import array_dtype, canonical_dtype, native_backend_of
 from ..fields import array_leaves, map_leaves
-from ..operators import dense
+from ..operators import dense, diag
 from ..properties import positive_definite
 from ..queries import logdet, solve
 from ..result import Diagnostics, Result, Status
@@ -110,21 +111,50 @@ def _result(value, status, *, diagnostics=None):
     return Result(value, status, Diagnostics() if diagnostics is None else diagnostics)
 
 
-def _pd(a, rhs, limits, rules, verify_residuals, *, per_step=False):
-    """One checked Cholesky plan for a solve and log determinant, optionally batched."""
+def _normal_reciprocal(a, rhs, verify_residuals):
+    """Scale a x = b so that 1/a is a normal number. Also return the change in log a.
+
+    A compiler may share 1/a between columns. Above 1/tiny that reciprocal is
+    subnormal, and a CPU that flushes it to zero returns zero for every column.
+    Finite numbers end below 4/tiny, so an exact quarter of both sides suffices.
+    """
+    xp = array_namespace(rhs)
+    ldexp = native_backend_of(rhs).kernels["ldexp"]
+    tiny = float(np.finfo(canonical_dtype(rhs.dtype)).tiny)
+    large = xp.real(a) > 1 / tiny
+    scaled = large[..., None]
+    if verify_residuals:
+        # A quarter of a smaller entry may be lost. Its solution underflows at either
+        # scale, and the residual shows that only while the entry itself is nonzero.
+        scaled = scaled & ((rhs == 0) | (xp.abs(rhs) >= 4 * tiny))
+    change = log(4) * xp.astype(large[..., 0], xp.real(rhs).dtype)
+    return ldexp(a, xp.where(large, -2, 0)), ldexp(rhs, xp.where(scaled, -2, 0)), change
+
+
+def _pd(a, rhs, limits, rules, verify_residuals, *, per_step=False, scalar=False):
+    """One checked plan for a solve and log determinant, optionally batched.
+
+    With `scalar`, plan an exactly Hermitian 1×1 matrix as a diagonal. Division and
+    a logarithm replace the factorization and both substitutions. The planner still
+    applies the limits, checks positivity and verifies the residual of every column.
+    """
+    scalar = scalar and a.shape[-1] == 1
+    change = 0
+    if scalar:
+        a, rhs, change = _normal_reciprocal(a[..., 0], rhs, verify_residuals)
 
     def queries(a, rhs):
-        op = dense(a, positive_definite)
+        op = diag(a, positive_definite) if scalar else dense(a, positive_definite)
         return solve(op, rhs), logdet(op)
 
-    query = batch(queries, a, rhs) if a.ndim == 3 else queries(a, rhs)
+    query = batch(queries, a, rhs) if rhs.ndim == 3 else queries(a, rhs)
     pair = execute_results(query, limits=limits, rules=rules, verify_residuals=verify_residuals)
     solved, determinant = cast(tuple[Result, Result], pair)
     xp = array_namespace(a)
     status = xp.maximum(xp.max(solved.status, axis=-1), determinant.status)
     if not per_step:
         status = xp.max(status)
-    return solved.value, determinant.value, status
+    return solved.value, determinant.value + change, status
 
 
 class _Innovation(NamedTuple):
@@ -160,6 +190,7 @@ def _innovation(mean, p, h, r, y, *, limits, rules, verify_residuals, projected=
         rules,
         verify_residuals=verify_residuals,
         per_step=True,
+        scalar=True,
     )
     # Callers validate P₀, Q and R first. An innovation that is not positive here
     # was lost to rounding, so it breaks no promise made about the model.
