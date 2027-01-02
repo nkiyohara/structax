@@ -821,7 +821,7 @@ def checked(answer, state):
         return _connect(answer.value, ok, state)
 
     value = guarded() if xp.is_compiling() else xp.cond(k.all(ok), lambda: answer.value, guarded)
-    return replace(answer, value=value)
+    return replace(answer, value=value, _masked=True)
 
 
 def _law(state, covariance, mean):

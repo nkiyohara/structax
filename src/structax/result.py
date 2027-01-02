@@ -29,7 +29,7 @@ import enum
 import inspect
 import warnings
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, fields, is_dataclass
+from dataclasses import KW_ONLY, InitVar, dataclass, fields, is_dataclass
 from dataclasses import field as dataclass_field
 from types import MemberDescriptorType
 from typing import Any, Generic, Literal, NamedTuple, Protocol, TypeVar
@@ -141,6 +141,18 @@ _remedies = {
 }
 
 
+def _valid_codes(status):
+    """Status codes with each value outside `Status` counted as `VIOLATED`.
+
+    Apply this before a reduction, where an `OK` lane would hide a negative code.
+    """
+    if isinstance(status, int):
+        return int(status) if 0 <= status <= Status.VIOLATED else int(Status.VIOLATED)
+    xp = _runtime.array_namespace(status)
+    valid = (status >= 0) & (status <= int(Status.VIOLATED))
+    return xp.where(valid, status, int(Status.VIOLATED))
+
+
 def _host_array(value):
     # Concrete diagnostics may live on an accelerator or require gradients.
     return np.asarray(value.tolist() if hasattr(value, "tolist") else value)
@@ -222,15 +234,20 @@ def _concrete_reduction(value, reduce):
     return scalar.item()
 
 
+def _worst_code(status):
+    """The worst code of a concrete, nonempty status."""
+    if getattr(status, "shape", ()):
+        return _concrete_reduction(
+            status, lambda s: _runtime.array_namespace(s).max(_valid_codes(s))
+        )
+    return _valid_codes(int(status))
+
+
 def _status_text(status):
     shape = getattr(status, "shape", ())
     if _is_concrete(status) and all(shape):
         if isinstance(status, int) or _dtype(status).kind in "iu":
-            code = int(_concrete_reduction(status, lambda s: s.max()) if shape else status)
-            try:
-                name = Status(code).name
-            except ValueError:
-                name = str(code)
+            name = Status(_worst_code(status)).name
             return f"{tuple(shape)} (worst {name})" if shape else name
     return _summary(status)
 
@@ -342,6 +359,17 @@ DIAGNOSTIC_FIELDS = frozenset(
 )
 
 
+class _CopiedRecord:
+    """The record itself, or None on its class.
+
+    `dataclasses.replace` reads every constructor argument that the caller omits
+    from the source record. This default tells the constructor about that source.
+    """
+
+    def __get__(self, record, owner=None):
+        return record
+
+
 @dataclass(frozen=True, repr=False)
 class Result(PyTreeNode, Generic[T]):
     """The answer to one query.
@@ -356,17 +384,25 @@ class Result(PyTreeNode, Generic[T]):
     output permutation. Use leading axes for the canonical layout. Floating
     and complex arrays with column status are masked at construction, so
     `values` also works with nonleading mapped output axes.
+    ``dataclasses.replace`` masks again when it changes the value, the status or its
+    axes, and reads the new arrays in the canonical layout.
     """
 
     value: T
     status: Array = dataclass_field(metadata=status_metadata(lambda _: len(Status)))
     diagnostics: Diagnostics
-    _masked: bool = static(kw_only=True, default=False, repr=False, compare=False)
-    status_axes: tuple[Literal["batch", "column"], ...] = static(kw_only=True, default=None)
+    _: KW_ONLY
+    # Pass True only if the value already carries the failures of this status.
+    _masked: InitVar[Any] = _CopiedRecord()
+    _premasked: bool = static(default=False, repr=False, compare=False)
+    status_axes: tuple[Literal["batch", "column"], ...] = static(default=None)
 
-    def __post_init__(self):
+    def __post_init__(self, _masked):
         if _prepare is not None:
             _prepare()
+        source = _masked if isinstance(_masked, Result) else None
+        if source is None and _masked is not None:
+            object.__setattr__(self, "_premasked", bool(_masked))
         # Mapped transforms prepend axes and retain the original static roles.
         shape = tuple(getattr(self.status, "shape", ()))
         axes = self.status_axes
@@ -392,9 +428,22 @@ class Result(PyTreeNode, Generic[T]):
             raise ValueError("status_axes must label each status axis as batch or a final column")
 
         # Mask before vmap can move the axes, even for a prebuilt result.
-        # The static _masked flag must agree across eager and traced branches.
+        # The static _premasked flag must agree across eager and traced branches.
         if (
-            not self._masked
+            source is not None
+            and self._premasked
+            and not (
+                self.value is source.value
+                and self.status is source.status
+                and self.status_axes == source.status_axes
+            )
+        ):
+            # The copied flag describes the source, not the replaced fields.
+            object.__setattr__(self, "_premasked", False)
+            object.__setattr__(self, "value", _map_results(self, "mask"))
+            object.__setattr__(self, "_premasked", True)
+        elif (
+            not self._premasked
             and axes[-1:] == ("column",)
             and (dtype := getattr(self.value, "dtype", None)) is not None
             and _runtime.array_namespace(self.value).isdtype(
@@ -402,7 +451,7 @@ class Result(PyTreeNode, Generic[T]):
             )
         ):
             object.__setattr__(self, "value", _nan_leaf(self.value, self, "output"))
-            object.__setattr__(self, "_masked", True)
+            object.__setattr__(self, "_premasked", True)
 
     def _restore_axes(self):
         """Keep the column role when a PyTree transform changes the batch rank."""
@@ -420,7 +469,7 @@ class Result(PyTreeNode, Generic[T]):
     def status_name(self) -> str | None:
         """The enum name of a concrete scalar status, or None for arrays and tracers."""
         if not getattr(self.status, "shape", ()) and _is_concrete(self.status):
-            return Status(int(self.status)).name
+            return Status(_worst_code(self.status)).name
         return None
 
     @property
@@ -454,14 +503,16 @@ class Result(PyTreeNode, Generic[T]):
         if mode == "assert":
             diagnostics = self.diagnostics._concrete()
             _runtime.native_backend_of(self.status).assert_status(
-                self.status, message, lambda code: _failed_status(code, diagnostics, path)
+                _valid_codes(self.status),
+                message,
+                lambda code: _failed_status(code, diagnostics, path),
             )
             return self.value
         if not _is_concrete(self.status):
             if mode == "auto":
                 diagnostics = self.diagnostics._concrete()
                 _runtime.native_backend_of(self.status).check_traced_status(
-                    self.status, lambda code: _failed_status(code, diagnostics, path)
+                    _valid_codes(self.status), lambda code: _failed_status(code, diagnostics, path)
                 )
                 return self.value
             raise RuntimeError(
@@ -471,7 +522,7 @@ class Result(PyTreeNode, Generic[T]):
         shape = getattr(self.status, "shape", ())
         if shape and 0 in shape:
             return self.value
-        code = _concrete_reduction(self.status, lambda s: s.max()) if shape else int(self.status)
+        code = _worst_code(self.status)
         if code:
             if warn:
                 message = _failure_message(
@@ -606,10 +657,7 @@ def worst_status(tree, /):
         code = _status_array(check.status)
         if 0 in code.shape:
             continue
-        # A negative invalid code must not disappear behind a successful lane.
-        xp = _runtime.array_namespace(code)
-        valid = (code >= 0) & (code <= int(Status.VIOLATED))
-        codes.append(xp.max(xp.where(valid, code, int(Status.VIOLATED))))
+        codes.append(_runtime.array_namespace(code).max(_valid_codes(code)))
     like = _runtime.status_reference(codes)
     if like is not None:
         xp = _runtime.array_namespace(like)
@@ -976,7 +1024,7 @@ def result_values(results, errors, tolerances=()):
     return _map_results(results, errors, tolerances)
 
 
-def _nan_leaf(value, result, path):
+def _nan_leaf(value, result, path, *, check_exact=True):
     status = result.status
     is_array = hasattr(value, "dtype")
     if not is_array and not isinstance(value, (float, int, complex)):
@@ -984,13 +1032,16 @@ def _nan_leaf(value, result, path):
     xp = _runtime.array_namespace(value) if is_array else np_api
     dtype = value.dtype if is_array else _dtype(value)
     if xp.isdtype(dtype, ("bool", "integral")):
-        result._unwrap(
-            "assert" if _runtime.native_backend_of(status).is_compiling() else "auto", path
-        )
+        if check_exact:
+            result._unwrap(
+                "assert" if _runtime.native_backend_of(status).is_compiling() else "auto", path
+            )
         return value
-    if result._masked or not xp.isdtype(dtype, ("real floating", "complex floating")):
+    if result._premasked or not xp.isdtype(dtype, ("real floating", "complex floating")):
         return value
-    arrays = [v for v in (value, status) if hasattr(v, "shape")]
+    # The mask joins the value's backend, so a host status needs no common namespace.
+    host = is_array and isinstance(status, (np.ndarray, np.generic))
+    arrays = [v for v in ((value,) if host else (value, status)) if hasattr(v, "shape")]
     xp = _runtime.array_namespace(*arrays) if arrays else np
     like = arrays[0] if arrays else None
     ok = _runtime.native_backend_of(like).asarray(status == 0, like=like)
@@ -1011,6 +1062,11 @@ def _unchecked_values(tree):
 
 
 def _map_results(tree, errors, tolerances=()):
+    """Project results to their values under a policy of `values`.
+
+    The internal policy "mask" keeps nested results and failed exact leaves, so the
+    projected value can be stored in a result that `values` will still check.
+    """
     cutoffs = iter(tolerances)
     if _runtime.tree is None and _prepare is not None:
         _prepare()
@@ -1026,6 +1082,13 @@ def _map_results(tree, errors, tolerances=()):
 
     def transform(node, masks, path):
         if isinstance(node, Result):
+            if errors == "mask" and masks:
+                value = visit(node.value, masks, path)
+                if value is node.value:
+                    return node
+                result = copy_structure(node)
+                object.__setattr__(result, "value", value)
+                return result
             if errors == "warn":
                 tolerance = next(cutoffs, None)
                 if _is_concrete(node.status):
@@ -1035,8 +1098,9 @@ def _map_results(tree, errors, tolerances=()):
                     "assert" if _runtime.native_backend_of(node.status).is_compiling() else "auto"
                 )
                 return visit(node._unwrap(mode, path, next(cutoffs, None)), path=path)
-            if errors in ("nan", "warn") and not (
-                isinstance(node.status, (int, np.integer)) and node.status == 0
+            if errors == "mask" or (
+                errors in ("nan", "warn")
+                and not (isinstance(node.status, (int, np.integer)) and node.status == 0)
             ):
                 masks = (*masks, node)
             return visit(node.value, masks, path)
@@ -1079,7 +1143,7 @@ def _map_results(tree, errors, tolerances=()):
                     return tree_api.tree_unflatten(definition, projected)
                 return node
         for result in reversed(masks):
-            node = _nan_leaf(node, result, path)
+            node = _nan_leaf(node, result, path, check_exact=errors != "mask")
         return node
 
     return visit(tree)

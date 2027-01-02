@@ -126,7 +126,7 @@ def _transform(model, x, event_axis, inverse, *, df_status=None):
         value, mean, answer, status=status, batch=batch, event_shape=(columns.shape[0],)
     )
     value = kernels.moveaxis(answer.value, source=0, destination=axis)
-    return replace(answer, value=value)
+    return replace(answer, value=value, _masked=True)
 
 
 def _checked_entries(values, *, semidefinite=False):
@@ -623,4 +623,5 @@ def renyi_divergence(model: Gaussian, other: Gaussian, alpha: float) -> Any:
     )
     inputs = (model.operator, model._parameter, other.operator, other._parameter)
     sources = tuple(a for a in array_leaves(inputs) if array_dtype(a).kind in "fc")
-    return replace(result, value=guard_derivatives(result.value, result.status == 0, sources))
+    value = guard_derivatives(result.value, result.status == 0, sources)
+    return replace(result, value=value, _masked=True)

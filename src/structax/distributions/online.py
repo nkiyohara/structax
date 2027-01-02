@@ -390,7 +390,8 @@ class OnlineGaussian(PyTreeNode):
         answer = _result(value, status=self.status)
         if self._kind == "window":
             return window.checked(answer, self)
-        return replace(answer, value=_connect(answer.value, answer.status == 0, self))
+        value = _connect(answer.value, answer.status == 0, self)
+        return replace(answer, value=value, _masked=True)
 
     @domain_function
     def variance(self) -> Result[Any]:
@@ -463,7 +464,8 @@ class OnlineGaussian(PyTreeNode):
             answer.status,
         )
         value = k.where(status == 0, answer.value, float("nan"))
-        return replace(answer, value=_connect(value, status == 0, self, x), status=status)
+        value = _connect(value, status == 0, self, x)
+        return replace(answer, value=value, status=status, _masked=True)
 
     def _probes_resolved(self, law):
         """Look for a direction that S holds but the rounded Σ = S Sᴴ has lost.
