@@ -5672,9 +5672,9 @@
 
 
 <h1 id="rules-and-theorems">Rules and theorems<a class="headerlink" href="#rules-and-theorems" title="Permanent link">&para;</a></h1>
-<p>Structax has 1072 default rules. The 7 automatic
+<p>Structax has 1073 default rules. The 7 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 1057 cite one of the
+Lean 4 theorems. Of these, 1058 cite one of the
 868 theorems in the Structax library under <code>lean/</code>, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no <code>sorry</code> and
@@ -5702,7 +5702,7 @@ no new axioms. See
 </tr>
 <tr>
 <td><code>rewrite</code></td>
-<td>31</td>
+<td>32</td>
 <td>Offers an equal expression to choose from</td>
 </tr>
 <tr>
@@ -12887,6 +12887,12 @@ no new axioms. See
 <td>reduction</td>
 <td>For multiplier F, add diag(Fᴴ S⁻¹ F) to the inverse pivot diagonal.</td>
 <td><code>Structax.BlockCongruence.inverse_diagonal</code></td>
+</tr>
+<tr>
+<td><code>distribute_weighted_inverse</code></td>
+<td>rewrite</td>
+<td>(w A)⁻¹ = w⁻¹ A⁻¹, also as a factor or a term, where A⁻¹ can cancel or combine.</td>
+<td><code>Structax.Closure.solve_weighted</code></td>
 </tr>
 <tr>
 <td><code>eliminate_block</code></td>

@@ -8227,7 +8227,10 @@ every array of the block must be one of the slices it was given, unchanged.</p>
 
         <p>The inverse, as a map. Nothing is computed until a query asks.</p>
 <p><code>inv</code> distributes over products, Kronecker products and block-diagonal
-matrices, and returns the adjoint of a unitary operator.</p>
+matrices, and returns the adjoint of a unitary operator. It moves a weight out of
+the inverse only when its reciprocal is exact, as in <code>inv(2 * A) = 0.5 * inv(A)</code>.
+<code>inv(3 * A)</code> keeps the 3, so <code>certify</code> checks an answer against that problem and
+not against a rounded 1/3.</p>
 
 
 <p><span class="doc-section-title">Raises:</span></p>
