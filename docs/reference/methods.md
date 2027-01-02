@@ -172,9 +172,17 @@ Guide → [Operators and queries](../guide/operators-and-queries.md) ·
 ## Matrix-function actions
 
 `LanczosFunction` and `ArnoldiFunction` save the basis $Q$ and the small projection, and
-differentiate $Q f(Q^{\mathsf H} A Q) Q^{\mathsf H} b$ with $Q$ held fixed. This is the
-full derivative for a complete basis and the derivative of the projected model
-otherwise; primal convergence alone does not certify derivative convergence.
+differentiate $Q f(Q^{\mathsf H} A Q) Q^{\mathsf H} b$ with $Q$ held fixed. In exact
+arithmetic this is the full derivative for a complete basis. Otherwise it is the
+derivative of the projected model, and primal convergence alone does not certify
+derivative convergence.
+
+In floating point, the derivative of `ArnoldiFunction` can lose accuracy as `num_steps`
+grows, even for a complete basis. Structax checks its conditioning for each right-hand
+side and returns NaN when the check fails, without changing the value or its `Status`.
+The check is an estimate, not an error bound. See
+[derivatives of Krylov actions](../guide/derivatives.md#derivatives-of-krylov-and-taylor-actions)
+for the remedies.
 
 ::: structax.methods.LanczosFunction
     options:

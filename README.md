@@ -10,7 +10,7 @@
 [![PyPI](https://img.shields.io/pypi/v/structax)](https://pypi.org/project/structax/)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-257de0)](https://pypi.org/project/structax/)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-257de0)](https://github.com/nkiyohara/structax/blob/main/LICENSE)
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25662949.svg)](https://doi.org/10.5281/zenodo.25662949)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25662948.svg)](https://doi.org/10.5281/zenodo.25662948)
 
 [Documentation](https://nkiyohara.github.io/structax/) ·
 [Get started](https://nkiyohara.github.io/structax/latest/getting-started/) ·
@@ -78,6 +78,41 @@ shows the chosen rules before anything runs.
   <source media="(prefers-color-scheme: dark)" srcset="https://nkiyohara.github.io/structax/latest/figures/plan-dark.svg">
   <img alt="Solve and log determinant sharing one core factorization" src="https://nkiyohara.github.io/structax/latest/figures/plan-light.svg">
 </picture>
+
+## Direct calls and decorated functions
+
+The example above decorates a function that builds the queries. `stx.compute` also takes
+the queries themselves, one at a time or several together:
+
+```python
+import numpy as np
+import structax as stx
+
+d = np.array([1.0, 2.0, 4.0])
+U = np.ones((3, 1))
+y = np.array([1.0, 2.0, 3.0])
+K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)
+
+x = stx.compute(stx.inv(K) @ y)
+print(x.round(4))
+
+x, logdet = stx.compute((stx.inv(K) @ y, stx.logdet(K)))  # planned together
+print(f"{logdet:.4f}")
+```
+
+```text
+[0.  0.5 0.5]
+3.0910
+```
+
+| Style | Suited to |
+|---|---|
+| `stx.compute(query)`, `stx.compute((q1, q2))` | One-off queries, notebooks, and queries chosen at run time |
+| `@stx.compute` | Functions called repeatedly, such as a loss in a training loop: put `@jax.jit` above it, and inspect its plan with `.explain(...)` |
+
+Both styles use the same planner and work with `jax.jit` and `jax.grad`. Queries share
+factors only within one call, so pass related queries together.
+[Get started](https://nkiyohara.github.io/structax/latest/getting-started/#direct-calls) shows both.
 
 ## What is Structax?
 
@@ -218,7 +253,7 @@ If Structax is useful in your research, please consider citing it:
   author = {Kiyohara, Naoki},
   title  = {Structax},
   url    = {https://github.com/nkiyohara/structax},
-  doi    = {10.5281/zenodo.25662949},
+  doi    = {10.5281/zenodo.25662948},
   year   = {2026},
 }
 ```

@@ -1,8 +1,8 @@
 # Get started
 
-This page computes the terms of a Gaussian log-likelihood for three structured
-covariance matrices, differentiates the result with respect to a parameter, and
-inspects the plan that Structax chose.
+This page answers a few queries directly, then computes the terms of a Gaussian
+log-likelihood for three structured covariance matrices, differentiates the result with
+respect to a parameter, and inspects the plan that Structax chose.
 
 ## Install
 
@@ -24,6 +24,58 @@ pip install "jax[cuda12]" structax
 Optional integrations are extras: `structax[torch]` for PyTorch, and `structax[flax]`,
 `structax[equinox]` and `structax[lineax]` for those JAX libraries. The examples on
 this page enable 64-bit JAX, which float64 and complex128 inputs need.
+
+## Direct calls
+
+Build an operator, write the quantity you want as a query, and pass it to `stx.compute`.
+One query returns one array. A tuple, list or dict of queries is planned together and
+returns its answers in the same container, so you can choose the queries at run time:
+
+```python
+import numpy as np
+
+import structax as stx
+
+rng = np.random.default_rng(0)
+n = 1_000
+y = rng.standard_normal(n)
+K = stx.diag(rng.uniform(1, 2, n), stx.positive_definite) + stx.low_rank(
+    rng.standard_normal((n, 10))
+)
+K_inv = stx.inv(K)
+
+alpha = stx.compute(K_inv @ y)
+alpha, logdet = stx.compute((K_inv @ y, stx.logdet(K)))
+print(alpha.shape, f"{logdet:.4f}")
+
+want_variances = True
+queries = {"alpha": K_inv @ y, "logdet": stx.logdet(K)}
+if want_variances:
+    queries["precision_diag"] = stx.diagonal(K_inv)
+answers = stx.compute(queries)
+print({name: np.shape(answer) for name, answer in answers.items()})
+```
+
+```text
+(1000,) 439.1376
+{'alpha': (1000,), 'logdet': (), 'precision_diag': (1000,)}
+```
+
+Queries share factors only within one call. The first call above factors a 10 × 10
+matrix for the solve, and the second factors it again for the solve and the log
+determinant together. To keep a factorization across calls, use
+[`stx.factor`](guide/planning-and-limits.md#finding-and-reusing-repeated-work).
+
+The same function also works as a decorator, which the rest of this page mostly uses:
+
+- Call `stx.compute(query)` or `stx.compute((q1, q2))` for one-off queries, in a notebook,
+  or when the set of queries depends on a condition.
+- Decorate with `@stx.compute` when a function of arrays is called repeatedly, for example
+  a loss in a training loop. You can compile it with `@jax.jit`, set options such as
+  `limits=` once, and inspect its plan with `.explain(...)` for given arguments.
+
+Both styles choose the same plans, reuse a cached plan for queries of the same structure,
+and work inside `jax.jit` and `jax.grad`.
 
 ## A Gaussian likelihood
 
@@ -247,7 +299,8 @@ holds for `@torch.compile` over `@stx.compute`; see
 
 ## See what it did
 
-A function decorated with `@stx.compute` can show its plan without running it.
+A function decorated with `@stx.compute` can show its plan without running it, and so
+can `stx.plan(queries)` for queries built directly.
 `.explain(...)` prints the rule chosen for each query and marks the work that queries
 share; `.cost(...)` gives the work of each stage, counted from the shapes:
 
