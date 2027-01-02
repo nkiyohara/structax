@@ -382,6 +382,33 @@ def test_lost_coefficients_never_pass(name):
         _accurate_or_nan(np.asarray(actual), target, a.dtype)
 
 
+# Here exp and its slope are still normal numbers, and so is every entry of the
+# forward derivative. Only the higher Taylor coefficients underflow.
+NEARLY_LOST = [(np.float32, 85, 31.0), (np.float64, 706, 1e3)]
+
+
+def _nearly_lost_case(dtype, shift, size):
+    data = _large_corner(2 * np.eye(4, k=-1) - shift * np.eye(4), size)
+    expected = _shifted_reference(*data)
+    assert np.exp(-float(shift)) > np.finfo(dtype).tiny
+    assert abs(expected[0]).min() > np.finfo(dtype).tiny
+    return tuple(x.astype(dtype) for x in data), expected
+
+
+def _check_nearly_lost(derivatives, expected, dtype):
+    for actual, target in zip(derivatives, expected, strict=True):
+        # The squares in a norm would underflow at this size.
+        size = abs(target).max()
+        _accurate_or_nan(actual / size, target / size, dtype)
+
+
+@pytest.mark.parametrize("dtype,shift,size", NEARLY_LOST)
+def test_normal_slopes_do_not_excuse_lost_coefficients(dtype, shift, size):
+    data, expected = _nearly_lost_case(dtype, shift, size)
+    _, *derivatives = _derivatives(*data, 4)
+    _check_nearly_lost(derivatives, expected, dtype)
+
+
 # The product of the direction and the right-hand side leaves the range of the
 # dtype in the first three cases, although the derivative itself does not. Strong
 # decay alone is no reason to fail.
@@ -616,6 +643,20 @@ def test_torch_lost_coefficients_never_pass(name):
         derivatives = _torch_derivatives(torch, action, *map(torch.tensor, arrays))
         for actual, target in zip(derivatives, expected, strict=True):
             _accurate_or_nan(actual, target, arrays[0].dtype)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("dtype,shift,size", NEARLY_LOST)
+def test_torch_normal_slopes_do_not_excuse_lost_coefficients(dtype, shift, size):
+    torch = pytest.importorskip("torch")
+    with stx.use_backend("torch"):
+        data, expected = _nearly_lost_case(dtype, shift, size)
+
+        def action(x, rhs):
+            return stx.compute(_action(x, rhs, 4), limits=LIMITS)
+
+        derivatives = _torch_derivatives(torch, action, *map(torch.tensor, data))
+        _check_nearly_lost(derivatives, expected, dtype)
 
 
 @pytest.mark.torch

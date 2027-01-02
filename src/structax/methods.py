@@ -937,13 +937,14 @@ class ArnoldiFunction(_Iteration):
     rounding and underflow. The derivative is NaN if the change, together with the
     cancellation in the sum, exceeds √ε relative to the derivative itself. An error
     below ε min|f′| ‖E‖ ‖b‖ for a direction E is also accepted, since rounding E alone
-    has that effect. Where f and f′ both underflow, an error up to the smallest normal
-    number divided by ε is accepted as well. A derivative near or below these levels can
-    therefore be finite without relative accuracy. The check estimates the conditioning from one
-    perturbation and is not an error bound. It can reject an accurate derivative. It
-    leaves the value and its `Status` unchanged, so `Status.OK` alone does not promise
-    a finite derivative. If the derivative is NaN, take fewer steps or use double
-    precision, or for the exponential use `exp_action`.
+    has that effect. If f and f′ are both below the smallest normal number at an
+    eigenvalue, an error up to that number divided by ε is accepted as well. A
+    derivative near or below these levels can therefore be finite without relative
+    accuracy. The check estimates the conditioning from one perturbation and is not an
+    error bound. It can reject an accurate derivative. It leaves the value and its
+    `Status` unchanged, so `Status.OK` alone does not promise a finite derivative. If
+    the derivative is NaN, take fewer steps or use double precision, or for the
+    exponential use `exp_action`.
 
     Args:
         num_steps: The largest number of basis vectors per right-hand side.

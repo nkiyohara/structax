@@ -573,9 +573,10 @@ def _checked_frechet(a, held, i, change, rhs, power, *, adjoint=False):
     The response to perturbed interpolation data and the cancellation in the
     sum may not exceed √ε of the output. Rounding the direction alone already
     changes the output by about ε min|f′| ‖E‖ ‖rhs‖, so an error below that level
-    is accepted. Where f and f′ both underflow, so is an error below tiny / ε of
-    the output. Nothing here scales with the largest slope: a remote
-    eigenvalue cannot hide an error in the rest of the spectrum.
+    is accepted. At a node where f and f′ are both below tiny, the smallest normal
+    number, so is an error below tiny / ε of the output. Nothing here scales with
+    the largest slope: a remote eigenvalue cannot hide an error in the rest of
+    the spectrum.
     """
     h, size = held[f"core_{i}"], held[f"size_{i}"]
     nodes, present = held[f"nodes_{i}"], held[f"present_{i}"]
@@ -592,7 +593,7 @@ def _checked_frechet(a, held, i, change, rhs, power, *, adjoint=False):
     small = tiny / eps**0.5
     slopes = kernels.abs(a.function.slope(nodes))
     # A slope alone can also vanish at a stationary point or by cancellation.
-    vanishing = present & (slopes < small) & (kernels.abs(held[f"mapped_{i}"]) < small)
+    vanishing = present & (slopes < tiny) & (kernels.abs(held[f"mapped_{i}"]) < tiny)
     slopes = kernels.where(present & kernels.isfinite(slopes), slopes, float("inf"))
     slope = -kernels.max(-slopes)
     # With inputs of moderate size, this error stays below tiny / ε after scaling.
