@@ -10,6 +10,7 @@ from array_api_compat import array_namespace
 
 import structax as stx
 from structax.implicit import find_root, fixed_point, minimize
+from structax.riccati import solve_continuous_are, solve_discrete_are, solve_lyapunov_factor
 from structax.scaling import ScalingSolution, matrix_scaling
 
 
@@ -28,6 +29,15 @@ def _fixed(t, healthy):
     return fixed_point.results(lambda x, p: x / 2 + p, x, t, max_iterations=0)
 
 
+def _are(t, healthy, solver):
+    # With B = 0 and A = -1/2 (continuous) or 0 (discrete), X = Q.
+    one = array_namespace(t).ones_like(t).reshape(1, 1)
+    a = -0.5 * one if solver is solve_continuous_are else 0 * one
+    return solver.results(
+        a, 0 * one, 2 * t * one, one, x0=4 * one if healthy else None, max_iterations=0
+    )
+
+
 def _scaling(t, healthy):
     # The anchored log potential for the unit kernel is log(t).
     mass = t.reshape(1)
@@ -39,11 +49,22 @@ def _scaling(t, healthy):
     )
 
 
+def _gramian(t, healthy):
+    # Unstable dynamics with zero forcing also give a singular Schur factor.
+    one = array_namespace(t).ones_like(t).reshape(1, 1)
+    a = (-0.5 if healthy else 0.5) * one
+    b = t * one if healthy else (t - 2) * one
+    return solve_lyapunov_factor.results(stx.dense(a), b)
+
+
 CASES = [
     pytest.param(_root, 2, id="find_root"),
     pytest.param(_minimum, 2, id="minimize"),
     pytest.param(_fixed, 2, id="fixed_point"),
+    pytest.param(lambda t, ok: _are(t, ok, solve_continuous_are), 2, id="care"),
+    pytest.param(lambda t, ok: _are(t, ok, solve_discrete_are), 2, id="dare"),
     pytest.param(_scaling, 0.5, id="matrix_scaling"),
+    pytest.param(_gramian, 1, id="lyapunov_factor"),
 ]
 
 
@@ -169,3 +190,27 @@ def test_recovered_scaling_operator(logarithmic):
     assert bars == (0, 1)
     assert jax.grad(lambda p: action(p, p))(t) == 1
     assert jnp.isnan(jax.grad(lambda p: solve(p, ones, 0).value.matvec(ones).sum())(t))
+
+
+@pytest.mark.parametrize("solver", [solve_continuous_are, solve_discrete_are])
+def test_mapped_riccati_isolates_failed_lanes(solver):
+    def loss(t):
+        # The initial X = 4 solves only the first lane.
+        result = _are(t, True, solver)
+        fallback = replace(
+            result, status=jnp.zeros_like(result.status), value=(3 * t).reshape(1, 1)
+        )
+        return stx.recover(result, fallback).value.sum()
+
+    grad = jax.jit(jax.vmap(jax.grad(loss)))
+    np.testing.assert_array_equal(grad(jnp.array([2.0, 3.0])), [2, 3])
+
+
+def test_lyapunov_factor_value_call_preserves_active_failure():
+    def loss(t):
+        one = jnp.ones((1, 1))
+        return solve_lyapunov_factor(stx.dense(0.5 * one), t * one).sum()
+
+    t = jnp.array(2.0)
+    assert jnp.isnan(jax.grad(loss)(t))
+    assert jnp.isnan(jax.jvp(loss, (t,), (jnp.ones_like(t),))[1])

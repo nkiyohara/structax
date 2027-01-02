@@ -11,7 +11,7 @@ from array_api_compat import array_namespace
 
 from .. import kernels
 from .._domain import adjoint as _adjoint
-from .._domain import default_rtol, entry_scale
+from .._domain import default_rtol, entry_scale, guard_derivatives
 from .._domain import stop_gradient as _stop
 from ..api import results as execute_results
 from ..api.defaults import default_rules
@@ -262,6 +262,7 @@ def solve_lyapunov_factor(
     rtol = default_rtol(b.dtype, 2 * n) if rtol is None else rtol
     if not isfinite(rtol) or rtol < 0 or index(max_iterations) < 0:
         raise ValueError("rtol and max_iterations must be finite and nonnegative")
+    forcing = b
     finite_forcing = xp.all(xp.isfinite(b))
     b = xp.where(finite_forcing, b, xp.zeros_like(b))
     # Scale before any Gram product or squared norm, including Krylov updates.
@@ -271,14 +272,14 @@ def solve_lyapunov_factor(
     b = b / amplitude
     rhs = _norm(_adjoint(b) @ b)
     tolerance = rtol * rhs
+    dynamics = None
     if direct:
         formed = execute_results(
             dense_entries(a), limits=limits, verify_residuals=verify_residuals, rules=rules
         )
         dtype = xp.result_type(formed.value.dtype, b.dtype)
-        z, status, gap = _direct_factor(
-            xp.astype(formed.value, dtype), xp.astype(b, dtype), continuous
-        )
+        dynamics = xp.astype(formed.value, dtype)
+        z, status, gap = _direct_factor(dynamics, xp.astype(b, dtype), continuous)
         status = xp.maximum(status, formed.status)
         iterations = 0
     else:
@@ -305,6 +306,10 @@ def solve_lyapunov_factor(
     finite = finite_forcing & xp.isfinite(residual) & xp.isfinite(rhs) & xp.all(xp.isfinite(z))
     status = xp.maximum(status, xp.where(finite, 0, int(Status.UNRESOLVED)))
     value = xp.where(status == 0, z, float("nan"))
+    if dynamics is not None:
+        # The value mask sends zero to Schur even for an active failure. Keep
+        # that failure connected to the dynamics and the original forcing.
+        value = guard_derivatives(value, status == int(Status.OK), (dynamics, forcing))
 
     return Result(
         value,
@@ -316,4 +321,5 @@ def solve_lyapunov_factor(
             stability_margin=gap,
             origin="solve_lyapunov_factor",
         ),
+        _masked=True,
     )
