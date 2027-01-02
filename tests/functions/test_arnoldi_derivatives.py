@@ -1,0 +1,317 @@
+"""Generic Arnoldi derivatives are accurate or visibly failed, never silently wrong."""
+
+from dataclasses import replace
+from functools import partial
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+import scipy.linalg as la
+from support.arrays import to_host_array
+
+import structax as stx
+
+LIMITS = stx.Limits(max_dense_entries=0, max_column_loops=0)
+DTYPES = [np.float32, np.float64, np.complex64, np.complex128]
+# The steps == n case is not special: 40/35 and 60/40 use partial bases. Planning
+# each shape and dtype dominates the cost, so the cases cover each of them once.
+# In an arbitrary node order, all four give finite derivatives of the Laplacian
+# with a relative error above 1e5.
+CASES = [
+    (30, 30, np.complex64),
+    (40, 35, np.float32),
+    (40, 40, np.float64),
+    (60, 40, np.complex128),
+]
+
+
+def _laplacian(n):
+    return 2 * np.eye(n) - np.eye(n, k=1) - np.eye(n, k=-1)
+
+
+def _convection(n, drift=0.5):
+    """A nonnormal tridiagonal operator whose Schur nodes are ill conditioned."""
+    return _laplacian(n) + drift * (np.eye(n, k=1) - np.eye(n, k=-1))
+
+
+# Strong enough to lose the single-precision derivative in ten steps.
+_steep = partial(_convection, drift=0.9)
+
+
+def _data(matrix, n, dtype):
+    rng = np.random.default_rng(182)
+    a = matrix(n).astype(dtype)
+    b, bar = rng.normal(size=(2, n))
+    e = rng.normal(size=(n, n))
+    if np.issubdtype(dtype, np.complexfloating):
+        # A diagonal unitary similarity keeps the spectrum and makes A complex.
+        phase = np.exp(1j * np.arange(n))
+        a = phase[:, None] * a * phase.conj()
+        b, bar, e = b * phase, bar * phase[::-1], e + 1j * rng.normal(size=(n, n))
+    return tuple(x.astype(dtype) for x in (a, b, e, bar))
+
+
+def _basis(a, b, steps):
+    """An independent Krylov basis in double precision."""
+    a = a.astype(np.result_type(a.dtype, np.float64))
+    q = np.zeros((len(b), steps), dtype=a.dtype)
+    q[:, 0] = b / la.norm(b)
+    for j in range(1, steps):
+        w = a @ q[:, j - 1]
+        for _ in range(3):
+            w = w - q[:, :j] @ (q[:, :j].conj().T @ w)
+        q[:, j] = w / la.norm(w)
+    return q
+
+
+def _reference(a, b, e, bar, steps):
+    """The derivative of Q exp(Qᴴ A Q) Qᴴ b at fixed Q, by scaling and squaring."""
+    q = _basis(a, b, steps)
+    h = q.conj().T @ a @ q
+    rhs, seed = q.conj().T @ b, q.conj().T @ bar
+    tangent = la.expm_frechet(h, q.conj().T @ e @ q, compute_expm=False) @ rhs
+    gradient = la.expm_frechet(h.conj().T, np.outer(seed, rhs.conj()), compute_expm=False)
+    return q @ tangent, q @ gradient @ q.conj().T
+
+
+def _action(a, b, steps, rtol=None):
+    method = stx.methods.ArnoldiFunction(num_steps=steps, rtol=rtol)
+    return stx.apply(stx.expm(stx.dense(a)), b, method=method)
+
+
+def _value_tolerance(dtype):
+    """Keep the value of a partial projection clear of its rounding level.
+
+    In single precision the stopping indicator of a partial basis can lie within
+    rounding of the default tolerance. The primal status would then depend on
+    the backend.
+    """
+    return 1e-3 if np.finfo(dtype).bits == 32 else None
+
+
+def _derivatives(a, b, e, bar, steps):
+    """Forward and reverse derivatives in the operator, with the primal value."""
+    rtol = _value_tolerance(a.dtype)
+    a, b, e, bar = map(jnp.asarray, (a, b, e, bar))
+
+    def action(x):
+        return stx.compute(_action(x, b, steps, rtol), limits=LIMITS)
+
+    value, back = jax.vjp(action, a)
+    _, tangent = jax.jvp(action, (a,), (e,))
+    # JAX pairs cotangents without conjugation.
+    (gradient,) = back(bar.conj())
+    return tuple(map(np.asarray, (value, tangent, gradient.conj())))
+
+
+def _fallback(result, value):
+    """An accepted record with the structure of `result`."""
+    return replace(result, value=value, status=result.status * 0)
+
+
+def _relative_error(actual, expected):
+    return la.norm(actual - expected) / la.norm(expected)
+
+
+def _accurate_or_nan(actual, expected, dtype):
+    if np.isnan(actual).any():
+        assert np.isnan(actual).all()
+        return False
+    # The two evaluations agree to √ε. The reference allows a small multiple.
+    assert _relative_error(actual, expected) < 10 * np.finfo(dtype).eps ** 0.5
+    return True
+
+
+def _check_contract(matrix, n, steps, dtype, data, results):
+    """Every finite derivative is accurate, and the normal operator has one."""
+    value, *derivatives = results
+    accurate = [
+        _accurate_or_nan(actual, target, dtype)
+        for actual, target in zip(derivatives, _reference(*data, steps), strict=True)
+    ]
+    if matrix is _laplacian:
+        # A normal compression has well-conditioned nodes, so refusing it
+        # would hide the defect instead of fixing it.
+        assert np.isfinite(value).all()
+        assert all(accurate)
+    elif steps == n:
+        # The value is complete, but its nodes are too ill conditioned for
+        # a derivative in any order.
+        assert np.isfinite(value).all()
+        assert not any(accurate)
+    elif not np.isfinite(value).all():
+        # A partial projection that has not converged fails as a whole.
+        assert not any(accurate)
+
+
+@pytest.mark.parametrize("n,steps,dtype", CASES)
+def test_no_silent_instability(n, steps, dtype):
+    for matrix in (_laplacian, _convection):
+        data = _data(matrix, n, dtype)
+        _check_contract(matrix, n, steps, dtype, data, _derivatives(*data, steps))
+
+
+@pytest.mark.parametrize(
+    "n,steps,dtype",
+    [*((10, 10, dtype) for dtype in DTYPES), (40, 8, np.float32), (40, 8, np.complex128)],
+)
+def test_small_projections_stay_accurate(n, steps, dtype):
+    for matrix in (_laplacian, _convection):
+        a, b, e, bar = _data(matrix, n, dtype)
+        # A short time lets the partial projection converge.
+        a = a / 16 if steps < n else a
+        value, tangent, gradient = _derivatives(a, b, e, bar, steps)
+        assert np.isfinite(value).all()
+        expected = _reference(a, b, e, bar, steps)
+        for actual, target in zip((tangent, gradient), expected, strict=True):
+            assert _accurate_or_nan(actual, target, dtype)
+
+
+def test_full_jacobians_match():
+    # Unit directions include entries with a negligible response.
+    n = 8
+    a, b = _laplacian(n), np.eye(n)[0]
+
+    def action(x):
+        return stx.compute(_action(x, jnp.asarray(b), n), limits=LIMITS)
+
+    expected = np.stack(
+        [la.expm_frechet(a.T, np.outer(row, b), compute_expm=False) for row in np.eye(n)]
+    )
+    for jacobian in (jax.jacfwd, jax.jacrev):
+        np.testing.assert_allclose(jacobian(action)(jnp.asarray(a)), expected, atol=1e-12)
+
+
+def test_unstable_column_does_not_affect_its_neighbour():
+    steps, dtype = 10, np.float32
+    n = 2 * steps
+    a = la.block_diag(_steep(steps), _laplacian(steps) / 4).astype(dtype)
+    e = np.random.default_rng(182).normal(size=(n, n)).astype(dtype)
+    # A unit start makes the Krylov basis of a tridiagonal block exact, so each
+    # compression is its own block and both projections close at ten steps.
+    rhs = jnp.asarray(np.eye(n, dtype=dtype)[:, [0, steps]])
+
+    def action(x):
+        return stx.compute(_action(x, rhs, steps), limits=LIMITS)
+
+    value, tangent = jax.jvp(action, (jnp.asarray(a),), (jnp.asarray(e),))
+    assert np.isfinite(value).all()
+    assert np.isnan(tangent[:, 0]).all()
+    assert np.isfinite(tangent[:, 1]).all()
+    # Reverse mode shares one operator gradient. A column outside the loss
+    # cannot contaminate it, and a column inside the loss must.
+    _, back = jax.vjp(action, jnp.asarray(a))
+    ones = jnp.ones(n, dtype=dtype)
+    (alone,) = back(jnp.column_stack([0 * ones, ones]))
+    (both,) = back(jnp.column_stack([ones, ones]))
+    assert np.isfinite(alone).all() and np.any(alone != 0)
+    assert np.isnan(both).all()
+
+
+def test_zero_directions_have_zero_derivatives():
+    n, dtype = 10, np.float32
+    a, b, e, bar = _data(_steep, n, dtype)
+
+    def action(x, y):
+        return stx.compute(_action(x, y, n), limits=LIMITS)
+
+    arrays = jnp.asarray(a), jnp.asarray(b)
+    _, tangent = jax.jvp(action, arrays, (jnp.zeros_like(arrays[0]), jnp.asarray(e[0])))
+    np.testing.assert_allclose(tangent, la.expm(a) @ e[0], rtol=1e-3)
+    _, back = jax.vjp(action, *arrays)
+    for gradient in back(jnp.zeros(n, dtype=dtype)):
+        np.testing.assert_array_equal(gradient, 0)
+    # The same point fails as soon as the operator derivative is used.
+    assert np.isnan(back(jnp.asarray(bar))[0]).all()
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+def test_recover_on_failed_primal_lanes(compiled):
+    # One step cannot converge from e₂, while e₁ spans an invariant subspace.
+    matrix = jnp.array([[0.2, 1.0], [0.0, -0.1]])
+    vectors = jnp.eye(2)
+
+    def loss(a, b, shared):
+        result = stx.results(_action(a, shared * b, 1), limits=LIMITS)
+        return stx.recover(result, _fallback(result, shared * jnp.array([2.0, 3.0]))).value.sum()
+
+    run = jax.vmap(jax.grad(loss, argnums=(0, 1, 2)), in_axes=(None, 0, None))
+    ga, gb, gs = (jax.jit(run) if compiled else run)(matrix, vectors, 1.5)
+    assert np.isfinite(ga[0]).all() and np.any(ga[0] != 0)
+    np.testing.assert_allclose(gs[0], np.exp(0.2), rtol=1e-12)
+    np.testing.assert_array_equal(ga[1], 0)
+    np.testing.assert_array_equal(gb[1], 0)
+    np.testing.assert_allclose(gs[1], 5.0)
+
+    def active(a, b):
+        return stx.compute(_action(a, b, 1), limits=LIMITS).sum()
+
+    for gradient in jax.grad(active, argnums=(0, 1))(matrix, vectors[1]):
+        assert np.isnan(gradient).all()
+
+
+@pytest.mark.parametrize("n", [20, 40])
+def test_timed_exponential_derivative_is_unaffected(n):
+    a, b, e, bar = _data(_laplacian, n, np.float64)
+
+    def action(x):
+        (query,) = stx.functions.matrix_functions.exp_action(
+            stx.dense(x), jnp.asarray(b), times=(1.0,), steps=n
+        )
+        return stx.compute(query, limits=LIMITS)
+
+    _, tangent = jax.jvp(action, (jnp.asarray(a),), (jnp.asarray(e),))
+    gradient = jax.grad(lambda x: jnp.vdot(bar, action(x)))(jnp.asarray(a))
+    expected = _reference(a, b, e, bar, n)
+    np.testing.assert_allclose(tangent, expected[0], rtol=1e-8)
+    np.testing.assert_allclose(gradient, expected[1], rtol=1e-8, atol=1e-10)
+
+
+def test_numpy_value_keeps_its_status():
+    # The derivative check never downgrades a converged value.
+    a, b, _, _ = _data(_convection, 20, np.float32)
+    with stx.use_backend("numpy"):
+        result = stx.results(_action(a, b, 20), limits=LIMITS)
+    assert result.status == stx.Status.OK
+    np.testing.assert_allclose(result.value, la.expm(a) @ b, rtol=1e-3)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("n,steps,dtype", CASES)
+def test_torch_parity(n, steps, dtype):
+    torch = pytest.importorskip("torch")
+    with stx.use_backend("torch"):
+        for matrix in (_laplacian, _convection):
+            data = _data(matrix, n, dtype)
+            x, rhs, direction, seed = map(torch.tensor, data)
+
+            def action(x, rhs=rhs):
+                query = _action(x, rhs, steps, _value_tolerance(dtype))
+                return stx.compute(query, limits=LIMITS)
+
+            with torch.autograd.forward_ad.dual_level():
+                dual = torch.autograd.forward_ad.make_dual(x, direction)
+                tangent = torch.autograd.forward_ad.unpack_dual(action(dual)).tangent
+                tangent = to_host_array(tangent)
+            value = action(x.requires_grad_())
+            (gradient,) = torch.autograd.grad((seed.conj() * value).real.sum(), x)
+            results = (to_host_array(value.detach()), tangent, to_host_array(gradient))
+            _check_contract(matrix, n, steps, dtype, data, results)
+
+
+@pytest.mark.torch
+def test_torch_recover_on_failed_primal_lane():
+    torch = pytest.importorskip("torch")
+    with stx.use_backend("torch"):
+        a = torch.tensor([[0.2, 1.0], [0.0, -0.1]], dtype=torch.float64, requires_grad=True)
+        shared = torch.tensor(1.5, dtype=torch.float64, requires_grad=True)
+        b = torch.tensor([0.0, 1.0], dtype=torch.float64)
+        fallback = torch.tensor([2.0, 3.0], dtype=torch.float64)
+        result = stx.results(_action(a, shared * b, 1), limits=LIMITS)
+        value = stx.recover(result, _fallback(result, shared * fallback)).value.sum()
+        ga, gs = torch.autograd.grad(value, (a, shared))
+        np.testing.assert_array_equal(to_host_array(ga), 0)
+        np.testing.assert_allclose(to_host_array(gs), 5.0)
+        (active,) = torch.autograd.grad(stx.compute(_action(a, b, 1), limits=LIMITS).sum(), a)
+        assert torch.isnan(active).all()

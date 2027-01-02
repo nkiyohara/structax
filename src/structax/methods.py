@@ -923,9 +923,20 @@ class ArnoldiFunction(_Iteration):
     method=stx.methods.ArnoldiFunction())``; `stx.methods.LanczosFunction` is the Hermitian
     counterpart.
 
-    Derivatives hold each basis Q fixed and differentiate Q f(Qᴴ A Q) Qᴴ b. This
-    gives the full Fréchet derivative for a complete basis. At partial dimension
-    the derivative describes the projected model, including at breakdown.
+    Derivatives hold each basis Q fixed and differentiate Q f(Qᴴ A Q) Qᴴ b. In exact
+    arithmetic this is the full Fréchet derivative for a complete basis. At partial
+    dimension it is the derivative of the projected model, including at breakdown.
+
+    In floating point the accuracy of this derivative depends on the spectrum and
+    conditioning of Qᴴ A Q. It can be lost as `num_steps` grows, for complete and
+    partial bases alike, and earlier in single precision or for nonnormal operators.
+    Except in `exp_action` and `stx.linalg.phi_actions`, whose derivatives go through
+    the matrix exponential, each derivative is therefore evaluated twice from
+    independent spectral data. A right-hand side whose two evaluations differ by more
+    than √ε relative gets a NaN derivative. The check is numerical evidence, not an
+    error bound. It leaves the value and its `Status` unchanged, so `Status.OK` alone
+    does not promise a finite derivative. If the derivative is NaN, take fewer steps
+    or use double precision.
 
     Args:
         num_steps: The largest number of basis vectors per right-hand side.
