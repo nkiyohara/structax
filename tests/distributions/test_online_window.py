@@ -1077,3 +1077,182 @@ def test_large_derivative_at_a_tiny_mean(autodiff_backend, dtype, size, m):
         reverse = torch.func.grad(mean)(a(0))
     assert_close(forward, size**2, rtol=1e-5, atol=0)
     assert_close(reverse, size**2, rtol=1e-5, atol=0)
+
+
+NAN_MOMENTS = {
+    "mean": lambda state, x: state.mean(),
+    "variance": lambda state, x: state.variance(),
+    "log_prob": lambda state, x: state.log_prob(x),
+    "law": lambda state, x: state.as_gaussian().log_prob(x),
+}
+
+
+def _transforms(backend):
+    """Reverse mode, forward mode and mapping, compiled where the backend can nest it."""
+    if backend.name == "jax":
+        return jax.grad, jax.jvp, jax.vmap, (lambda f: f, jax.jit)
+    import torch
+
+    return torch.func.grad, torch.func.jvp, torch.vmap, (lambda f: f,)
+
+
+def _nan_window(a):
+    """A window with one occupied slot, and two rows that fill the rest of it."""
+    prior = Gaussian.from_covariance(stx.diag(a([1, 2, 3])), mean=a([0.5, 0, -1]), limits=ROOMY)
+    state = prior.online(max_observations=3)
+    state = state.condition(stx.dense(a([[1, 1, 0]])), a([2]), noise=a([1]))
+    return state, a([[1, 0, 1], [0, 2, 1]])
+
+
+@pytest.mark.parametrize(
+    "moment,dtype",
+    [
+        ("mean", np.float32),
+        ("mean", np.complex128),
+        ("variance", np.float64),
+        ("log_prob", np.float64),
+        ("law", np.float64),
+    ],
+)
+def test_raw_nan_target_has_nan_derivatives(autodiff_backend, moment, dtype):
+    def a(x):
+        return autodiff_backend.array(np.asarray(x, dtype=dtype))
+
+    state, rows = _nan_window(a)
+    origin = a([0, 0, 0])
+    grad, jvp, vmap, compilers = _transforms(autodiff_backend)
+
+    def update(y):
+        return state.condition(stx.dense(rows), y, noise=1.0)
+
+    def loss(y):
+        value = NAN_MOMENTS[moment](update(y), origin)
+        return (value.real if dtype == np.complex128 else value).sum()
+
+    assert update(a([np.nan, 1])).status == stx.Status.UNRESOLVED
+    lanes = a([[np.nan, 1], [1, 2]])
+    for compiled in compilers:
+        assert np.isnan(to_host_array(compiled(grad(loss))(lanes[0]))).all()
+    # A failed lane leaves the other one alone.
+    gradient = to_host_array(compiled(vmap(grad(loss)))(lanes))
+    assert np.isnan(gradient[0]).all() and np.isfinite(gradient[1]).all()
+    check(gradient[1], compiled(grad(loss))(lanes[1]))
+    _, tangent = compiled(lambda y: jvp(loss, (y,), (a([0, 1]),)))(lanes[0])
+    assert np.isnan(to_host_array(tangent))
+
+
+def test_nan_failure_survives_later_updates(autodiff_backend):
+    def a(x):
+        return autodiff_backend.array(np.asarray(x, dtype=np.float64))
+
+    state, rows = _nan_window(a)
+    grad, _, _, compilers = _transforms(autodiff_backend)
+
+    def fail(y):
+        return state.condition(stx.dense(rows), y, noise=1.0)
+
+    later = {
+        "remove": lambda y: fail(y).remove(0),
+        "too many slots": lambda y: fail(y).remove([0, 1, 2, 3]),
+        "update": lambda y: fail(y).remove(0).condition(stx.dense(rows[:1]), a([1]), noise=1.0),
+        "too many rows": lambda y: state.condition(
+            stx.dense(a(np.ones((4, 3)))), a([1, 1, 1, 1]) * y[0], noise=1.0
+        ),
+    }
+    for name, update in later.items():
+        gradient = compilers[-1](grad(lambda y, update=update: update(y).mean().sum()))
+        assert np.isnan(to_host_array(gradient(a([np.nan, 1])))[0]), name
+
+
+def test_missing_nan_target_keeps_exact_derivatives(autodiff_backend):
+    def a(x):
+        return autodiff_backend.array(np.asarray(x, dtype=np.float64))
+
+    state, rows = _nan_window(a)
+    origin = a([0, 0, 0])
+    grad, _, vmap, compilers = _transforms(autodiff_backend)
+
+    def loss(y, rows=rows, precision=(0.0, 1.0)):
+        trial = state.condition(stx.dense(rows), y, noise_precision=a(precision))
+        # Evict the row that was there first.
+        trial = trial.remove(0)
+        return trial.mean().sum() + trial.variance().sum() + trial.log_prob(origin)
+
+    expected = to_host_array(compilers[-1](grad(lambda y: loss(y, rows[1:], (1.0,))))(a([1])))[0]
+    assert np.isfinite(expected) and expected != 0
+    gradients = [
+        *(compiled(grad(loss))(a([np.nan, 1])) for compiled in compilers),
+        *compilers[-1](vmap(grad(loss)))(a([[np.nan, 1], [5, 1]])),
+    ]
+    for gradient in map(to_host_array, gradients):
+        assert gradient[0] == 0
+        check(gradient[1], expected)
+
+
+def test_recover_raw_nan_target(autodiff_backend):
+    def a(x):
+        return autodiff_backend.array(np.asarray(x, dtype=np.float64))
+
+    _, rows = _nan_window(a)
+    origin = a([0, 0, 0])
+    grad, jvp, vmap, compilers = _transforms(autodiff_backend)
+
+    def moments(state):
+        return state.mean().sum() + state.variance().sum() + state.log_prob(origin)
+
+    def start(scale):
+        prior = Gaussian.from_covariance(
+            stx.diag(a([1, 2, 3]) * scale), mean=a([1, 2, 3]) * scale, limits=ROOMY
+        )
+        state = prior.online(max_observations=3)
+        return state.condition(stx.dense(rows[:1]), a([2]) * scale, noise=scale)
+
+    def loss(inputs):
+        # The prior, the earlier row and the new one share their scale.
+        y, scale = inputs[:2], inputs[2]
+        state = start(scale)
+        trial = state.condition(stx.dense(rows), y, noise=scale)
+        return moments(stx.recover(trial, state))
+
+    expected = to_host_array(compilers[-1](grad(lambda scale: moments(start(scale))))(a(1.5)))
+    failed = a([np.nan, 1, 1.5])
+    for compiled in compilers:
+        gradient = to_host_array(compiled(grad(loss))(failed))
+        np.testing.assert_array_equal(gradient[:2], 0)
+        check(gradient[2], expected)
+    gradient = to_host_array(compiled(vmap(grad(loss)))(a([[np.nan, 1, 1.5], [1, 1, 1.5]])))
+    np.testing.assert_array_equal(gradient[0, :2], 0)
+    check(gradient[0, 2], expected)
+    assert np.isfinite(gradient).all() and (gradient[1, :2] != 0).all()
+    forward = compiled(lambda x, dx: jvp(loss, (x,), (dx,))[1])
+    np.testing.assert_array_equal(to_host_array(forward(failed, a([1, 1, 0]))), 0)
+    check(forward(failed, a([1, 1, 1])), expected)
+
+
+@pytest.mark.torch
+def test_fullgraph_raw_nan_target():
+    torch = pytest.importorskip("torch")
+    with stx.use_backend("torch"):
+        state, rows = _nan_window(lambda x: torch.tensor(x, dtype=torch.float64))
+
+        def update(y, precision):
+            trial = state.condition(stx.dense(rows), y, noise_precision=precision)
+            kept = stx.recover(trial, state)
+            return trial.mean().sum() + trial.variance().sum(), kept.mean().sum(), trial.status
+
+        compiled = torch.compile(update, fullgraph=True, backend="aot_eager")
+        y = torch.tensor([float("nan"), 1.0], dtype=torch.float64, requires_grad=True)
+        for weight, code in ((1.0, stx.Status.UNRESOLVED), (0.0, stx.Status.OK)):
+            precision = torch.tensor([weight, 1.0], dtype=torch.float64)
+            active, kept, status = compiled(y, precision)
+            assert status == code
+            (active,) = torch.autograd.grad(active, y, retain_graph=True)
+            (kept,) = torch.autograd.grad(kept, y)
+            if weight:
+                assert active.isnan().all()
+                np.testing.assert_array_equal(to_host_array(kept), 0)
+            else:
+                expected = torch.func.grad(lambda t: update(t, precision)[0])(y.detach())
+                assert active[0] == kept[0] == 0
+                assert active[1] != 0
+                check(active, expected)
