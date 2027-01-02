@@ -234,3 +234,18 @@ def test_border_with_a_large_unselected_gram():
     expected = jnp.ones_like(d).at[2:4].set((1 + t) / (t * (2 + t)))
     np.testing.assert_allclose(diagonal, expected, rtol=2e-12)
     np.testing.assert_allclose(action, 2 * u / jnp.array([1 + t, 1 + t, 2 + t]), rtol=2e-12)
+
+
+def test_nearly_equal_columns_keep_the_difference_in_the_basis_gradient():
+    # In sum/difference coordinates the first two eigenvalues are known
+    # exactly. Subtracting the columns after the solve loses the small mode.
+    t, delta = 2.0**-38, 2.0**-35
+    d = jnp.ones(9).at[:2].set(t)
+    block = jnp.array([[1 + delta, 1 - delta], [1 - delta, 1 + delta]])
+    u = jnp.eye(9, 3).at[:2, :2].set(block)
+    with stx.use_backend("jax"):
+        diagonal, action = jax.jit(jax.grad(_logdet, (0, 1)))(d, u)
+    common, difference = 1 / (4 + t), 1 / (t + 4 * delta**2)
+    np.testing.assert_allclose(diagonal[:2], (common + difference) / 2, rtol=2e-12)
+    expected = 2 * (common + delta * difference * np.array([[1, -1], [-1, 1]]))
+    np.testing.assert_allclose(action[:2, :2], expected, rtol=2e-12)

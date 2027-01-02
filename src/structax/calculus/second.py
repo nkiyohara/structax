@@ -178,17 +178,39 @@ def _row_tiles(x):
     return k.pad(x, after=count * rows - n).reshape((count, rows, *x.shape[1:]))
 
 
+def _close_columns(root):
+    """Find the pair whose weighted difference is smallest relative to its energy."""
+    rank = root.shape[1]
+    gram = k.real(k.conj(root).T @ root)
+    energy = k.diagonal(gram)
+    # 1 − similarity is ‖Rᵢ − Rⱼ‖² / (‖Rᵢ‖² + ‖Rⱼ‖²). Below √ε,
+    # form the difference before solving so rounding in the common
+    # component cannot swamp the much smaller difference.
+    similarity = k.triu(2 * gram / (energy[:, None] + energy[None, :]), k=1)
+    pair = k.argsort(-similarity.reshape(-1))[:1]
+    close = k.max(similarity) > 1 - float(np.finfo(canonical_dtype(energy)).eps) ** 0.5
+    return close, pair // rank, pair % rank
+
+
+def _rotate_columns(x, pair):
+    """Self-inverse orthogonal change of basis for nearly identical columns."""
+    close, i, j = pair
+    a, b = k.gather(x.T, i)[0], k.gather(x.T, j)[0]
+    rotated = k.set_at(x.T, i[0], k.where(close, (a - b) / 2**0.5, a))
+    return k.set_at(rotated, j[0], k.where(close, (-a - b) / 2**0.5, b)).T
+
+
 def _border_rows(d, u, unit):
     """Select the highest leverages, then order the pivots as in _border."""
     # C may be too ill-conditioned to rank the rows using its inverse.
     # With [D⁻¹ᐟ² U; I] = Q R, leverage is the squared row norm of Q.
     n, rank = u.shape
     weighted = u / k.sqrt(k.real(d))[:, None]
-    q, _ = k.qr(k.concatenate((weighted, unit)))
+    q, root = k.qr(k.concatenate((weighted, unit)))
     leverage = k.sum(_abs2(q[:n]), axis=1)
     rows = n - 1 - k.argsort(-k.flip(leverage))[:rank]
     # The LU pivot checks depend on the order, even for the same set of rows.
-    return k.gather(rows, k.argsort(k.abs(k.gather(d, rows))))
+    return k.gather(rows, k.argsort(k.abs(k.gather(d, rows)))), _close_columns(root)
 
 
 def _bordered_gram_inverse(z, d, size, indices):
@@ -212,7 +234,8 @@ def _bordered_gram_actions(u, d):
     """Compute diag(A⁻¹) and A⁻¹ U without subtracting nearly equal terms."""
     n, rank = u.shape
     unit = k.eye(u, n=rank, dtype=u.dtype)
-    indices = _border_rows(d, u, unit)
+    indices, pair = _border_rows(d, u, unit)
+    u = _rotate_columns(u, pair)
     selected = k.scatter_add(k.ones((rank,), dtype=d.dtype, like=d), indices, n=n)
     high = k.real(selected) > 0
     h = k.where(high, 0, 1 / k.where(high, 1, d))
@@ -224,7 +247,9 @@ def _bordered_gram_actions(u, d):
     z = k.solve_triangular(root.T, u.T, lower=True).T
     size = k.sqrt(k.real(k.gather(d, indices)) + k.sum(_abs2(k.gather(z, indices)), axis=1))
     bordered = _bordered_gram_inverse(z, d, size, indices)
-    p, q = bordered[:rank, :rank], bordered[:rank, rank:]
+    # The first block column solves for the bordered rows directly.
+    # Its lower block is the negative adjoint of the upper-right block.
+    p, lower = bordered[:rank, :rank], bordered[rank:, :rank]
 
     def apply_tile(s, block):
         basis, weight = block
@@ -235,10 +260,10 @@ def _bordered_gram_actions(u, d):
     gap = 1 - k.real(k.sum(w * k.conj(z), axis=1))
     valid = _failed_unless(k.all(gap > float(np.finfo(canonical_dtype(gap)).eps) ** 0.5))
     diagonal = h * gap * valid + k.scatter_add(k.diagonal(p) / size / size, indices, n=n)
-    # Undo the congruence: A⁻¹ U = (H Z S − E diag(1/size) Q) R⁻ᴴ.
-    w = w * valid - k.scatter_add(q / size[:, None], indices, n=n)
+    # Undo the congruence: A⁻¹ U = (H Z S + E diag(1/size) lowerᴴ) R⁻ᴴ.
+    w = w * valid + k.scatter_add(k.conj(lower).T / size[:, None], indices, n=n)
     action = k.solve_triangular(k.conj(root), w.T, lower=False)
-    return k.concatenate((diagonal[None, :], action))
+    return k.concatenate((diagonal[None, :], _rotate_columns(action.T, pair).T))
 
 
 def _gram_actions(d, u, inverse):
