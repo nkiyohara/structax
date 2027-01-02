@@ -1301,7 +1301,12 @@ def _cyclic_projection(a):
 
 
 def _weighted_chain(a):
-    return _multiple_solves(a) and any(map(_diagonal_factor, a.factors))
+    # Once trace_at_narrowest has moved a low-rank update to feature
+    # space, check the projected solves there. Rotating back to a larger
+    # diagonal would turn r directions into n column solves.
+    return _multiple_solves(a) and any(
+        _diagonal_factor(part) and int(part.shape[0]) <= int(a.shape[0]) for part in a.factors
+    )
 
 
 @reduction(

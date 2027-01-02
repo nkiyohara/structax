@@ -488,3 +488,17 @@ def test_inverse_diagonal_jacobians(dtype, conditions, pd):
             np.testing.assert_allclose(jvp, -np.diag(inverse @ inverse).astype(float), rtol=tol)
             np.testing.assert_allclose(forward, jacobian, rtol=tol)
             np.testing.assert_allclose(reverse, jacobian, rtol=tol)
+
+
+def test_low_rank_inverse_diagonal_pullback_keeps_the_feature_cut():
+    # The compiled Gaussian example differentiates only the diagonal noise.
+    # Pulling its trace back to ambient space unrolls n solves in Torch.
+    n, rank = 1000, 10
+    rng = np.random.default_rng(177)
+    with stx.use_backend("numpy"):
+        noise = stx.diag(np.ones(n), stx.positive_definite)
+        k = noise + stx.low_rank(rng.standard_normal((n, rank)))
+        query = stx.inv(k) @ rng.standard_normal(n), stx.logdet(k), stx.diagonal(stx.inv(k))
+        reverse = stx.plan(query)._reverse._activity(active_inputs=(0,)).scalar_program
+    assert column_loops(reverse) == 0
+    assert int(reverse.work.flops) < 30 * n * rank**2
