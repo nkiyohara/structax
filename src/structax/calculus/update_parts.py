@@ -29,6 +29,7 @@ from ..operators import (
     operators_in,
     same,
 )
+from ..operators.builders import computed_inverse
 from ..operators.helpers import weight_value
 from ..properties import assume, hermitian, implied, positive_definite, positive_semidefinite
 from ..rules.core import properties_of
@@ -377,6 +378,8 @@ def positive_capacitance(base, basis, middle, right, weight):
 
 def lowrank_base_inverse(base):
     # Keep composite diagonal weights symbolic when naming the core in a form request.
+    # A single literal weight has a literal reciprocal, so it needs no instruction either.
     if isinstance(base, (Product, Kronecker, BlockDiagonal, Sum)) and diagonal_expression(base):
-        return Inverse(base)
+        inverse = computed_inverse(base)
+        return inverse if isinstance(inverse, Sum) else Inverse(base)
     return inv(base)

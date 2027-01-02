@@ -11,12 +11,13 @@ from array_api_compat import array_namespace
 
 from .. import kernels
 from .._domain import adjoint as _adjoint
-from .._domain import default_rtol, entry_scale
+from .._domain import default_rtol, entry_scale, guard_derivatives
 from .._domain import stop_gradient as _stop
 from ..api import results as execute_results
 from ..api.defaults import default_rules
 from ..api.domain_functions import domain_function
 from ..backends import array_dtype, backend_of, canonical_dtype
+from ..fields import array_leaves
 from ..limits import Limits, strict_bool
 from ..methods import ADI, Method
 from ..operators import Dense, Operator, identity
@@ -28,13 +29,19 @@ from ._numerics import _norm, _scalar, _unit
 from .schur import _direct_factor
 
 
+def _valid_columns(result):
+    """Keep failed columns out of products and their transposes."""
+    xp = array_namespace(result.value)
+    return xp.where(result.status == int(Status.OK), result.value, 0)
+
+
 def _factor_residual(a, b, z, continuous, limits, rules, verify_residuals):
     """Frobenius residual in the thin QR basis of [AZ, Z, B]."""
     xp = array_namespace(b)
     action = execute_results(
         apply(a, z), limits=limits, verify_residuals=verify_residuals, rules=rules
     )
-    az = action.value
+    az = _valid_columns(action)
     joint = xp.concat((az, z, b), axis=1)
     reduced = xp.linalg.qr(_stop(joint)).R
     r = z.shape[1]
@@ -44,7 +51,9 @@ def _factor_residual(a, b, z, continuous, limits, rules, verify_residuals):
         residual = term + _adjoint(term)
     else:
         residual = az @ _adjoint(az) - z @ _adjoint(z)
-    return _norm(residual + b @ _adjoint(b)), xp.max(action.status)
+    code = xp.max(action.status)
+    norm = _norm(residual + b @ _adjoint(b))
+    return xp.where(code == int(Status.OK), norm, float("nan")), code
 
 
 def _iteration_stability(a, b, continuous):
@@ -104,7 +113,7 @@ def _projected_factor(a, b, panel, continuous, limits, rules, verify_residuals):
     image = execute_results(
         apply(a, basis), limits=limits, verify_residuals=verify_residuals, rules=rules
     )
-    reduced = _adjoint(basis) @ image.value
+    reduced = _adjoint(basis) @ _valid_columns(image)
     dummy = _unit(reduced) * xp.astype(~mask, reduced.dtype)
     forcing = xp.concat((_adjoint(basis) @ xp.astype(b, basis.dtype), dummy), axis=1)
     factor, code, gap = _direct_factor(reduced - dummy / 2, forcing, continuous)
@@ -135,14 +144,17 @@ def _iterative_factor(
                 verify_residuals=verify_residuals,
                 rules=rules,
             )
-            block = 2**0.5 * step.value
-            tail = tail + 2 * step.value
+            # A failed column still contributes its status below. Keep its
+            # NaNs out of subsequent solves and the Krylov basis transpose.
+            update = _valid_columns(step)
+            block = 2**0.5 * update
+            tail = tail + 2 * update
         else:
             block = tail
             step = execute_results(
                 apply(a, tail), limits=limits, verify_residuals=verify_residuals, rules=rules
             )
-            tail = step.value
+            tail = _valid_columns(step)
         status = xp.maximum(status, xp.max(step.status))
         blocks.append(block)
         iterations += 1
@@ -262,6 +274,7 @@ def solve_lyapunov_factor(
     rtol = default_rtol(b.dtype, 2 * n) if rtol is None else rtol
     if not isfinite(rtol) or rtol < 0 or index(max_iterations) < 0:
         raise ValueError("rtol and max_iterations must be finite and nonnegative")
+    forcing = b
     finite_forcing = xp.all(xp.isfinite(b))
     b = xp.where(finite_forcing, b, xp.zeros_like(b))
     # Scale before any Gram product or squared norm, including Krylov updates.
@@ -271,14 +284,14 @@ def solve_lyapunov_factor(
     b = b / amplitude
     rhs = _norm(_adjoint(b) @ b)
     tolerance = rtol * rhs
+    dynamics = None
     if direct:
         formed = execute_results(
             dense_entries(a), limits=limits, verify_residuals=verify_residuals, rules=rules
         )
         dtype = xp.result_type(formed.value.dtype, b.dtype)
-        z, status, gap = _direct_factor(
-            xp.astype(formed.value, dtype), xp.astype(b, dtype), continuous
-        )
+        dynamics = xp.astype(formed.value, dtype)
+        z, status, gap = _direct_factor(dynamics, xp.astype(b, dtype), continuous)
         status = xp.maximum(status, formed.status)
         iterations = 0
     else:
@@ -305,6 +318,11 @@ def solve_lyapunov_factor(
     finite = finite_forcing & xp.isfinite(residual) & xp.isfinite(rhs) & xp.all(xp.isfinite(z))
     status = xp.maximum(status, xp.where(finite, 0, int(Status.UNRESOLVED)))
     value = xp.where(status == 0, z, float("nan"))
+    # The value mask sends zero through the solve even for an active failure.
+    # Connect the original forcing and all differentiable operator inputs.
+    sources = (dynamics,) if dynamics is not None else array_leaves(a)
+    sources = tuple(x for x in sources if array_dtype(x).kind in "fc")
+    value = guard_derivatives(value, status == int(Status.OK), (*sources, forcing))
 
     return Result(
         value,
@@ -316,4 +334,5 @@ def solve_lyapunov_factor(
             stability_margin=gap,
             origin="solve_lyapunov_factor",
         ),
+        _masked=True,
     )

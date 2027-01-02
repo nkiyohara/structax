@@ -12,6 +12,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.arrays import to_host_array
 
 import structax as stx
 from structax.backends import register_kinds
@@ -366,6 +367,34 @@ def test_replaced_failure_has_no_gradient():
         return jnp.nansum(stx.values(r))
 
     np.testing.assert_array_equal(jax.grad(total)(jnp.ones((3, 2))), [[1.0, 0.0]] * 3)
+
+
+def test_replace_keeps_the_derivative_of_a_copied_nan(autodiff_backend):
+    # Column 1 failed before the copy, and column 2 fails with the new status. The
+    # derivative of a copied NaN belongs to its producer, which can make it NaN as well.
+    # It is finite here because a zero cotangent times NaN would hide a lost connection.
+    array = autodiff_backend.array
+    lost = array(np.array([0.0, NAN, 0.0]))
+
+    def column(x, j):
+        r = stx.Result(x + lost, array(codes(0, 3, 0)), stx.Diagnostics(), _masked=True)
+        copied = replace(r, value=r.value * 2, status=array(codes(0, 3, 3)))
+        return copied.value[0, j]
+
+    x = np.ones((1, 3))
+    for j, (value, gradient) in enumerate([(2.0, 2.0), (NAN, 2.0), (NAN, 0.0)]):
+        if autodiff_backend.name == "jax":
+            import jax
+
+            answer, slope = jax.value_and_grad(column)(array(x), j)
+        else:
+            import torch
+
+            leaf = array(x).requires_grad_()
+            answer = column(leaf, j)
+            (slope,) = torch.autograd.grad(answer, leaf)
+        np.testing.assert_array_equal(to_host_array(answer), value)
+        np.testing.assert_array_equal(to_host_array(slope)[0, j], gradient)
 
 
 @pytest.mark.torch
@@ -835,6 +864,29 @@ def test_recover_keeps_a_subclass_and_its_fields(name, kind):
     if kind not in HANDWRITTEN:
         with pytest.raises(ValueError, match="static metadata"):
             stx.recover(bad, copy_with_tag(old, "other"))
+
+
+@pytest.mark.parametrize("kind", [Tagged, *HANDWRITTEN])
+@pytest.mark.parametrize("masked", [True, False])
+def test_subclass_keeps_an_event_axis_before_its_batch_axes(kind, masked):
+    # Equal extents make a misplaced mask silent.
+    value = np.arange(1.0, 9.0).reshape(2, 2, 2)
+    status = codes(0, 3, 0, 0).reshape(2, 2)
+    clean = tagged(kind, value, status * 0)
+    clean = replace(clean, status_axes=("batch", "batch"), _masked=True, _event_axis=-3)
+    assert clean._event_axis == -3
+    expected = np.where(status[None] != 0, NAN, value)
+    # Without a copied mask, the values are masked when they are read.
+    options = {} if masked else {"_masked": None}
+    bad = replace(clean, status=status, **options)
+    clean = replace(clean, **options)
+    assert bad._event_axis == clean._event_axis == -3
+    np.testing.assert_array_equal(stx.values(bad), expected)
+    saved = stx.recover(bad, clean)
+    assert type(saved) is kind and saved._event_axis == -3
+    np.testing.assert_array_equal(stx.values(saved), value)
+    relabelled = replace(clean, status=status, status_axes=("batch", "column"))
+    assert relabelled._event_axis is None
 
 
 @pytest.mark.parametrize("kind", [stx.Result, Tagged, *HANDWRITTEN])

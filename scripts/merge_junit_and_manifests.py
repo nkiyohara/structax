@@ -18,7 +18,7 @@ def junit_key(nodeid):
 def merge(reports: Path, version: str, total: int):
     suite = ElementTree.Element("testsuite", name=f"Python {version}")
     collected = None
-    selected = Counter()
+    selected: Counter[str] = Counter()
     for part in range(1, total + 1):
         suffix = f"{version}-{part}"
         manifest = json.loads((reports / f"manifest-{suffix}/manifest.json").read_text())
@@ -30,7 +30,10 @@ def merge(reports: Path, version: str, total: int):
         ids = manifest["selected"]
         if not isinstance(ids, list) or not ids or len(ids) != len(cases):
             raise ValueError(f"{suffix}: empty shard or JUnit count differs from selection")
-        if selected.keys() & set(ids):
+        unique_ids = set(ids)
+        if len(unique_ids) != len(ids):
+            raise ValueError(f"{suffix}: duplicate selection within shard")
+        if selected.keys() & unique_ids:
             raise ValueError(f"{suffix}: overlapping selections")
         actual = Counter((case.get("classname"), case.get("name")) for case in cases)
         if actual != Counter(map(junit_key, ids)):

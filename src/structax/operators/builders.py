@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from cmath import isfinite
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from functools import reduce
 from itertools import pairwise
@@ -54,6 +55,8 @@ from .helpers import (
     _same_dtype,
     _square,
     array_input,
+    exact_weight,
+    multiply_weight,
     promote_dtypes,
     spectral_rank,
     static_size,
@@ -814,11 +817,57 @@ def mapped_direct_sum(function: OperatorFactory[Operator], *arrays: Array) -> Op
     return MappedDirectSum(map_leaves(operand, batched), count)
 
 
+def _literal_reciprocal(weight: Any) -> Any:
+    """`1 / weight` for a literal, rounded, or `None` where the weight or the reciprocal is
+    zero or not finite, or the weight is subnormal. An array has no literal reciprocal."""
+    if type(weight) not in (int, float, complex) or is_subnormal(weight):
+        return None
+    try:
+        reciprocal = 1 / weight
+        usable = isfinite(weight) and isfinite(reciprocal) and not literal_zero(reciprocal)
+    except (OverflowError, ZeroDivisionError):
+        return None
+    return reciprocal if usable else None
+
+
+def _exact_reciprocal(weight: Any, part: Operator) -> Any:
+    """The reciprocal of a literal where it is exact and no thread can flush it to zero."""
+    reciprocal = _literal_reciprocal(weight)
+    if reciprocal is None or is_subnormal(reciprocal):
+        return None
+    product = multiply_weight(exact_weight(weight), exact_weight(reciprocal))
+    return reciprocal if product == (1, 0) else None
+
+
+def _checked_reciprocal(weight: Any, part: Operator) -> Any:
+    """The rounded reciprocal of a literal, unless the inverse of `part` cancels an inverse.
+
+    (w A⁻¹)⁻¹ = w⁻¹ A needs an invertible A, which only the solve with A checks.
+    An array weight also has to be checked, by the rules that divide by it.
+    """
+    reciprocal = _literal_reciprocal(weight)
+    if reciprocal is None:
+        return None
+    kept = set(map(id, operators_in(inv(part))))
+    cancels = any(a.requires_domain_check and id(a) not in kept for a in operators_in(part))
+    return None if cancels else reciprocal
+
+
+def _coefficient_reciprocal(weight: Any, part: Operator) -> Any:
+    """Any reciprocal that uncovers the coefficient of an inverse written apart."""
+    if type(weight) not in (int, float, complex) and isinstance(part, Inverse):
+        return 1 / weight
+    return _literal_reciprocal(weight)
+
+
 def inv(a: Operator) -> Operator:
     """The inverse, as a map. Nothing is computed until a query asks.
 
     `inv` distributes over products, Kronecker products and block-diagonal
-    matrices, and returns the adjoint of a unitary operator.
+    matrices, and returns the adjoint of a unitary operator. It moves a weight out of
+    the inverse only when its reciprocal is exact, as in ``inv(2 * A) = 0.5 * inv(A)``.
+    ``inv(3 * A)`` keeps the 3, so `certify` checks an answer against that problem and
+    not against a rounded 1/3.
 
     Raises:
         ValueError: If `a` is not square.
@@ -828,6 +877,19 @@ def inv(a: Operator) -> Operator:
         >>> print(stx.compute(K_inv @ np.ones(2)), stx.compute(stx.trace(K_inv)))
         [0.5  0.25] 0.75
     """
+    return _inverse(a, _exact_reciprocal)
+
+
+def computed_inverse(a: Operator) -> Operator:
+    """`inv` for a step of a computation, which may round the reciprocal of a literal.
+
+    It drops no check: an array weight and a weighted inverse stay under the inverse. A
+    query must keep the problem as the user wrote it, so build queries with `inv`.
+    """
+    return _inverse(a, _checked_reciprocal)
+
+
+def _inverse(a: Operator, reciprocal_of: Callable[[Any, Operator], Any]) -> Operator:
     require_operator("inv", a)
     if not _square(a):
         raise ValueError(f"inverse requires a square operator, got {a.shape}")
@@ -840,11 +902,11 @@ def inv(a: Operator) -> Operator:
     elif unitary in a.properties or a.intrinsic_unitary:
         return a.H
     elif isinstance(a, Kronecker) and all(map(_square, a.factors)):
-        result = kron(*(inv(factor) for factor in a.factors))
+        result = kron(*(_inverse(factor, reciprocal_of) for factor in a.factors))
     elif isinstance(a, BlockDiagonal) and all(map(_square, a.blocks)):
-        result = block_diag(*(inv(part) for part in a.blocks))
+        result = block_diag(*(_inverse(part, reciprocal_of) for part in a.blocks))
     elif isinstance(a, Product) and all(map(_square, a.factors)):
-        result = multi_dot((inv(factor) for factor in reversed(a.factors)))
+        result = multi_dot((_inverse(factor, reciprocal_of) for factor in reversed(a.factors)))
     elif isinstance(a, MappedDirectSum) and not a.properties:
         operand = a.block
         return replace(
@@ -859,15 +921,8 @@ def inv(a: Operator) -> Operator:
             if int(a.shape[0]) == 0:
                 return a
             raise ValueError("Cannot invert an operator multiplied by zero")
-        if is_subnormal(weight):
-            return Inverse(a)  # Its reciprocal can overflow.
-        if isinstance(a.terms[0], Inverse) or (
-            type(weight) in (int, float, complex)
-            and np.isfinite(weight)
-            and weight != 0
-            and np.isfinite(1 / weight)
-        ):
-            return Sum((1 / weight,), (inv(a.terms[0]),))
+        if (reciprocal := reciprocal_of(weight, a.terms[0])) is not None:
+            return Sum((reciprocal,), (_inverse(a.terms[0], reciprocal_of),))
         return Inverse(a)
     else:
         return Inverse(a)
@@ -994,7 +1049,7 @@ def inverse_operand(operator):
         for part in parts
     ):
         return None
-    candidate = inv(operator)
+    candidate = _inverse(operator, _coefficient_reciprocal)
     if not any(isinstance(part, Inverse) for part in operators_in(candidate)):
         return candidate
     return None

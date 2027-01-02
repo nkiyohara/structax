@@ -95,6 +95,24 @@ def _solve_columns(system, rhs):
     return k.where(resolved, value, float("nan"))
 
 
+def _dplr_columns(denominator, u, w, inverse, left, right, rhs):
+    """Probe the full inverse action before differentiating either summand."""
+
+    def apply_inverse(inverse, left, right, rhs):
+        return inverse[:, None] * rhs + k.matmul(left, k.matmul(right, rhs))
+
+    fixed = native_backend_of(rhs).stop_gradient
+    source = fixed(rhs)
+    with np.errstate(over="ignore", invalid="ignore"):
+        probe = apply_inverse(fixed(inverse), fixed(left), fixed(right), source)
+        finite = k.all(k.isfinite(probe), axis=0)
+        resolved = finite & _dplr_resolved(
+            fixed(denominator), fixed(u), fixed(w), k.where(finite, probe, 0), source
+        )
+    value = apply_inverse(inverse, left, right, k.where(resolved, rhs, 0))
+    return k.where(resolved, value, float("nan"))
+
+
 def bilinear_step(transition: Operator, b: Array, dt: float | Array) -> tuple[Operator, Array]:
     """Discretize ẋ = A x + B u by the bilinear (Tustin) transform with step dt.
 
@@ -125,9 +143,16 @@ def bilinear_step(transition: Operator, b: Array, dt: float | Array) -> tuple[Op
     rhs = k.where(finite, rhs, 0)
     if isinstance(transition, (Diagonal, Identity)):
         scaled = half * _diagonal_values(transition, b, dtype)
-        denominator = k.where(k.abs(1 - scaled) > 0, 1 - scaled, float("nan"))
-        discrete = diag((1 + scaled) / denominator)
-        value = rhs / denominator[:, None]
+        regular = k.abs(1 - scaled) > 0
+        denominator = k.where(regular, 1 - scaled, 1)
+        discrete = diag(k.where(regular, (1 + scaled) / denominator, float("nan")))
+        # A finite RHS can still overflow in the quotient. Its pullback
+        # would multiply an infinite solution by a zero cotangent.
+        fixed = native_backend_of(rhs).stop_gradient
+        with np.errstate(over="ignore", invalid="ignore"):
+            probe = fixed(rhs) / fixed(denominator)[:, None]
+        finite = finite & k.all(regular) & k.all(k.isfinite(probe), axis=0)
+        value = k.where(finite, rhs, 0) / denominator[:, None]
     elif (base := _dplr_indices(transition, allow_empty=True)) is not None:
         if not n:
             return identity(0, dtype=dtype), b
@@ -138,14 +163,13 @@ def bilinear_step(transition: Operator, b: Array, dt: float | Array) -> tuple[Op
             denominator, u, w, k.maximum(1, k.abs(scaled))
         )
         right, solved = _core_solve(core, right)
-        right = k.where(valid & solved, right, float("nan"))
+        checked_right = k.where(valid & solved, right, float("nan"))
         # Integer weights would make the public NaN policy raise even when
         # only one input column failed and the transition is valid.
-        update = low_rank(2 * left, k.conj(k.transpose(right)))
+        update = low_rank(2 * left, k.conj(k.transpose(checked_right)))
         discrete = Sum((1.0, 1.0), (diag(2 * inverse - 1), update))
-        value = inverse[:, None] * rhs + k.matmul(left, k.matmul(right, rhs))
-        resolved = _dplr_resolved(denominator, u, w, value, rhs)
-        value = k.where(valid & solved & resolved, value, float("nan"))
+        value = _dplr_columns(denominator, u, w, inverse, left, right, rhs)
+        value = k.where(valid & solved, value, float("nan"))
     elif isinstance(transition, Dense):
         if not n:
             return identity(0, dtype=dtype), b

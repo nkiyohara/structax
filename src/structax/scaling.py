@@ -18,7 +18,7 @@ from typing import Any, Literal
 from array_api_compat import array_namespace
 
 from . import kernels as k
-from ._domain import stop_gradient
+from ._domain import guard_derivatives, stop_gradient
 from .api import compute
 from .api import results as execute_results
 from .api.defaults import default_rules
@@ -62,10 +62,9 @@ class _LogKernel(PyTreeNode):
     params: tuple
     tile_size: int = dataclass_field(metadata=STATIC_METADATA)
 
-    def operator(self, f, g):
-        xp = array_namespace(f)
+    def operator(self, f, g, valid):
         if self.entries is not None:
-            return dense(xp.exp((self.entries + f[:, None]) + g))
+            return dense(_plan_exp((self.entries + f[:, None]) + g, valid))
         return tiled_kernel(
             _ScaledBlock(self.function),
             _indices(f, len(f)),
@@ -288,19 +287,33 @@ def _operator_action(kernel, weights, transpose, evaluate):
     ) + peak, action.status
 
 
-def _balanced_operator(kernel, logs, f, g):
+def _plan_exp(x, valid, *, positive=False):
+    xp = array_namespace(x)
+    # An unselected operator sends zero through exp. Keep its saved output finite
+    # and guard the failed value separately so an active derivative still fails.
+    value = xp.exp(x if valid is None else xp.where(valid, x, 0))
+    if positive:
+        value = xp.where(value > 0, value, float("nan"))
+    if valid is None:
+        return value
+    return guard_derivatives(xp.where(valid, value, float("nan")), valid, (x,))
+
+
+def _balanced_operator(kernel, logs, f, g, valid=None):
     """Construct the same operator after balancing its log factors.
 
     Opposite shifts cancel in every entry (Structax.MatrixScaling.gauge).
     A canonical factor can overflow even when both shifted factors are finite.
     """
     if logs is not None:
-        return logs.operator(f, g)
+        return logs.operator(f, g, valid)
     xp = array_namespace(f)
     # Shift the log factors in opposite directions before exponentiating.
-    shift = 0.5 * xp.max(f) - 0.5 * xp.max(g)
-    u, v = xp.exp(f - shift), xp.exp(g + shift)
-    return diag(xp.where(u > 0, u, float("nan"))) @ kernel @ diag(xp.where(v > 0, v, float("nan")))
+    left, right = (f, g) if valid is None else (xp.where(valid, f, 0), xp.where(valid, g, 0))
+    shift = 0.5 * xp.max(left) - 0.5 * xp.max(right)
+    u = _plan_exp(f - shift, valid, positive=True)
+    v = _plan_exp(g + shift, valid, positive=True)
+    return diag(u) @ kernel @ diag(v)
 
 
 def _iterate(kernel, logs, rows, cols, rtol, limit, valid, evaluate):
@@ -450,7 +463,13 @@ def _attach_derivative(
         return sensitivity(inputs, directions[1])
 
     def pullback(inputs, result, cotangent):
-        return None, sensitivity(inputs, cotangent), None, *(None for _ in leaves)
+        # A rejected solution has no sensitivity to propagate through the marginals.
+        bar = backend.cond(
+            xp.all(cotangent == 0),
+            lambda: xp.zeros_like(cotangent),
+            lambda: sensitivity(inputs, cotangent),
+        )
+        return None, bar, None, *(None for _ in leaves)
 
     attach = backend.implicit(lambda point, rhs, status, *arrays: point, jvp=tangent, vjp=pullback)
     point = attach(point, rhs, status, *leaves)
@@ -628,7 +647,7 @@ def matrix_scaling(
     solution = ScalingSolution(
         f,
         g,
-        _balanced_operator(kernel, logs, f, g),
+        _balanced_operator(kernel, logs, f, g, status == int(Status.OK)),
         rows,
         cols,
         er,

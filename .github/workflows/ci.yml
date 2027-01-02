@@ -502,7 +502,7 @@ jobs:
             total=7
             if [[ "$version" == 3.11 ]]; then total=12; fi
             xml="$RUNNER_TEMP/$version.xml"
-            python3 -I candidate/scripts/merge_junit_and_manifests.py reports "$version" "$total" "$xml"
+            python3 -I scripts/merge_junit_and_manifests.py reports "$version" "$total" "$xml"
             python3 -I scripts/check_test_results.py rules "$xml"
             python3 -I candidate/scripts/check_test_results.py rules "$xml"
           done

@@ -1207,6 +1207,9 @@ def _nan_leaf(value, result, path, *, check_exact=True):
         column = result.status_axes[-1:] == ("column",)
         shape = tuple(value.shape)
         ok = xp.reshape(ok, _lane_shape(ok.shape, shape, column=column, event=result._event_axis))
+    if not check_exact:
+        # Masking a copied NaN again would turn its failed derivative into zero.
+        ok = ok | xp.isnan(value)
     return xp.where(ok, value, float("nan"))
 
 
