@@ -92,6 +92,14 @@ def _reverse(steps):
     return tuple(step.reverse() for step in reversed(steps))
 
 
+def _opaque_scale(op):
+    """Whether `op` is a single term under an array weight."""
+    if op.weighted_terms is None:
+        return False
+    weights, _ = op.weighted_terms
+    return len(weights) == 1 and type(weights[0]) not in (int, float, complex)
+
+
 def _check_equivalence(left, right, *, matrix_cut=False):
     """An equality may move existing storage, never manufacture a value or shed a guard."""
     if left.dtype is not None and right.dtype is not None and left.dtype != right.dtype:
@@ -785,6 +793,18 @@ class OperatorEGraph:
         visit(op, prop, self._lookup.evidence[self.find(i)][prop])
         return tuple(steps), tuple(premises)
 
+    def _cancelled_inverse(self, op):
+        """Whether `op` inverts an expression already known to equal an inverse.
+
+        Its class then holds the original operand, so a longer form of it, such as the
+        Woodbury expansion of an expanded inverse, adds nothing and never ends.
+        """
+        source = op.inverse_source
+        if source is None or source.inverse_source is not None:
+            return False
+        members = self._lookup.members[self.find(self._intern(source))]
+        return any(self._lookup.terms[j].operator.inverse_source is not None for j in members)
+
     def _lift_members(self, i, defer_rewrites):
         members = self._lookup.members[self.find(i)]
         if not defer_rewrites or len(members) == 1:
@@ -838,6 +858,9 @@ class OperatorEGraph:
                 if child_root in ancestors:
                     return (child,)
                 op = lookup.terms[child].operator
+                if op.inverse_source is not None and _opaque_scale(term.operator):
+                    # No sum rule reads an expansion of the inverse through the array.
+                    return (child,)
                 representatives: dict[tuple, int] = {}
                 for k in self._lift_members(child, defer_rewrites):
                     if k == child or lookup.terms[k].operator.dtype != op.dtype:
@@ -1102,7 +1125,12 @@ class OperatorEGraph:
         op = self._lookup.terms[i].operator
         inputs = None
         assert trial.rewrites is not None
+        redundant = self._cancelled_inverse(op)
         for rule in trial.rewrites.saturation_rules_for(type(op)):
+            if redundant:
+                trial.tried.add((i, rule))
+                trial.structural.add((i, rule))
+                continue
             if trial.limits is not None and not trial.limits.admits(rule):
                 # Never union through a refused rule: it would hide permitted paths.
                 continue

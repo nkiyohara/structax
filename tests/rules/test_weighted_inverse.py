@@ -1,5 +1,7 @@
 """The inverse of a weighted operator keeps its weight, and plans as if it were divided out."""
 
+import signal
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -8,6 +10,7 @@ from support.arrays import to_host_array
 
 import structax as stx
 from structax.operators import Inverse, Sum, same
+from structax.operators.builders import computed_inverse
 
 PD = stx.positive_definite
 EXACT = (1.0, -1, 2, -4, 0.5, 2j, 1 + 1j, 2**70)
@@ -119,9 +122,6 @@ def _cancelled_trace(a, weight):
 # Each query has a structured plan only if A⁻¹ itself is exposed.
 STRUCTURED = {
     "cancelled product": lambda w: _cancelled_trace(_spd(), w),
-    "banded sum": lambda w: stx.solve(
-        stx.inv(w * stx.inv(_band())) + stx.diag(np.arange(1.0, 7.0)), np.ones(6)
-    ),
     "block sum": lambda w: stx.solve(
         stx.inv(w * stx.block_diag(stx.dense(_matrix(n=3)), stx.diag(np.ones(3))))
         + stx.diag(np.arange(1.0, 7.0)),
@@ -147,26 +147,53 @@ def test_a_rounded_reciprocal_plans_like_an_exact_one(name, weight):
         assert _flops(build(weight)) <= 1.1 * _flops(build(2))
 
 
-@pytest.mark.parametrize("name", ["cancelled product", "banded sum"])
-def test_without_the_rewrite_the_structure_is_lost(name):
+def test_without_the_rewrite_the_structure_is_lost():
     rules = stx.api.default_rules.without("distribute_weighted_inverse")
-    build = STRUCTURED[name]
+    query = STRUCTURED["cancelled product"](3)
     with stx.use_backend("numpy"):
-        try:
-            assert _flops(build(3), rules=rules) > 1.5 * _flops(build(3))
-        except stx.PlanningError:
-            pass  # No structured plan remains at all.
+        assert _flops(query, rules=rules) > 1.5 * _flops(query)
 
 
-def test_an_array_weight_on_an_inverse_keeps_a_structured_sum():
-    weight = np.array(3.0)
-    query = STRUCTURED["banded sum"](weight)
-    band = np.diag(4 * np.ones(6)) - np.eye(6, k=1) - np.eye(6, k=-1)
+@pytest.mark.parametrize("weight", [3, 2, np.array(3.0)])
+def test_an_inverted_inverse_keeps_its_check(weight):
+    a, b = stx.dense(_matrix()), stx.diag(np.arange(1.0, 7.0))
+    for part in (stx.inv(a), stx.inv(a) @ b, stx.kron(stx.inv(a), b)):
+        scaled = Sum((weight,), (part,))
+        result = computed_inverse(scaled)
+        assert type(result) is Inverse and result.operand is scaled
+    # Nothing is dropped here, so a rounded literal leaves the inverse.
+    distributed = computed_inverse(3 * a)
+    assert distributed.weights == (1 / 3,) and same(distributed.terms[0], stx.inv(a))
+
+
+@pytest.fixture
+def deadline():
+    """Fail a plan that never ends, far above the few seconds that it needs."""
+
+    def expire(*_):
+        pytest.fail("the plan did not end in 60 s")
+
+    previous = signal.signal(signal.SIGALRM, expire)
+    signal.alarm(60)
+    yield
+    signal.alarm(0)
+    signal.signal(signal.SIGALRM, previous)
+
+
+@pytest.mark.parametrize("weight", [3, np.array(3.0)], ids=["literal", "array"])
+def test_an_inverted_low_rank_update_ends(weight, deadline):
+    """An expanded inverse under another inverse equals the update that it came from."""
+    d, u = np.arange(1.0, 7.0), np.ones((6, 1))
+    updated = stx.diag(d, PD) + stx.low_rank(u)
+    query = stx.solve(stx.inv(weight * stx.inv(updated)) + stx.diag(d + 1), np.ones(6))
+    expected = np.linalg.solve((np.diag(d) + u @ u.T) / 3 + np.diag(d + 1), np.ones(6))
     with stx.use_backend("numpy"):
-        plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
-        answer = plan.results(query)
+        if isinstance(weight, np.ndarray):
+            with pytest.raises(stx.PlanningError, match="max_dense_entries"):
+                stx.plan(query)
+        limits = stx.Limits(max_dense_entries=36)
+        answer = stx.results(query, limits=limits)
     assert answer.ok
-    expected = np.linalg.solve(band / 3 + np.diag(np.arange(1.0, 7.0)), np.ones(6))
     np.testing.assert_allclose(answer.value, expected, rtol=1e-12)
 
 
@@ -196,8 +223,54 @@ def test_a_named_solve_reads_an_inverse_written_apart(weight):
     np.testing.assert_allclose(answer.value, weight * np.kron(x, x), rtol=1e-9)
 
 
-@pytest.mark.parametrize("weight", [0.0, np.nan])
-def test_a_singular_array_weight_is_reported(weight):
+CHECKED = {
+    "solve": lambda op, b: stx.solve(op, b),
+    "logdet": lambda op, b: stx.slogdet(op),
+    "solve and trace": lambda op, b: (stx.solve(op, b), stx.trace(op)),
+}
+
+
+def _checked(name, weight, entries):
+    """Results for (w A⁻¹)⁻¹ + diag(1, 2)."""
+    a = stx.diag(np.array(entries))
+    op = stx.inv(weight * stx.inv(a)) + stx.diag(np.array([1.0, 2.0]))
+    with stx.use_backend("numpy"):
+        answers = stx.results(CHECKED[name](op, np.ones(2)))
+    return answers if type(answers) is tuple else (answers,)
+
+
+@pytest.mark.parametrize("name", CHECKED)
+@pytest.mark.parametrize("weight", [3, np.array(3.0)], ids=["literal", "array"])
+def test_a_healthy_inverted_inverse_is_ok(name, weight):
+    answers = _checked(name, weight, [2.0, 4.0])
+    assert all(answer.status == stx.Status.OK for answer in answers)
+    expected = {
+        "solve": ([0.6, 0.3],),
+        "logdet": ((1.0, np.log(50 / 9)),),
+        "solve and trace": ([0.6, 0.3], 5.0),
+    }
+    for answer, value in zip(answers, expected[name], strict=True):
+        np.testing.assert_allclose(np.asarray(answer.value), value, rtol=1e-14)
+
+
+@pytest.mark.parametrize("name", CHECKED)
+@pytest.mark.parametrize("weight", [np.inf, 0.0, np.nan])
+def test_an_unusable_array_weight_is_reported(name, weight):
+    for answer in _checked(name, np.array(weight), [2.0, 4.0]):
+        assert answer.status == stx.Status.UNRESOLVED
+        assert np.isnan(answer.value[-1] if name == "logdet" else answer.value).all()
+
+
+@pytest.mark.parametrize("name", CHECKED)
+@pytest.mark.parametrize("weight", [3, np.array(3.0)], ids=["literal", "array"])
+def test_a_singular_inner_inverse_is_reported(name, weight):
+    for answer in _checked(name, weight, [0.0, 4.0]):
+        assert answer.status == stx.Status.UNRESOLVED
+        assert np.isnan(answer.value[-1] if name == "logdet" else answer.value).all()
+
+
+@pytest.mark.parametrize("weight", [np.inf, 0.0, np.nan])
+def test_an_unusable_array_weight_is_reported_without_a_sum(weight):
     a = stx.diag(np.array([2.0, 4.0]))
     with stx.use_backend("numpy"):
         for inverse in (stx.inv(np.array(weight) * a), stx.inv(np.array(weight) * stx.inv(a))):

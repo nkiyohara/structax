@@ -166,6 +166,7 @@ def distribute_weighted_inverse(a: Inverse | Product | Sum) -> Iterator[Operator
 
     The query keeps w. A rounded 1/w belongs to the computation, not to the problem,
     so `certify` still compares the answer with (w A)⁻¹.
+    An array weight and an A⁻¹ inside A stay, because only their solves check them.
     """
     if isinstance(a, Inverse):
         result = _distributed_inverse(a)
