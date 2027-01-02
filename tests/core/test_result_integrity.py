@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 import structax as stx
+from structax.distributions import Gaussian
 from structax.result import worst_status
 
 NAN = float("nan")
@@ -377,3 +378,56 @@ def test_replace_inside_a_full_torch_graph():
     bad, good = function(value, torch.tensor([0, 0]), torch.tensor([0, -1]))
     np.testing.assert_array_equal(bad.numpy(), np.where([False, True], NAN, value.numpy()))
     np.testing.assert_array_equal(good.numpy(), value.numpy())
+
+
+# Distributions that replace a value already carrying its failures
+
+
+@pytest.mark.parametrize("name", BACKENDS)
+@pytest.mark.parametrize("method", ["whiten", "unwhiten"])
+@pytest.mark.parametrize("events", [2, 3], ids=["rectangular", "square"])
+def test_trailing_event_axis_keeps_each_failure_on_its_event(name, method, events):
+    array = arrays(name)
+    x = np.arange(1.0, 3 * events + 1).reshape(events, 3)
+    broken = x.copy()
+    broken[1, 0] = NAN
+    scale = np.sqrt([1.0, 2.0, 4.0])
+    expected = x / scale if method == "whiten" else x * scale
+    with stx.use_backend(name):
+        law = Gaussian.from_covariance(
+            stx.diag(array(np.array([1.0, 2.0, 4.0])), stx.positive_definite),
+            mean=array(np.zeros(3)),
+        )
+        apply = getattr(law, method)
+        good = apply(array(x), event_axis=-1)
+        bad = apply.results(array(broken), event_axis=-1)
+        failed = stx.values(bad)
+    np.testing.assert_allclose(np.asarray(good), expected, rtol=1e-6)
+    assert np.asarray(bad.status).tolist() == [0, 2, 0][:events]
+    expected[1] = NAN
+    np.testing.assert_allclose(np.asarray(failed), expected, rtol=1e-6)
+
+
+@pytest.mark.parametrize("name", ["jax", pytest.param("torch", marks=pytest.mark.torch)])
+@pytest.mark.parametrize("read", ["mean", "log_prob", "chained"])
+def test_failed_factored_gaussian_has_nan_derivatives(name, read):
+    array = arrays(name)
+    grad = jax.grad if name == "jax" else pytest.importorskip("torch").func.grad
+    ones = array(np.ones(3))
+
+    def value(variances):
+        law = Gaussian.from_covariance(
+            stx.diag(variances, stx.positive_definite), mean=ones * 2
+        ).factor()
+        if read == "mean":
+            return law.mean().sum()
+        if read == "log_prob":
+            return law.log_prob(ones)
+        outer = stx.diag(ones, stx.positive_definite)
+        return Gaussian.from_covariance(outer, mean=law.mean.results()).mean().sum()
+
+    good = np.array([1.0, 2.0, 4.0])
+    slope = (1 / good**2 - 1 / good) / 2 if read == "log_prob" else np.zeros(3)
+    with stx.use_backend(name):
+        np.testing.assert_allclose(np.asarray(grad(value)(array(good))), slope, atol=1e-6)
+        assert np.isnan(np.asarray(grad(value)(array(np.array([1.0, -2.0, 4.0]))))).all()
