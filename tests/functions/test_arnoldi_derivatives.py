@@ -242,6 +242,11 @@ def _corner(a):
     return a, first, np.outer(first, last), last
 
 
+def _large_corner(a, size):
+    """The same entry with inputs large enough to lift it out of the underflow range."""
+    return a, *(size * x for x in _corner(a)[1:])
+
+
 def _spectral_reference(a, b, e, bar, f, slope):
     """Daleckii–Krein formula for a symmetric block-diagonal operator."""
     w, u = la.eigh(a)
@@ -262,10 +267,35 @@ def _trigonometric_reference(a, b, e, bar, part):
     return frechet(a, e) @ b, frechet(a.T, np.outer(bar, b))
 
 
+def _shifted_reference(a, b, e, bar):
+    """Derivatives of exp, with exp of the shift and the input sizes applied last.
+
+    The exponential of the shift alone can underflow even in double precision.
+    """
+    shift = a[0, 0]
+    chain = a - shift * np.eye(len(a))
+    size, width, seed = (abs(x).max() for x in (b, e, bar))
+
+    def frechet(x, y):
+        return la.expm_frechet(x, y, compute_expm=False)
+
+    tangent = frechet(chain, e / width) @ (b / size)
+    gradient = frechet(chain.T, np.outer(bar / seed, b / size))
+    return (
+        tangent * np.exp(shift + np.log(width) + np.log(size)),
+        gradient * np.exp(shift + np.log(seed) + np.log(size)),
+    )
+
+
 _TWO_CLUSTERS = np.eye(6, k=-1) + np.diag([0, 1, 1, 0, 1, 0]) / 32
 _EXP = np.exp, np.exp
 _ROOT = (lambda x: x**-0.5), (lambda x: -0.5 * x**-1.5)
 _LOG = np.log, (lambda x: 1 / x)
+_TANH = np.tanh, (lambda x: np.cosh(x) ** -2.0)
+_SHIFT = "shift"
+# The coefficients exp(−80) / 7! and exp(−730) / 7! underflow in their dtype.
+_SHIFTED_CHAIN = 40 * np.eye(4, k=-1) - 80 * np.eye(4)
+_SHIFTED_CHAIN_DOUBLE = 300 * np.eye(4, k=-1) - 730 * np.eye(4)
 # In each case two evaluations of the interpolant can agree, or their difference
 # can hide below a slope elsewhere in the spectrum, while both are wrong.
 UNRELIABLE = {
@@ -279,16 +309,29 @@ UNRELIABLE = {
     "clusters-cos": (stx.linalg.cosm, _corner(_TWO_CLUSTERS), np.float64, np.real),
     "underflow": (stx.expm, _corner(36 * np.eye(20, k=-1)), np.float32, None),
 }
+# Here the coefficient is lost before or while the two evaluations are compared.
+LOST = {
+    "shifted-underflow": (stx.expm, _large_corner(_SHIFTED_CHAIN, 1e13), np.float32, _SHIFT),
+    "shifted-underflow-double": (
+        stx.expm,
+        _large_corner(_SHIFTED_CHAIN_DOUBLE, 1e150),
+        np.float64,
+        _SHIFT,
+    ),
+    "saturated-slope": (stx.linalg.tanhm, _corner(np.array([[10.0]])), np.float32, _TANH),
+}
 
 
 def _hard_case(name):
-    function, data, dtype, form = UNRELIABLE[name]
+    function, data, dtype, form = (UNRELIABLE | LOST)[name]
     a, b, e, bar = data
     if form is None:
         reference = (
             la.expm_frechet(a, e, compute_expm=False) @ b,
             la.expm_frechet(a.T, np.outer(bar, b), compute_expm=False),
         )
+    elif form is _SHIFT:
+        reference = _shifted_reference(*data)
     elif isinstance(form, tuple):
         reference = _spectral_reference(*data, *form)
     else:
@@ -317,6 +360,100 @@ def test_unreliable_interpolation_never_passes(name):
     assert np.isfinite(value).all()
     for actual, target in zip((tangent, back(bar)[0]), expected, strict=True):
         _accurate_or_nan(np.asarray(actual), target, a.dtype)
+
+
+@pytest.mark.parametrize(
+    "name,shift,link,size",
+    [("shifted-underflow", 80, 40, 1e13), ("shifted-underflow-double", 730, 300, 1e150)],
+)
+def test_shifted_chain_references_match_known_entries(name, shift, link, size):
+    _, _, expected = _hard_case(name)
+    entry = np.exp(6 * np.log(link) + 2 * np.log(size) - shift) / factorial(7)
+    np.testing.assert_allclose(expected[0][-1], entry, rtol=1e-8)
+
+
+@pytest.mark.parametrize("name", LOST)
+def test_lost_coefficients_never_pass(name):
+    action, (a, b, e, bar), expected = _hard_case(name)
+    a, b, e, bar = map(jnp.asarray, (a, b, e, bar))
+    _, tangent = jax.jvp(lambda x: action(x, b), (a,), (e,))
+    _, back = jax.vjp(lambda x: action(x, b), a)
+    for actual, target in zip((tangent, back(bar)[0]), expected, strict=True):
+        _accurate_or_nan(np.asarray(actual), target, a.dtype)
+
+
+# The product of the direction and the right-hand side leaves the range of the
+# dtype in the first three cases, although the derivative itself does not. Strong
+# decay alone is no reason to fail.
+SCALARS = [
+    (np.float32, 87.0, 1e-19),
+    (np.float32, 87.0, 1e-23),
+    (np.float64, 707.0, 1e-154),
+    (np.float32, -20.0, 1e19),
+    (np.float32, -80.0, 1.0),
+    (np.float32, -100.0, 1.0),
+    (np.float64, -800.0, 1.0),
+]
+
+
+def _scalar_case(dtype, exponent, size):
+    """Data for exp on a 1×1 matrix, and d exp(a) e b in an order that stays in range."""
+    a = np.array([[exponent]], dtype=dtype)
+    small = np.array([size], dtype=dtype)
+    return (a, small, small[:, None], small), np.exp(exponent) * size * size
+
+
+def _check_scalar(actual, expected, dtype):
+    info = np.finfo(dtype)
+    # Below the normal range only the absolute size is meaningful.
+    np.testing.assert_allclose(actual, expected, rtol=20 * info.eps, atol=info.tiny)
+
+
+@pytest.mark.parametrize("dtype,exponent,size", SCALARS)
+def test_extreme_scales_keep_the_derivative(dtype, exponent, size):
+    data, expected = _scalar_case(dtype, exponent, size)
+    _, tangent, gradient = _derivatives(*data, 1)
+    _check_scalar(tangent[0], expected, dtype)
+    _check_scalar(gradient[0, 0], expected, dtype)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_scaling_does_not_hide_an_unreliable_derivative(dtype):
+    # The verdict depends on the operator only, not on the size of the inputs.
+    size = 1e-15 if dtype == np.float32 else 1e-100
+    a, b, e, bar = (x.astype(dtype) for x in _corner(_TWO_CLUSTERS))
+    _, *derivatives = _derivatives(a, size * b, size * e, size * bar, len(a))
+    for derivative in derivatives:
+        assert np.isnan(derivative).all()
+
+
+STATIONARY = [
+    (function, n, dtype, size)
+    for function in ("cosm", "coshm")
+    for n, dtype, size in [
+        (1, np.float32, 1.0),
+        (1, np.float64, 1.0),
+        (3, np.float32, 1e6),
+        (3, np.float64, 1.0),
+    ]
+]
+
+
+def _stationary_action(function, n):
+    method = stx.methods.ArnoldiFunction(num_steps=n)
+    f = getattr(stx.linalg, function)
+    return lambda x, b: stx.compute(stx.apply(f(stx.dense(x)), b, method=method), limits=LIMITS)
+
+
+@pytest.mark.parametrize("function,n,dtype,size", STATIONARY)
+def test_stationary_points_have_zero_derivatives(function, n, dtype, size):
+    action = _stationary_action(function, n)
+    zero, identity = jnp.zeros((n, n), dtype=dtype), jnp.eye(n, dtype=dtype)
+    first = identity[0]
+    _, tangent = jax.jvp(lambda x: action(x, first), (zero,), (size * identity,))
+    _, back = jax.vjp(lambda x: action(x, first), zero)
+    np.testing.assert_array_equal(tangent, 0)
+    np.testing.assert_array_equal(back(size * first)[0], 0)
 
 
 @pytest.mark.parametrize("compiled", [False, True])
@@ -458,3 +595,53 @@ def test_torch_function_transforms(transform):
             )
             expected = np.einsum("ijk,bjk->bi", jacobian, directions)
         np.testing.assert_allclose(to_host_array(actual), expected, rtol=1e-10, atol=1e-12)
+
+
+def _torch_derivatives(torch, action, a, b, e, bar):
+    forward = torch.autograd.forward_ad
+    with forward.dual_level():
+        tangent = forward.unpack_dual(action(forward.make_dual(a, e), b)).tangent
+        tangent = to_host_array(tangent)
+    a = a.clone().requires_grad_()
+    (gradient,) = torch.autograd.grad(action(a, b), a, bar)
+    return tangent, to_host_array(gradient)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("name", LOST)
+def test_torch_lost_coefficients_never_pass(name):
+    torch = pytest.importorskip("torch")
+    with stx.use_backend("torch"):
+        action, arrays, expected = _hard_case(name)
+        derivatives = _torch_derivatives(torch, action, *map(torch.tensor, arrays))
+        for actual, target in zip(derivatives, expected, strict=True):
+            _accurate_or_nan(actual, target, arrays[0].dtype)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("dtype,exponent,size", SCALARS)
+def test_torch_extreme_scales_keep_the_derivative(dtype, exponent, size):
+    torch = pytest.importorskip("torch")
+    with stx.use_backend("torch"):
+        data, expected = _scalar_case(dtype, exponent, size)
+
+        def action(x, rhs):
+            return stx.compute(_action(x, rhs, 1), limits=LIMITS)
+
+        tangent, gradient = _torch_derivatives(torch, action, *map(torch.tensor, data))
+        _check_scalar(tangent[0], expected, dtype)
+        _check_scalar(gradient[0, 0], expected, dtype)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("function,n,dtype,size", STATIONARY)
+def test_torch_stationary_points_have_zero_derivatives(function, n, dtype, size):
+    torch = pytest.importorskip("torch")
+    with stx.use_backend("torch"):
+        identity = torch.tensor(np.eye(n, dtype=dtype))
+        first = identity[0]
+        derivatives = _torch_derivatives(
+            torch, _stationary_action(function, n), 0 * identity, first, size * identity, first
+        )
+        for derivative in derivatives:
+            np.testing.assert_array_equal(derivative, 0)

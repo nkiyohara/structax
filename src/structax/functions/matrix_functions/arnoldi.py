@@ -9,6 +9,7 @@ import numpy as np
 from ... import checks, kernels
 from ...backends import working_dtype
 from ...calculus.derivatives import operator_variation
+from ...calculus.differentials import times_power
 from ...ir import ask, guard, hold, measure, require
 from ...kernels.linalg import semisep_matrix_exponential as matrix_exponential
 from ...methods import Arnoldi, ArnoldiFunction, TaylorExp, iteration_tolerance
@@ -505,7 +506,11 @@ def _interpolants(a, held, i):
         tuple(kernels.gather(x, order) for x in data)
         for data in ((nodes, mapped, active), (moved, image, active))
     )
-    return hermite(a, *first), hermite(a, *second, perturbed=True)
+    dtype = working_dtype(nodes.dtype, "complex")
+    return tuple(
+        (points, [kernels.astype(w, dtype=dtype) for w in weights])
+        for points, weights in (hermite(a, *first), hermite(a, *second, perturbed=True))
+    )
 
 
 def _frechet(h, newton, size, change, rhs):
@@ -530,34 +535,82 @@ def _frechet(h, newton, size, change, rhs):
     return result, total
 
 
-def _checked_frechet(a, held, i, change, rhs, weight, *, adjoint=False):
-    """Return L(H, E) rhs, or zero and a failed flag if it is not reliable.
+def _power_of_two(x):
+    """The p for which the largest component of x / 2ᵖ lies in [1/2, 1)."""
+    peak = kernels.max(kernels.component_abs(x))
+    usable = kernels.isfinite(peak) & (peak > 0)
+    return kernels.frexp(kernels.where(usable, peak, 1))[1]
+
+
+def _unit_scaled(x):
+    power = _power_of_two(x)
+    return times_power(x, -power), power
+
+
+def _lifted(first, second, size):
+    """Scale the coefficients of both interpolants by 2⁻ᵖ if all are small, and return p.
+
+    A change near the underflow threshold would otherwise vanish again as soon
+    as it multiplies a matrix below order one. Large coefficients stay as they
+    are, since scaling them down could lose the small ones.
+    """
+    count = len(first)
+    weights = kernels.stack((kernels.stack(tuple(first)), kernels.stack(tuple(second))))
+    weights = kernels.where(kernels.arange(n=count) < 2 * size, weights, 0)
+    power = -kernels.maximum(-_power_of_two(weights), 0)
+    weights = times_power(weights, -power)
+    first, second = ([row[j] for j in range(count)] for row in (weights[0], weights[1]))
+    return first, second, power
+
+
+def _checked_frechet(a, held, i, change, rhs, power, *, adjoint=False):
+    """Return 2ᵖ L(H, E) rhs for p = power, or zero and a failed flag if it is not reliable.
+
+    E and rhs must be scaled to order one, so that their product can neither
+    underflow nor overflow before it meets f. Everything is compared before the
+    powers of two are restored.
 
     The response to perturbed interpolation data and the cancellation in the
-    sum may not exceed √ε of the output. ``weight`` is the size of the direction
-    and the right-hand side. Rounding the direction alone already changes the
-    output by about ε min|f′| weight, so an error below that level is accepted.
-    Nothing here scales with the largest slope: a remote eigenvalue cannot
-    hide an error in the rest of the spectrum.
+    sum may not exceed √ε of the output. Rounding the direction alone already
+    changes the output by about ε min|f′| ‖E‖ ‖rhs‖, so an error below that level
+    is accepted. Where f and f′ both underflow, so is an error below tiny / ε of
+    the output. Nothing here scales with the largest slope: a remote
+    eigenvalue cannot hide an error in the rest of the spectrum.
     """
     h, size = held[f"core_{i}"], held[f"size_{i}"]
     nodes, present = held[f"nodes_{i}"], held[f"present_{i}"]
-    newtons = _interpolants(a, held, i)
+    (points, first), (moved, second) = _interpolants(a, held, i)
+    first, second, lift = _lifted(first, second, size)
     if adjoint:
         h = h.conj().T
-        newtons = tuple((kernels.conj(x), [kernels.conj(w) for w in c]) for x, c in newtons)
-    (result, total), (other, _) = (_frechet(h, data, size, change, rhs) for data in newtons)
-    eps = float(np.finfo(h.dtype).eps)
+        points, moved = kernels.conj(points), kernels.conj(moved)
+        first, second = ([kernels.conj(w) for w in weights] for weights in (first, second))
+    result, total = _frechet(h, (points, first), size, change, rhs)
+    other, _ = _frechet(h, (moved, second), size, change, rhs)
+    info = np.finfo(h.dtype)
+    eps, tiny = float(info.eps), float(info.tiny)
+    small = tiny / eps**0.5
     slopes = kernels.abs(a.function.slope(nodes))
+    # A slope alone can also vanish at a stationary point or by cancellation.
+    vanishing = present & (slopes < small) & (kernels.abs(held[f"mapped_{i}"]) < small)
     slopes = kernels.where(present & kernels.isfinite(slopes), slopes, float("inf"))
     slope = -kernels.max(-slopes)
-    floor = eps * kernels.where(kernels.isfinite(slope), slope, 0) * weight
+    # With inputs of moderate size, this error stays below tiny / ε after scaling.
+    underflow = ~kernels.all(~vanishing) & (power <= info.nmant // 2)
+    floor = eps * times_power(kernels.where(kernels.isfinite(slope), slope, 0), -lift)
+    small = times_power(kernels.constant(value=small, dtype=info.dtype), -lift)
+    floor += kernels.where(underflow, small, 0)
+    # The adjoint direction already includes the right-hand side.
+    weight = _length(change) * (1 if adjoint else _length(rhs))
     error = _length(result - other) + eps * total
-    passed = kernels.isfinite(error) & (error <= eps**0.5 * _length(result) + floor)
+    passed = kernels.isfinite(error) & (error <= eps**0.5 * _length(result) + floor * weight)
+    result = times_power(result, power + lift)
+    finite = kernels.all(kernels.isfinite(result))
     # A zero direction has a zero derivative however the interpolation behaves.
-    passed |= kernels.eq(weight, 0)
+    # The factors are scaled, so their product vanishes only if one of them does.
+    passed = (passed & finite) | kernels.eq(weight, 0)
     # Keep a rejected column out of the sums shared with the healthy ones.
-    usable = passed & kernels.all(kernels.isfinite(result))
+    usable = passed & finite
     return kernels.where(usable, result, 0), passed
 
 
@@ -575,8 +628,9 @@ def _generic_tangent(query, d, held):
     for i in range(int(fixed.shape[1])):
         q = held[f"basis_{i}"]
         change = d(lambda x, q=q: q.conj().T @ operator_variation(a.operand, x.operator.operand, q))
-        rhs = q.conj().T @ fixed[:, i]
-        result, valid = _checked_frechet(a, held, i, change, rhs, _length(change) * _length(rhs))
+        change, power = _unit_scaled(change)
+        rhs, shift = _unit_scaled(q.conj().T @ fixed[:, i])
+        result, valid = _checked_frechet(a, held, i, change, rhs, power + shift)
         result += held[f"function_{i}"] @ (q.conj().T @ changes[:, i])
         output.append((q @ result)[:, None])
         passed.append(valid)
@@ -592,13 +646,12 @@ def _generic_gradient(query, cotangent, held):
     gradients, passed = [], []
     for i in range(int(fixed.shape[1])):
         q = held[f"basis_{i}"]
-        rhs, bar = q.conj().T @ fixed[:, i], q.conj().T @ bars[:, i]
+        rhs, power = _unit_scaled(q.conj().T @ fixed[:, i])
+        bar, shift = _unit_scaled(q.conj().T @ bars[:, i])
         # Re⟨bar, L(H, E) rhs⟩ = Re⟨L(Hᴴ, bar rhsᴴ), E⟩ for every E.
         seed = bar[:, None] * rhs.conj()[None, :]
         identity = kernels.eye(n=int(rhs.shape[0]), dtype=seed.dtype)
-        gradient, valid = _checked_frechet(
-            a, held, i, seed, identity, _length(bar) * _length(rhs), adjoint=True
-        )
+        gradient, valid = _checked_frechet(a, held, i, seed, identity, power + shift, adjoint=True)
         gradients.append(gradient)
         passed.append(valid)
 
