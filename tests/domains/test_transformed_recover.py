@@ -157,8 +157,8 @@ def test_healthy_projected_gramian_trace(backend, kind):
     expected = np.sum(b[:, 0] ** 2 / denom)
     dd = 2 * (d if discrete else 1) * b[:, 0] ** 2 / denom**2
     db = 2 * b / denom[:, None]
+    xp = jnp if backend == "jax" else pytest.importorskip("torch")
     with stx.use_backend(backend):
-        xp = jnp if backend == "jax" else pytest.importorskip("torch")
 
         def loss(d, b):
             z = _solve(xp, kind, d, b).value
@@ -260,12 +260,12 @@ def test_nonfinite_log_parameter(compiled):
 @pytest.mark.parametrize("backend", ["jax", "torch"])
 @pytest.mark.parametrize("bad,banded", [(np.nan, False), (np.inf, False), (np.nan, True)])
 def test_nonfinite_discrete_projection(backend, bad, banded):
+    if backend == "jax":
+        xp, vjp = jnp, jax.vjp
+    else:
+        torch = pytest.importorskip("torch")
+        xp, vjp = torch, torch.func.vjp
     with stx.use_backend(backend):
-        if backend == "jax":
-            xp, vjp = jnp, jax.vjp
-        else:
-            torch = pytest.importorskip("torch")
-            xp, vjp = torch, torch.func.vjp
         edge = xp.asarray([0.1], dtype=xp.float64)
 
         def solve(first, b):
