@@ -1,6 +1,9 @@
 """A failed status stays visible through reductions, `python -O` and `dataclasses.replace`."""
 
 import copy
+import copyreg
+import io
+import pickle
 import subprocess
 import sys
 from dataclasses import replace
@@ -380,6 +383,80 @@ def test_replace_inside_a_full_torch_graph():
     np.testing.assert_array_equal(good.numpy(), value.numpy())
 
 
+# Trust that a caller did not state
+
+
+class LegacyPickler(pickle.Pickler):
+    """Write a result as v0.8.0 did, with its mask flag stored under `_masked`."""
+
+    def reducer_override(self, item):
+        if type(item) is not stx.Result:
+            return NotImplemented
+        state = {
+            name: getattr(item, name) for name in ("value", "status", "diagnostics", "status_axes")
+        }
+        return copyreg.__newobj__, (stx.Result,), {**state, "_masked": bool(item._masked)}
+
+
+@pytest.mark.parametrize("trusted", [True, False])
+def test_legacy_pickle_cannot_state_trust_for_replaced_fields(trusted):
+    value = np.array([[0.5, 0.5], [0.25, 0.25]])
+    source = solved("numpy") if trusted else answer((value, value), np.array(0))
+    stream = io.BytesIO()
+    LegacyPickler(stream).dump(source)
+    old = pickle.loads(stream.getvalue())
+    assert "_masked" not in vars(old) and bool(old._masked) is trusted
+    if not trusted:
+        assert np.isnan(stx.values(replace(old, status=np.array(3)))[0]).all()
+        return
+    assert stx.values(old) is old.value
+    bad = stx.values(replace(old, status=codes(0, -1)))
+    np.testing.assert_array_equal(bad, np.where([False, True], NAN, source.value))
+    fresh = stx.values(replace(replace(old, status=codes(0, 3)), value=source.value + 1))
+    np.testing.assert_array_equal(fresh, np.where([False, True], NAN, source.value + 1))
+
+
+@pytest.mark.parametrize("masked", [None, False])
+def test_explicit_distrust_masks_every_replaced_field(masked):
+    r = answer(np.ones((2, 2)), codes(0, 0), status_axes=("column",))
+    bad = replace(r, status=codes(0, -1), _masked=masked)
+    np.testing.assert_array_equal(stx.values(bad), [[1.0, NAN]] * 2)
+    fresh = replace(bad, value=np.full((2, 2), 2.0), _masked=masked)
+    np.testing.assert_array_equal(stx.values(fresh), [[2.0, NAN]] * 2)
+    rows = replace(bad, value=np.ones((2, 2)), status_axes=("batch",), _masked=masked)
+    np.testing.assert_array_equal(stx.values(rows), [[1.0, 1.0], [NAN, NAN]])
+    np.testing.assert_array_equal(stx.values(replace(r, _masked=masked)), np.ones((2, 2)))
+    trusted = replace(r, status=codes(0, -1), _masked=True)
+    assert stx.values(trusted) is r.value
+
+
+def test_mask_argument_reads_as_the_state_of_the_record():
+    masked = answer(np.ones((2, 2)), codes(0, 0), status_axes=("column",))
+    plain = answer(np.ones(2), np.array(0))
+    assert masked._masked and not plain._masked
+    assert stx.Result._masked is None
+    for r in (masked, plain):
+        with pytest.raises(AttributeError, match="constructor argument"):
+            object.__setattr__(r, "_masked", True)
+    # Passing the state on is a copy, not a statement of trust.
+    bad = stx.Result(
+        masked.value,
+        codes(0, 3),
+        masked.diagnostics,
+        _masked=masked._masked,
+        status_axes=("column",),
+    )
+    np.testing.assert_array_equal(stx.values(bad), [[1.0, NAN]] * 2)
+
+
+def test_rebuilt_record_can_be_copied():
+    leaves, tree = jax.tree.flatten(solved("jax"))
+    r = jax.tree.unflatten(tree, leaves)
+    clone = copy.copy(r)
+    assert clone.value is r.value and clone._masked
+    assert np.isnan(stx.values(replace(clone, status=jnp.asarray(codes(0, 3))))[:, 1]).all()
+
+
 # Distributions that replace a value already carrying its failures
 
 
@@ -431,3 +508,71 @@ def test_failed_factored_gaussian_has_nan_derivatives(name, read):
     with stx.use_backend(name):
         np.testing.assert_allclose(np.asarray(grad(value)(array(good))), slope, atol=1e-6)
         assert np.isnan(np.asarray(grad(value)(array(np.array([1.0, -2.0, 4.0]))))).all()
+
+
+@pytest.mark.parametrize("name", BACKENDS)
+@pytest.mark.parametrize("method", ["whiten", "unwhiten"])
+@pytest.mark.parametrize(
+    "batch,axis,roles",
+    [
+        ((2,), -1, ("batch",)),
+        ((3,), -1, ("batch",)),
+        ((2,), 0, ("column",)),
+        ((3,), 0, ("column",)),
+        ((2, 2), -1, ("batch", "batch")),
+        ((3, 2), 1, ("batch", "column")),
+        ((2, 2), 0, None),
+        ((3, 2), 0, None),
+        ((3, 2, 2), 1, None),
+    ],
+    ids=str,
+)
+def test_replaced_coordinates_keep_their_observation_axes(name, method, batch, axis, roles):
+    array = arrays(name)
+    x = np.arange(1.0, 2 * np.prod(batch) + 1).reshape(*batch, 2)
+    x[(0,) * len(batch)] = NAN
+    with stx.use_backend(name):
+        law = Gaussian.from_covariance(
+            stx.diag(array(np.array([4.0, 9.0])), stx.positive_definite), event_axis=axis
+        )
+        r = getattr(law, method).results(array(np.moveaxis(x, -1, axis)))
+    if roles is not None:
+        assert r.status_axes == roles
+    scale = np.array([2.0, 3.0])
+    expected = np.moveaxis(x / scale if method == "whiten" else x * scale, -1, axis)
+
+    def read(result):
+        return np.asarray(stx.values(result))
+
+    status = np.asarray(r.status).copy()
+    assert status.shape == batch and np.count_nonzero(status) == 1
+    np.testing.assert_allclose(read(r), expected, rtol=1e-6)
+    same = dict(status=array(status.copy())), dict(value=array(np.asarray(r.value).copy()))
+    for change in (*same, {**same[0], **same[1]}):
+        np.testing.assert_array_equal(read(replace(r, **change)), read(r))
+    # A new failure covers one whole observation and leaves the others alone.
+    status[(-1,) * len(batch)] = 3
+    x[(-1,) * len(batch)] = NAN
+    lost = np.moveaxis(x / scale if method == "whiten" else x * scale, -1, axis)
+    np.testing.assert_allclose(read(replace(r, status=array(status))), lost, rtol=1e-6)
+
+
+def test_replaced_coordinates_follow_a_leading_mapped_axis():
+    law = Gaussian.from_covariance(stx.diag(jnp.array([4.0, 9.0]), stx.positive_definite))
+    x = jnp.arange(1.0, 25.0).reshape(3, 2, 2, 2).at[1, :, 0, 1].set(jnp.nan)
+    r = jax.vmap(law.whiten.results)(x)
+    assert r.status.shape == (3, 2, 2) and r.status[1, 0, 1] != 0
+    again = replace(r, status=r.status + 0)
+    np.testing.assert_array_equal(stx.values(again), r.value)
+    assert np.isfinite(np.delete(np.asarray(stx.values(again)), 1, axis=0)).all()
+
+
+def test_recover_selects_row_observations():
+    law = Gaussian.from_covariance(
+        stx.diag(jnp.array([4.0, 9.0]), stx.positive_definite), event_axis=-1
+    )
+    good = law.whiten.results(jnp.ones((2, 2)))
+    bad = law.whiten.results(jnp.array([[jnp.nan, jnp.nan], [3.0, 4.0]]))
+    np.testing.assert_allclose(
+        stx.recover(bad, good).unwrap(), [[1 / 2, 1 / 3], [3 / 2, 4 / 3]], rtol=1e-6
+    )

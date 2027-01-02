@@ -359,15 +359,31 @@ DIAGNOSTIC_FIELDS = frozenset(
 )
 
 
-class _CopiedRecord:
-    """The record itself, or None on its class.
+class _MaskOrigin:
+    """The record that `dataclasses.replace` copies, true if its value is masked."""
 
-    `dataclasses.replace` reads every constructor argument that the caller omits
-    from the source record. This default tells the constructor about that source.
+    __slots__ = ("record",)
+
+    def __init__(self, record):
+        self.record = record
+
+    def __bool__(self):
+        return self.record._premasked
+
+
+class _MaskArgument:
+    """The `_masked` constructor argument, which is never stored on a record.
+
+    `dataclasses.replace` reads each argument that the caller omits from the source
+    record. Reading this one names the source, so the constructor can tell a copied
+    mask from an explicit ``_masked=True``. The class attribute is the default, None.
     """
 
     def __get__(self, record, owner=None):
-        return record
+        return None if record is None else _MaskOrigin(record)
+
+    def __set__(self, record, value):
+        raise AttributeError("_masked is a constructor argument")
 
 
 @dataclass(frozen=True, repr=False)
@@ -393,16 +409,19 @@ class Result(PyTreeNode, Generic[T]):
     diagnostics: Diagnostics
     _: KW_ONLY
     # Pass True only if the value already carries the failures of this status.
-    _masked: InitVar[Any] = _CopiedRecord()
-    _premasked: bool = static(default=False, repr=False, compare=False)
+    _masked: InitVar[Any] = _MaskArgument()
+    # Derived by the constructor, so `replace` cannot pass it on by itself.
+    _premasked: bool = static(init=False, default=False, repr=False, compare=False)
+    # The one value axis that `status` lacks, counted from the end, for a layout
+    # that `status_axes` cannot express.
+    _event_axis: int | None = static(default=None, repr=False, compare=False)
     status_axes: tuple[Literal["batch", "column"], ...] = static(default=None)
 
     def __post_init__(self, _masked):
         if _prepare is not None:
             _prepare()
-        source = _masked if isinstance(_masked, Result) else None
-        if source is None and _masked is not None:
-            object.__setattr__(self, "_premasked", bool(_masked))
+        source = _masked.record if isinstance(_masked, _MaskOrigin) else None
+        object.__setattr__(self, "_premasked", bool(_masked))
         # Mapped transforms prepend axes and retain the original static roles.
         shape = tuple(getattr(self.status, "shape", ()))
         axes = self.status_axes
@@ -427,6 +446,10 @@ class Result(PyTreeNode, Generic[T]):
         ):
             raise ValueError("status_axes must label each status axis as batch or a final column")
 
+        if source is not None and self.status_axes != source.status_axes:
+            # New roles describe the canonical layout.
+            object.__setattr__(self, "_event_axis", None)
+
         # Mask before vmap can move the axes, even for a prebuilt result.
         # The static _premasked flag must agree across eager and traced branches.
         if (
@@ -438,7 +461,7 @@ class Result(PyTreeNode, Generic[T]):
                 and self.status_axes == source.status_axes
             )
         ):
-            # The copied flag describes the source, not the replaced fields.
+            # The copied mask describes the source, not the replaced fields.
             object.__setattr__(self, "_premasked", False)
             object.__setattr__(self, "value", _map_results(self, "mask"))
             object.__setattr__(self, "_premasked", True)
@@ -452,6 +475,15 @@ class Result(PyTreeNode, Generic[T]):
         ):
             object.__setattr__(self, "value", _nan_leaf(self.value, self, "output"))
             object.__setattr__(self, "_premasked", True)
+
+    def __setstate__(self, state):
+        """Restore a pickle or a copy, including one that stored `_masked` itself."""
+        attributes, slots = state if isinstance(state, tuple) else (state, None)
+        values = {**(attributes or {}), **(slots or {})}
+        if "_masked" in values:
+            values["_premasked"] = bool(values.pop("_masked"))
+        for name, value in values.items():
+            object.__setattr__(self, name, value)
 
     def _restore_axes(self):
         """Keep the column role when a PyTree transform changes the batch rank."""
@@ -833,7 +865,10 @@ def _recover(candidate, fallback):
                 values[f.name] = select(x, y, sharing)
         # Graph capture needs ordinary constructors to return frozen records.
         # Operator constructors, conversely, may perform numerical checks.
-        if isinstance(a, (Result, Diagnostics)):
+        if isinstance(a, Result):
+            masked = values.pop("_premasked")
+            return Result(**values, _masked=masked)
+        if isinstance(a, Diagnostics):
             return type(a)(**values)
         result = object.__new__(type(a))
         for name, value in values.items():
@@ -1049,7 +1084,11 @@ def _nan_leaf(value, result, path, *, check_exact=True):
     if ok.ndim and ok.ndim < getattr(value, "ndim", 0):
         shape = tuple(value.shape)
         padding = (1,) * (len(shape) - ok.ndim)
-        if result.status_axes[-1:] == ("column",):
+        event = result._event_axis
+        if event is not None and len(shape) == ok.ndim + 1:
+            split = len(shape) + event
+            ok = xp.reshape(ok, (*ok.shape[:split], 1, *ok.shape[split:]))
+        elif result.status_axes[-1:] == ("column",):
             ok = xp.reshape(ok, (*ok.shape[:-1], *padding, ok.shape[-1]))
         else:
             ok = xp.reshape(ok, (*ok.shape, *padding))

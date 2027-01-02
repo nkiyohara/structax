@@ -126,7 +126,15 @@ def _transform(model, x, event_axis, inverse, *, df_status=None):
         value, mean, answer, status=status, batch=batch, event_shape=(columns.shape[0],)
     )
     value = kernels.moveaxis(answer.value, source=0, destination=axis)
-    return replace(answer, value=value, _masked=True)
+    trailing = len(batch) - axis
+    roles, event = answer.status_axes, None
+    if answer.status.shape:
+        if trailing < 2:
+            roles = ("batch",) * axis + ("column",) * trailing
+        else:
+            # Two batch axes follow the events, which the roles cannot express.
+            event = -trailing - 1
+    return replace(answer, value=value, _masked=True, status_axes=roles, _event_axis=event)
 
 
 def _checked_entries(values, *, semidefinite=False):
