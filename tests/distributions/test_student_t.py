@@ -282,6 +282,69 @@ def test_torch_event_transforms(mode):
         torch.testing.assert_close(actual, expected, rtol=1e-14, atol=0)
 
 
+def _check_mixed_events(array, grad, axis, bad):
+    rows = np.array([[3.0, 1.0], [bad, 0.0], [1.0, 2.0]])
+    if axis == 0:
+        # The second batch has no failures. The event axis precedes both batch axes.
+        rows = np.stack((rows, rows[[2, 0, 2]]))
+    events = np.moveaxis(rows, -1, axis)
+    args = array(events.copy()), array(np.eye(2)), array(np.float64(4))
+
+    def loss(x, scale, df, target):
+        law = StudentT.from_scale(df, stx.dense(scale), event_axis=axis)
+        if target == "sum":
+            return law.log_prob(x).sum()
+        if target == "first":
+            return law.log_prob(x).reshape(-1)[0]
+        answer = law.log_prob.results(x)
+        fallback = replace(answer, value=array(np.zeros(rows.shape[:-1])), status=answer.status * 0)
+        return stx.recover(answer, fallback).value.sum()
+
+    derivative = grad(loss, argnums=(0, 1, 2))
+    dx, dscale, ddf = derivative(*args, "sum")
+    flat = rows.reshape(-1, 2).copy()
+    flat[1] = 0
+    q = (flat**2).sum(axis=1)
+    weight = 6 / (4 + q)
+    expected = -weight[:, None] * flat
+    expected[1] = np.nan
+
+    def event_rows(dx):
+        return np.moveaxis(to_host_array(dx), axis, -1).reshape(-1, 2)
+
+    np.testing.assert_allclose(event_rows(dx), expected, rtol=1e-14, atol=0)
+    assert np.isnan(to_host_array(dscale)).all()
+    assert np.isnan(to_host_array(ddf))
+
+    # In two dimensions the normalizer is independent of df.
+    dx, dscale, ddf = derivative(*args, "first")
+    np.testing.assert_allclose(event_rows(dx)[0], expected[0], rtol=1e-14, atol=0)
+    np.testing.assert_array_equal(event_rows(dx)[1:], 0)
+    matrix = (weight[0] * np.outer(flat[0], flat[0]) - np.eye(2)) / 2
+    slope = (weight[0] * q[0] / 4 - np.log1p(q[0] / 4)) / 2
+    np.testing.assert_allclose(to_host_array(dscale), matrix, rtol=1e-14, atol=0)
+    np.testing.assert_allclose(to_host_array(ddf), slope, rtol=1e-14, atol=0)
+
+    expected[1] = 0
+    recovered, _, _ = derivative(*args, "recover")
+    np.testing.assert_allclose(event_rows(recovered), expected, rtol=1e-14, atol=0)
+
+
+@pytest.mark.parametrize("axis", [-1, 0])
+@pytest.mark.parametrize("bad", [np.nan, np.inf, 1e200])
+def test_mixed_event_gradients(axis, bad):
+    _check_mixed_events(jnp.asarray, jax.grad, axis, bad)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("axis", [-1, 0])
+@pytest.mark.parametrize("bad", [np.nan, np.inf, 1e200])
+def test_torch_mixed_event_gradients(axis, bad):
+    torch = pytest.importorskip("torch")
+    with stx.use_backend("torch"):
+        _check_mixed_events(torch.as_tensor, torch.func.grad, axis, bad)
+
+
 @pytest.mark.parametrize("form", ["scale", "inverse_scale"])
 @pytest.mark.parametrize("dtype,far", DISTANT_EVENTS)
 @pytest.mark.parametrize("mode", [jax.jacfwd, jax.jacrev])

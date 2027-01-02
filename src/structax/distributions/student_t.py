@@ -158,6 +158,32 @@ def _log_tail(quadratic, df, n, scale):
     return backend_of(df).apply_jvp(value, tangent, quadratic, df, scale)[0]
 
 
+def _connect_events(value, valid, x):
+    """Fail only the event columns that receive a nonzero cotangent."""
+    xp = array_namespace(value)
+
+    def tangent(arguments, directions, result):
+        change = directions[0] if directions[0] is not None else xp.zeros_like(result)
+        return xp.where(arguments[1], change, float("nan"))
+
+    def pullback(arguments, result, seed):
+        if seed is None:
+            return None, None, None
+        _, ok, events = arguments
+        # The density has its original batch shape, while _columns flattened
+        # those axes in the input. Broadcast over coordinates within each event.
+        failed = xp.reshape(~ok & (seed != 0), events.shape[1:])
+        direct = xp.where(failed, xp.full_like(events, float("nan")), xp.zeros_like(events))
+        return seed, None, direct
+
+    def second(arguments, result, seeds, directions):
+        return None, None, None
+
+    return backend_of(value).implicit(
+        lambda value, valid, x: value, jvp=tangent, vjp=pullback, second=second
+    )(value, valid, x)
+
+
 @dataclass(frozen=True, eq=False, init=False)
 class StudentT(PyTreeNode):
     """A Student-t distribution with scalar degrees of freedom and an operator scale.
@@ -379,7 +405,8 @@ class StudentT(PyTreeNode):
         # Substitution can remove the path to x. Restore the failed derivative
         # only for active unresolved events, preserving the invalid-df policy.
         valid = answer.status != int(Status.UNRESOLVED)
-        return replace(answer, value=_connect(answer.value, valid, self, x))
+        shared = _connect(answer.value, valid, self)
+        return replace(answer, value=_connect_events(shared, valid, x))
 
     @domain_function
     def whiten(self, x, *, event_axis: int | None = None) -> Result[Any]:
