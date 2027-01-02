@@ -31,7 +31,7 @@ def test_parallel_composition_preserves_independent_solve_status(backend):
         )
 
     run = jax.jit(compose) if backend.name == "jax" else compose
-    *values, codes = run(left, right)
+    *values, codes = parallel._masked(run(left, right))
     np.testing.assert_array_equal(to_host_array(codes), [2, 0, 1, 3])
     assert to_host_array(codes).dtype == np.int32
     for x, expected in zip(values, [1, 3, 2, 2, 1], strict=True):

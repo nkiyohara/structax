@@ -112,17 +112,19 @@ def _blocked_scan(combine, elements):
         tail = xp.zeros((unused, *a.shape[1:]), dtype=a.dtype, device=backend.device_of(a))
         return xp.concat((a, tail), axis=0).reshape((-1, width, *a.shape[1:]))
 
-    def read(work, positions):
-        return tuple(a.reshape((-1, *a.shape[2:]))[positions] for a in work)
-
     def step(work, row):
-        i, pairs = row
-        result = combine(read(work, pairs[:, 0]), read(work, pairs[:, 1]))
+        i, source_rows, lanes = row
+        # Gather both operands in the carry's layout. The transpose can then
+        # scatter once per field without copying a flattened carry at every step.
+        inputs = tuple(a[source_rows, lanes] for a in work)
+        result = combine(tuple(x[:, 0] for x in inputs), tuple(x[:, 1] for x in inputs))
         return tuple(k.set_at(a, i, b) for a, b in zip(work, result, strict=True)), ()
 
     targets = indices(np.arange(initial, initial + count, dtype=np.int32))
-    work, _ = k.scan(step, tuple(map(allocate, elements)), (targets, indices(rows)))
-    return read(work, indices(slots))
+    schedule = targets, indices(rows // width), indices(rows % width)
+    work, _ = k.scan(step, tuple(map(allocate, elements)), schedule)
+    positions = indices(slots)
+    return tuple(a.reshape((-1, *a.shape[2:]))[positions] for a in work)
 
 
 def _symmetrize(a):
@@ -140,16 +142,14 @@ def execute_results(query, **options):
     return Result((first.value, second.value), status, Diagnostics(), status_axes=first.status_axes)
 
 
-def _combine(left, right, *, limits, rules, verify_residuals, defer_mask=False):
+def _combine(left, right, *, limits, rules, verify_residuals):
     """Särkkä–García-Fernández's five-element Gaussian filtering operator.
 
     Temporal Parallelization of Bayesian Smoothers, IEEE TAC 66 (2021),
     https://doi.org/10.1109/TAC.2020.2976316, equations (15)–(16).
     """
-    if defer_mask:
-        left, right = _masked(left), _masked(right)
-    ai, bi, ci, ei, ji, left_status = left
-    aj, bj, cj, ej, jj, right_status = right
+    ai, bi, ci, ei, ji, left_status = _masked(left)
+    aj, bj, cj, ej, jj, right_status = _masked(right)
     if not ai.shape[0]:
         return left
     xp = array_namespace(ai)
@@ -179,8 +179,7 @@ def _combine(left, right, *, limits, rules, verify_residuals, defer_mask=False):
         _mv(information, message) + ei,
         _symmetrize(weight @ ai + ji),
     )
-    result = _checked_elements(values, status)
-    return result if defer_mask else _masked(result)
+    return _checked_elements(values, status)
 
 
 def parallel_filter(data: Observations, update, *, limits, rules, verify_residuals):
@@ -201,9 +200,7 @@ def parallel_filter(data: Observations, update, *, limits, rules, verify_residua
 
     # Input validation has already recorded any covariance violation. Restore
     # Hermitian storage on the messages before entering the single scan.
-    combine = partial(
-        _combine, defer_mask=True, limits=limits, rules=rules, verify_residuals=verify_residuals
-    )
+    combine = partial(_combine, limits=limits, rules=rules, verify_residuals=verify_residuals)
     elements = _checked_elements(
         (
             transitions - gain_hf,
