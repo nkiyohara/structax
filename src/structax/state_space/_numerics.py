@@ -10,7 +10,7 @@ from ..api import batch
 from ..api import results as execute_results
 from ..backends import array_dtype, native_backend_of
 from ..fields import array_leaves, map_leaves
-from ..operators import dense
+from ..operators import dense, diag
 from ..properties import positive_definite
 from ..queries import logdet, solve
 from ..result import Diagnostics, Result, Status
@@ -110,14 +110,22 @@ def _result(value, status, *, diagnostics=None):
     return Result(value, status, Diagnostics() if diagnostics is None else diagnostics)
 
 
-def _pd(a, rhs, limits, rules, verify_residuals, *, per_step=False):
-    """One checked Cholesky plan for a solve and log determinant, optionally batched."""
+def _pd(a, rhs, limits, rules, verify_residuals, *, per_step=False, scalar=False):
+    """One checked plan for a solve and log determinant, optionally batched.
+
+    With `scalar`, plan an exactly Hermitian 1×1 matrix as a diagonal. Division and
+    a logarithm replace the factorization and both substitutions. The planner still
+    applies the limits, checks positivity and verifies the residual of every column.
+    """
+    scalar = scalar and a.shape[-1] == 1
+    if scalar:
+        a = a[..., 0]
 
     def queries(a, rhs):
-        op = dense(a, positive_definite)
+        op = diag(a, positive_definite) if scalar else dense(a, positive_definite)
         return solve(op, rhs), logdet(op)
 
-    query = batch(queries, a, rhs) if a.ndim == 3 else queries(a, rhs)
+    query = batch(queries, a, rhs) if rhs.ndim == 3 else queries(a, rhs)
     pair = execute_results(query, limits=limits, rules=rules, verify_residuals=verify_residuals)
     solved, determinant = cast(tuple[Result, Result], pair)
     xp = array_namespace(a)
@@ -160,6 +168,7 @@ def _innovation(mean, p, h, r, y, *, limits, rules, verify_residuals, projected=
         rules,
         verify_residuals=verify_residuals,
         per_step=True,
+        scalar=True,
     )
     # Callers validate P₀, Q and R first. An innovation that is not positive here
     # was lost to rounding, so it breaks no promise made about the model.
