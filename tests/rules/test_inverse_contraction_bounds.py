@@ -18,7 +18,8 @@ def _limits(stream):
 
 @pytest.mark.parametrize("stream", [True, False])
 @pytest.mark.parametrize(
-    "dtype,condition", [(np.float64, 1e8), (np.float64, 1e10), (np.float32, 1e4)]
+    "dtype,condition",
+    [(np.float64, 1e8), (np.float64, 1e10), (np.float64, 1e12), (np.float32, 1e4)],
 )
 def test_squared_inverse_trace(stream, dtype, condition):
     k = np.array([[1 + 2 / condition, 1], [1, 1 + 2 / condition]], dtype)
@@ -130,7 +131,11 @@ def test_projected_cholesky_gram(backend, rotate):
 
         plan = stx.plan(query(0))
         assert "trace_cholesky_gram" in {r.name for r in plan.rules_used}
-        assert [i.op for i in plan._program.body].count("solve_triangular") == 1
+        assert [i.op for i in plan._program.body].count("cholesky") == 1
+        solves = [i for i in plan._program.body if i.op == "solve_triangular"]
+        assert len(solves) == 2
+        assert solves[0].inputs[0] == solves[1].inputs[0]
+        assert [dict(i.static)["orientation"] for i in solves] == ["plain", "adjoint"]
         assert int(plan.results(query(0)).status) == stx.Status.UNRESOLVED
         healthy = plan.results(query(4))
         assert healthy.ok

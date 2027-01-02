@@ -661,7 +661,7 @@ def _inverse_scale(a):
     return None if scale is None else (scale, 0, coefficient.shape[0])
 
 
-def _inverse_resolved(powers, lengths, scale, exponent, width, *, squared=False):
+def _inverse_resolved(powers, lengths, scale, exponent, width):
     # Normalize to the largest column exponent before summing squares. The
     # product is below one iff its final binary exponent is nonpositive.
     peak = kernels.max(powers)
@@ -669,9 +669,6 @@ def _inverse_resolved(powers, lengths, scale, exponent, width, *, squared=False)
     fraction, shift = kernels.frexp(scale)
     gain = norm * fraction
     shift = peak + shift + exponent
-    if squared:
-        gain = gain * gain
-        shift = shift + shift
     growth = gain * pivot_tolerance(width, lengths.dtype)
     _, power = kernels.frexp(growth)
     return kernels.all(lengths > 0) & kernels.isfinite(growth) & (growth > 0) & (power + shift <= 0)
@@ -746,8 +743,8 @@ def _projection_growth(power, length, scale, source_power, source):
     bound, exponent, width = scale
     fraction, shift = kernels.frexp(bound)
     # Conservative fallback for a partial projection with no dual solve.
-    # Full inverse columns and Hermitian sandwiches have independent
-    # acceptance tests below, so high gain alone need not reject them.
+    # Use the two-sided perturbation test whenever both solutions
+    # are available, so high gain alone need not reject the result.
     eps = pivot_tolerance(1, length.dtype, c=1)
     floor = max(eps**0.5, pivot_tolerance(width, length.dtype))
     growth = length * fraction * floor
@@ -764,16 +761,51 @@ def _projection_growth(power, length, scale, source_power, source):
     return ok | zero
 
 
-def _checked_columns(powers, lengths, inactive, scale, *, whole, start=0):
-    """An exposed inverse can establish resolution for all entries at once."""
-    unit = kernels.ones(inactive.shape, dtype=lengths.dtype)
-    end = start + inactive.shape[0]
-    ok = _projection_growth(powers[start:end], lengths[start:end], scale, 0, unit)
-    # An entirely zero multiplier retains the exposed inverse domain check.
-    ok = ok | (inactive & ~kernels.all(inactive))
-    if whole:
-        ok = ok | _inverse_resolved(powers, lengths, *scale)
-    return require(ok)
+def _norm_product(x, y):
+    power, length = x
+    shift, other = y
+    return power + shift, length * other
+
+
+def _resolved_projection(value, scale, sensitivity, source):
+    """Bound |δ(uᴴ A⁻¹ v)| by w ε ‖A‖ ‖A⁻ᴴ u‖ ‖A⁻¹ v‖.
+
+    Compare each entry before reducing a trace. The natural absolute scale
+    ‖u‖ ‖v‖ / ‖A‖ permits orthogonal projections of well-conditioned solves
+    to vanish. Neither the inverse gain nor a sum of absolute dot-product
+    terms belongs in this floor. Carry binary exponents outside the products.
+    """
+    bound, exponent, width = scale
+    fraction, shift = kernels.frexp(bound)
+    shift = shift + exponent
+    sensitivity_power, norm = sensitivity
+    source_power, magnitude = source
+    growth = norm * fraction * pivot_tolerance(width, norm.dtype)
+    power = sensitivity_power + shift
+
+    def below(error, error_power, target, target_power):
+        _, extra = kernels.frexp(error / kernels.where(target > 0, target, 1))
+        return (target > 0) & (extra + error_power <= target_power)
+
+    output, output_power = kernels.frexp(kernels.abs(value))
+    relative = below(growth, power, output, output_power)
+    absolute = below(growth * fraction, power + shift, magnitude, source_power)
+    zero = kernels.eq(magnitude, 0) & kernels.eq(growth, 0)
+    return zero | (kernels.isfinite(growth) & (growth > 0) & (relative | absolute))
+
+
+def _pair_check(value, scale, column, solved, multiplier):
+    dual = scaled_length(column)
+    source = scaled_length(multiplier)
+    sensitivity = _norm_product(dual, scaled_length(solved))
+    ok = _resolved_projection(value, scale, sensitivity, source)
+    return ok, *dual, kernels.eq(source[1], 0)
+
+
+def _pair_status(scale, checks):
+    ok, powers, lengths, inactive = checks
+    # A completely zero multiplier still exposes the inverse's domain.
+    return require(ok & (~kernels.all(inactive) | _inverse_resolved(powers, lengths, *scale)))
 
 
 def _hermitian_projection(a):
@@ -794,32 +826,21 @@ def _hermitian_projection(a):
     return None
 
 
+def _gram_status(values, scale, solved, rhs):
+    # For Hermitian A, the primal and adjoint solution coincide.
+    solution = scaled_length(solved)
+    source = scaled_length(rhs)
+    return require(
+        _resolved_projection(
+            values, scale, _norm_product(solution, solution), _norm_product(source, source)
+        )
+    )
+
+
 def _gram_entries(inverse, rhs, scale):
-    """For z = A⁻¹ g with Hermitian A, the dual solve is also z.
-    Compare w ε ‖A‖ ‖z‖² with the absolute contraction before summation.
-    """
     solved = cast(Value, ask(apply(inverse, rhs)))
     values = kernels.sum(kernels.conj(rhs) * solved, axis=0)
-    bound, exponent, width = scale
-    power, length = scaled_length(solved)
-    source_power, source = scaled_length(rhs)
-    x = kernels.ldexp(rhs, -source_power)
-    y = kernels.ldexp(solved, -power)
-    magnitude = kernels.sum(kernels.abs(x) * kernels.abs(y), axis=0)
-    fraction, shift = kernels.frexp(bound)
-    growth = length * length * fraction * pivot_tolerance(width, length.dtype)
-    ratio = growth / kernels.where(magnitude > 0, magnitude, 1)
-    _, extra = kernels.frexp(ratio)
-    ok = (
-        (magnitude > 0)
-        & kernels.isfinite(ratio)
-        & (ratio > 0)
-        & (extra + shift + exponent + power <= source_power)
-    )
-    # An indefinite Hermitian form can vanish even on nonzero columns.
-    # Retain a normwise scale for those cancellations.
-    fallback = _projection_growth(power, length, scale, source_power, source)
-    return guard(values, require(ok | fallback))
+    return guard(values, _gram_status(values, scale, solved, rhs))
 
 
 def _projected_matrix(a):
@@ -839,7 +860,7 @@ def _projected_matrix(a):
 
 
 def _projected_product(query):
-    """Contract solved columns at the narrow cut, using only one solve per inverse."""
+    """Contract at the narrow cut and reuse stored inverse rows for dual solves."""
     left, right = _thin_product_halves(query.operator)
     row, col, count = query.span()
     _, dtype = query.output_spec(frozenset())
@@ -861,17 +882,11 @@ def _projected_product(query):
     y = _projected_matrix(right)
     rows, columns = x[:, row : row + count], y[:, col : col + count]
     result = as_original(kernels.sum(rows * columns, axis=0), dtype)
-    for part, other, full, start, multiplier in (
-        (left, right, x, row, columns),
-        (right, left, y, col, rows),
-    ):
+    for part, full, selected, multiplier in ((left, x, rows, columns), (right, y, columns, rows)):
         if isinstance(part, Inverse) and (scale := _inverse_scale(part)) is not None:
-            powers, lengths = scaled_length(full)
-            inactive = kernels.all(kernels.eq(multiplier, 0), axis=0)
-            status = _checked_columns(
-                powers, lengths, inactive, scale, whole=not _has_inverse(other), start=start
-            )
-            result = guard(result, status)
+            solved = kernels.transpose(full) @ multiplier
+            checks = _pair_check(result, scale, selected, solved, multiplier)
+            result = guard(result, _pair_status(scale, checks))
     return result
 
 
@@ -917,10 +932,9 @@ def _streamed_growth(a, scale):
     return _inverse_growth(powers, lengths, *scale)
 
 
-def _streamed_pair(a, dtype):
-    """For a full diagonal, contract each row of A⁻¹ with its multiplier
-    column (or vice versa). Retain the lengths for a whole-inverse test
-    without another solve or an n × n temporary.
+def _streamed_pair(a, dtype, row, col, count):
+    """Solve on the multiplier and the corresponding dual unit vector.
+    Both solves share the coefficient factorization and use vector workspace.
     """
     if not isinstance(a, Product) or len(a.factors) != 2 or a.shape[0] != a.shape[1]:
         return None
@@ -929,6 +943,7 @@ def _streamed_pair(a, dtype):
         inverse, multiplier = left.T, right
     elif isinstance(right, Inverse) and not _has_inverse(left):
         inverse, multiplier = right, left.T
+        row, col = col, row
     else:
         return None
     scale = _inverse_scale(inverse)
@@ -937,16 +952,14 @@ def _streamed_pair(a, dtype):
     order = inverse.shape[0]
 
     def entry(i):
-        column = ask(apply(inverse, kernels.one_hot(i, n=order, dtype=dtype)))
-        other = _product_column(multiplier, i, dtype)
-        power, length = scaled_length(column)
-        return kernels.sum(column * other), power, length, kernels.all(kernels.eq(other, 0))
+        column = ask(apply(inverse, kernels.one_hot(i + row, n=order, dtype=dtype)))
+        other = _product_column(multiplier, i + col, dtype)
+        solved = ask(apply(inverse.T, other))
+        value = kernels.sum(column * other)
+        return value, *_pair_check(value, scale, column, solved, other)
 
-    values, powers, lengths, inactive = kernels.map(
-        entry, kernels.arange(n=order), count=order, column_loop=True
-    )
-    status = _checked_columns(powers, lengths, inactive, scale, whole=True)
-    return guard(as_original(values, dtype), status)
+    values, *checks = kernels.map(entry, kernels.arange(n=count), count=count, column_loop=True)
+    return guard(as_original(values, dtype), _pair_status(scale, checks))
 
 
 @reduction(
@@ -973,7 +986,7 @@ def diagonal_by_columns(a: Operator, offset: int) -> Array:
             return _gram_entries(inverse, _product_column(basis, i, dtype), scale)
 
         return as_original(kernels.map(gram, kernels.arange(n=n), count=n, column_loop=True), dtype)
-    if not offset and (pair := _streamed_pair(a, dtype)) is not None:
+    if (pair := _streamed_pair(a, dtype, row, col, n)) is not None:
         return pair
 
     def entry(i):
@@ -1060,13 +1073,42 @@ def _cuts(a):
         )
 
 
+def _inverse_variation_trace(matrix, weight, entries, scale):
+    """For B = K⁻¹, P = V B and F = B P, δF = -B δK F - F δK B.
+
+    Only diag(F) is needed. Bound its two perturbations with column
+    and row norms of F, using the triangle inequality on B P to avoid
+    another matrix product. In particular P is near I in the pullback
+    where V is a copy of K, even when B itself has high gain.
+    """
+    product = entries @ matrix
+    rows = kernels.transpose(matrix)
+    values = kernels.sum(rows * product, axis=0)
+
+    def lengths(x):
+        return kernels.sqrt(kernels.sum_squares(x))
+
+    # Apply triangle inequalities to the columns and rows of B P.
+    columns = lengths(matrix)
+    product_rows = lengths(kernels.transpose(product))
+    column_bounds = kernels.transpose(kernels.abs(product)) @ columns
+    row_bounds = kernels.abs(matrix) @ product_rows
+    sensitivity = lengths(rows) * column_bounds + row_bounds * columns
+    bound, exponent, _ = scale
+    fraction, shift = kernels.frexp(bound)
+    # ‖P‖F / ‖B‖F is a lower bound for ‖V‖, without rescanning V.
+    v = lengths(product_rows) / lengths(columns)
+    source = (-shift - exponent, v / fraction)
+    ok = _resolved_projection(values, scale, (0, sensitivity), source)
+    return guard(kernels.sum(ask(apply(weight, values))), require(ok))
+
+
 @reduction(Trace, forms=_cuts, proof="Structax.Closure.trace_mul")
 def trace_of_stored_product(a: Product, forms: Any) -> Array:
     """tr(A B) = Σᵢⱼ Aᵢⱼ Bⱼᵢ for two stored matrices, cut anywhere in the product."""
     if _has_inverse(a):
         # The pullback of diag(K⁻¹) pairs K⁻¹ D K⁻¹ with a variation
-        # of K. Form the checked inverse once and reuse the same columns
-        # on both sides of D instead of solving against two full RHS.
+        # of K. Reuse the same inverse and contract at D.
         if len(a.factors) == 4:
             first, weight, third, variation = a.factors
             if (
@@ -1076,12 +1118,8 @@ def trace_of_stored_product(a: Product, forms: Any) -> Array:
                 and (scale := _inverse_scale(first)) is not None
             ):
                 matrix = cast(Value, ask(dense_entries(first)))
-                # Both inverse factors can amplify the same perturbation.
-                stable = _inverse_resolved(*scaled_length(matrix), *scale, squared=True)
-                matrix = guard(matrix, require(stable))
-                weighted = ask(apply(weight, matrix))
                 entries = variation.in_orientation(variation.matrix)
-                return kernels.sum((matrix @ weighted) * kernels.transpose(entries))
+                return _inverse_variation_trace(matrix, weight, entries, scale)
         return kernels.sum(_checked_product(diagonal(a)))
     left, right = map(_dense_form_matrix, forms)
     return kernels.sum(left * kernels.transpose(right))
@@ -1157,51 +1195,62 @@ def trace_in_eigenbasis(a: Product, forms: Any) -> Array:
     return as_original(kernels.sum(reciprocal * entries), trace(a).output_spec(frozenset())[1])
 
 
-def _cholesky_gram(a: Operator) -> Operator | None:
+def _cholesky_gram(query):
+    a = query.operator
+    if isinstance(query, DiagonalEntries):
+        # Only traces admit cyclic permutations. For the diagonal the
+        # columns of G must index the actual output entries.
+        if query.offset or not isinstance(a, Product) or len(a.factors) != 3:
+            return None
+        left, middle, right = a.factors
+        if (
+            isinstance(middle, Inverse)
+            and isinstance(right, Dense)
+            and factored_forms.adjoint_pair(left, right)
+        ):
+            return right
+        return None
     parts = _inverse_and_rest(a)
     return None if parts is None else factored_forms.gram_factor(parts[1])
 
 
 @reduction(
-    Trace,
-    where=lambda a: _cholesky_gram(a) is not None,
+    (Trace, DiagonalEntries),
+    where=lambda query: _cholesky_gram(query) is not None,
     forms=_inverse_form(factored_forms.sqrt_factor),
     proof="Structax.ClosureIdentities.trace_cholesky_gram",
 )
-def trace_cholesky_gram(a: Product, forms: Any) -> Array:
-    """tr(A⁻¹ R Rᴴ) = ‖L⁻¹ R‖²_F for A = L Lᴴ: one triangular solve per column of R,
-    without A⁻¹ or a product of side n × n. A Cholesky factor accepts a singular or
-    non-Hermitian A, so its pivots and a stored A are checked."""
+def trace_cholesky_gram(query: Trace | DiagonalEntries, forms: Any) -> Array:
+    """Each gᴴ A⁻¹ g = ‖L⁻¹ g‖² for A = L Lᴴ. Sum the entries for a trace.
+    Reuse L for the adjoint solve without forming A⁻¹ or the Gram matrix."""
     cholesky = factored_forms.sqrt_factor.parts(forms[0])
     assert cholesky is not None
     (root,) = cholesky
-    factor = _cholesky_gram(a)
+    factor = _cholesky_gram(query)
     assert factor is not None
     rhs = ask(dense_entries(factor))
     whitened = ask(apply(inv(root), rhs))
-    total = kernels.sum(kernels.real(kernels.conj(whitened) * whitened))
-    parts = _inverse_and_rest(a)
+    values = kernels.sum_squares(whitened)
+    parts = _inverse_and_rest(query.operator)
     assert parts is not None
     coefficient = parts[0]
-    total = guard(total, *cholesky_checks(coefficient, root))
+    values = guard(values, *cholesky_checks(coefficient, root))
     if int(coefficient.shape[0]) and (bound := coefficient.norm_bound()) is not None:
-        # gᴴ A⁻¹ g = ‖L⁻¹ g‖². Check its Rayleigh quotient on each
-        # column without solving a second triangular system.
-        power, length = scaled_length(whitened)
-        source_power, source = scaled_length(rhs)
-        fraction, shift = kernels.frexp(bound)
-        ratio = length / kernels.where(source > 0, source, 1)
-        growth = ratio * ratio * fraction * pivot_tolerance(coefficient.shape[0], length.dtype)
-        _, extra = kernels.frexp(growth)
-        ok = (
-            (source > 0)
-            & (growth > 0)
-            & kernels.isfinite(growth)
-            & (extra + shift + 2 * (power - source_power) <= 0)
-        )
-        zero = kernels.eq(source, 0) & kernels.eq(length, 0)
-        total = guard(total, require(ok | zero))
-    return as_original(total, trace(a).output_spec(frozenset())[1])
+        if isinstance(root, Triangular):
+            # The forward solve already checked these same pivots.
+            solved = kernels.solve_triangular(
+                root.matrix,
+                whitened,
+                lower=root.lower,
+                unit=root.unit,
+                orientation=cast(Triangular, root.H).orientation,
+            )
+        else:
+            solved = ask(apply(inv(root.H), whitened))
+        scale = (bound, 0, coefficient.shape[0])
+        values = guard(values, _gram_status(values, scale, solved, rhs))
+    answer = kernels.sum(values) if isinstance(query, Trace) else values
+    return as_original(answer, query.output_spec(frozenset())[1])
 
 
 @reduction(DiagonalEntries, proof="Structax.Closure.sparse_entry")

@@ -9,6 +9,7 @@ import pytest
 
 import structax as stx
 from structax.ir.program import column_loops
+from structax.queries import DiagonalEntries
 
 
 def _matrix(dtype):
@@ -243,3 +244,89 @@ def test_covariance_inverse_diagonal_joint_cost():
         assert int(plan.joint_cost.forward.flops) < 2 * n**3
         assert int(plan.joint_cost.reverse.flops) < 6 * n**3
         assert [i.op for i in plan._program.body].count("solve_triangular") == 1
+
+
+@pytest.mark.parametrize(
+    "dtype,conditions", [(np.float32, (100, 200, 1000)), (np.float64, (1e7, 1e8, 1e10))]
+)
+@pytest.mark.parametrize("pd", [False, True])
+def test_inverse_diagonal_projected_pullback(dtype, conditions, pd):
+    with stx.use_backend("jax"):
+        weights = jnp.array([1, 2], dtype=dtype)
+
+        @jax.jit
+        @jax.value_and_grad
+        def objective(k):
+            coefficient = stx.dense(k, stx.positive_definite) if pd else stx.dense(k)
+            entries = stx.compute(stx.diagonal(stx.inv(coefficient)), errors="nan")
+            return weights @ entries
+
+        for condition in conditions:
+            k = np.array([[1 + 2 / condition, 1], [1, 1 + 2 / condition]], dtype)
+            inverse = _exact_inverse(k)
+            value, gradient = objective(jnp.asarray(k))
+            expected = -(inverse @ np.diag([1, 2]) @ inverse).astype(float)
+            tol = 4 * np.finfo(dtype).eps * condition
+            np.testing.assert_allclose(value, 3 * float(inverse[0, 0]), rtol=tol)
+            np.testing.assert_allclose(gradient, expected, rtol=tol)
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("t", [1e-8, 1e-9])
+def test_cancelling_projected_entry(stream, t):
+    k = np.array([[1, 0.7, 0.3], [0.7, 0.49 + t, 0.21], [0.3, 0.21, 0.09 + t]])
+    m = np.zeros((3, 3))
+    m[:, 1] = [0, 1.432267632051065e-08, 1.0000000028043132]
+    exact = _exact_inverse(k) @ np.vectorize(Fraction)(m)
+    assert Fraction(9, 10) < exact[1, 1] < Fraction(13, 10)
+    assert exact[2, 1] > 10**7
+    with stx.use_backend("numpy"):
+        product = stx.inv(stx.dense(k)) @ stx.dense(m)
+        for a in (product, product.T):
+            for query in (stx.trace, stx.diagonal):
+                result = stx.results(query(a), limits=_limits(stream))
+                assert int(result.status) == stx.Status.UNRESOLVED
+
+
+@pytest.mark.parametrize("backend", ["numpy", "jax"])
+@pytest.mark.parametrize("dtype,condition", [(np.float32, 1e6), (np.float64, 3e15)])
+def test_gram_small_component_in_sensitive_direction(backend, dtype, condition):
+    # A small component along the last eigenvector barely changes the
+    # whitened length, but dominates the norm of the full solution.
+    q = np.linalg.qr(np.random.default_rng(8).normal(size=(5, 5)))[0]
+    k = (q * [1, 0.8, 0.5, 0.3, 1 / condition]) @ q.T
+    k = ((k + k.T) / 2).astype(dtype)
+    good = q[:, :1].astype(dtype)
+    bad = (q[:, :1] + (10 / np.sqrt(condition)) * q[:, -1:]).astype(dtype)
+    words = np.vectorize(lambda x: Fraction(float(x)))(bad)
+    exact = float((words.T @ _exact_inverse(k) @ words)[0, 0])
+    assert 50 < exact < 200
+    xp = np if backend == "numpy" else jnp
+    with stx.use_backend(backend):
+        inverse = stx.inv(stx.dense(xp.asarray(k), stx.positive_definite))
+
+        def queries(column):
+            g = stx.dense(xp.asarray(column))
+            return (
+                stx.trace(g.T @ inverse @ g),
+                stx.trace(inverse @ g @ g.T),
+                stx.diagonal(g.T @ inverse @ g),
+            )
+
+        for sensitive, benign in zip(queries(bad), queries(good), strict=True):
+            plans = [stx.plan(sensitive)]
+            if isinstance(sensitive, DiagonalEntries):
+                # Exercise the shared dual-solve check independently of the
+                # Cholesky-specific reduction and of a dense Gram readout.
+                plans.append(
+                    stx.plan(
+                        sensitive,
+                        limits=_limits(True),
+                        rules=stx.api.default_rules.without("trace_cholesky_gram"),
+                    )
+                )
+            for plan in plans:
+                assert int(plan.results(sensitive).status) == stx.Status.UNRESOLVED
+                healthy = plan.results(benign)
+                assert healthy.ok
+                np.testing.assert_allclose(healthy.value, 1, rtol=32 * np.finfo(dtype).eps)
