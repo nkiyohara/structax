@@ -89,7 +89,7 @@ def _adjoints_agree(lower, diagonal, upper):
     finite, matches = entries_match(diagonal, _transpose(diagonal), rows * cols, width)
     # Upper block i connects the rows of block i to the columns of block i + 1.
     off_finite, off_matches = entries_match(upper, _transpose(lower), rows[:-1] * cols[1:], width)
-    return finite & off_finite, matches & off_matches
+    return finite & off_finite & matches & off_matches
 
 
 def block_tridiagonal_cholesky(a: BlockBanded) -> Operator:
@@ -103,11 +103,9 @@ def block_tridiagonal_cholesky(a: BlockBanded) -> Operator:
         return k.matmul(off, _adjoint(off)), factor, off
 
     _, factors, off = semiseparable_factor_scan(step, state, diagonal, k.pad(lower, after=1))
-    finite, matches = _adjoints_agree(lower, diagonal, upper)
-    holds = matches & k.all(k.isfinite(factors))
-    status = verify_promise(positive_definite, a, k.where(finite, holds, True))
-    statuses = require(finite), status
-    root = BlockBidiagonal(guard(factors, *statuses), guard(off[:-1], *statuses))
+    is_hermitian = _adjoints_agree(lower, diagonal, upper)
+    status = verify_promise(positive_definite, a, is_hermitian & k.all(k.isfinite(factors)))
+    root = BlockBidiagonal(guard(factors, status), guard(off[:-1], status))
     return root @ root.H
 
 
@@ -145,10 +143,13 @@ def block_tridiagonal_lu(a: BlockBanded) -> Operator:
             step, state, diagonal, k.pad(lower, after=1), k.pad(upper, after=1)
         )
     )
-    status = require(k.all(valid))
-    left = BlockBidiagonal(guard(left_diagonal, status), guard(left_off[1:], status))
+    statuses = [require(k.all(valid))]
+    # Indefinite Hermitian systems use LU, which by itself accepts either triangle.
+    if hermitian in properties_of(a):
+        statuses.append(verify_promise(hermitian, a, _adjoints_agree(lower, diagonal, upper)))
+    left = BlockBidiagonal(guard(left_diagonal, *statuses), guard(left_off[1:], *statuses))
     right = BlockBidiagonal(
-        guard(right_diagonal, status), guard(right_off[:-1], status), lower=False
+        guard(right_diagonal, *statuses), guard(right_off[:-1], *statuses), lower=False
     )
     orders = orders + k.arange(orders, n=count)[:, None] * int(width)
     return permutation_from_bijection(k.reshape(orders, shape=(count * width,))).H @ left @ right

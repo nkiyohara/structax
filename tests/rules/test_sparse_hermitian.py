@@ -73,6 +73,24 @@ def test_sparse_saddle_point_zero_diagonal_pair(backend, mirror):
         assert int(result.status) == stx.Status.VIOLATED
 
 
+@pytest.mark.parametrize("mirror", [0.2, 1.0])
+def test_block_tridiagonal_saddle_point_zero_diagonal_pair(backend, mirror):
+    # A symmetric saddle point is indefinite, so this promise uses block LU.
+    diagonal = np.array([1e17 * np.eye(2), [[0.0, 1.0], [mirror, 0.0]]])
+    off = backend.array(np.zeros((1, 2, 2)))
+    a = block_tridiagonal(backend.array(diagonal), off, stx.hermitian, upper=off)
+    query = stx.solve(a, backend.array(np.ones(4)))
+    plan = stx.plan(query, limits=LIMITS)
+    result = plan.results(query)
+    if mirror == 1.0:
+        assert int(result.status) == stx.Status.OK
+        np.testing.assert_allclose(to_host_array(result.value), [1e-17, 1e-17, 1.0, 1.0])
+    else:
+        assert int(result.status) == stx.Status.VIOLATED
+        assert np.isnan(to_host_array(result.value)).all()
+    assert any(prop == stx.hermitian for _, prop in plan.verified)
+
+
 @pytest.mark.parametrize("between_blocks", [False, True])
 @pytest.mark.parametrize("mirror", [0.2, 1.0, np.nan, np.inf])
 def test_block_tridiagonal_mirror_scale(backend, between_blocks, mirror):
@@ -101,6 +119,5 @@ def test_block_tridiagonal_mirror_scale(backend, between_blocks, mirror):
             matrix = np.block([[diagonal[0], upper[0]], [lower[0], diagonal[1]]])
         np.testing.assert_allclose(to_host_array(result.value), np.linalg.slogdet(matrix)[1])
     else:
-        expected = stx.Status.VIOLATED if np.isfinite(mirror) else stx.Status.UNRESOLVED
-        assert int(result.status) == expected
+        assert int(result.status) == stx.Status.VIOLATED
         assert np.isnan(to_host_array(result.value))
