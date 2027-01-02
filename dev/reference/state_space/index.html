@@ -5323,6 +5323,13 @@ Invariant models need no length.</p>
         <p>Kalman filter moments, by Joseph-form updates or an associative scan.</p>
 <p>The log likelihood is computed from the causal innovations. An empty
 observation sequence gives empty moments and zero log likelihood.</p>
+<p><code>Status.OK</code> does not certify the accuracy of the covariances. Both
+filters propagate P itself, and an update cancels most of it when a
+precise sensor observes a mixture of uncertain states. As a rough guide
+for small Q, the moments and the likelihood may be wrong without a
+failure once R falls below 100 eps H P Hᴴ. With <code>parallel=True</code> this
+can begin near 10⁶ eps H P Hᴴ on long sequences. An innovation
+covariance that rounding leaves indefinite reports <code>Status.UNRESOLVED</code>.</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
