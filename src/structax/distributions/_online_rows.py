@@ -255,7 +255,7 @@ def _flushed_step(update: _RowUpdate) -> Any:
 
 
 def _potter_underflow_risk(update: _RowUpdate, step: Any) -> Any:
-    """Whether `_potter_underflow_ok` could fail, from one reduction of the root.
+    """Whether `_potter_underflow_ok` could fail, without a pass over the root.
 
     An entry of u or the column below `tiny` is either a true zero or lost at most
     n products, each below `tiny`. `_potter_underflow_ok` rejects a loss only when
@@ -263,6 +263,10 @@ def _potter_underflow_risk(update: _RowUpdate, step: Any) -> Any:
     A lost entry of u moves row i by at most n² step max|S[i]|. A lost entry of the
     column moves it by at most n step. The factor of 2 covers rounding. A huge or
     NaN step is capped first, so scaling it cannot overflow. The cap is still a risk.
+
+    The pivot |S[i, i]| stands in for the largest entry of row i. It is never larger,
+    so a small or zero pivot can only request a check that the row did not need. Reading
+    n pivots instead of n² entries matters because every row of a scan pays for it.
     """
     ops = update.xp.kernels
     all_fn, max_fn = ops["all"], ops["max"]
@@ -273,8 +277,9 @@ def _potter_underflow_risk(update: _RowUpdate, step: Any) -> Any:
     u_risk = ~all_fn(update.u_mag >= tiny) & ~all_fn(2.0 * n * n * step < eps)
     peak = step if step.ndim == 0 else max_fn(step)
     lost = 2.0 * n * peak
-    row_peak = max_fn(ops["component_abs"](update.root), axis=1)
-    settled = (update.col_mag >= tiny) | (row_peak < tiny) | (eps * row_peak > lost)
+    # JAX forms an n x n mask to trace its own `diagonal`.
+    pivots = ops["component_abs"](ops["reshape"](update.root, shape=(-1,))[:: n + 1])
+    settled = (update.col_mag >= tiny) | (eps * pivots > lost)
     column_risk = ~update.rescale & ~(lost < tiny) & ~all_fn(settled)
     rescaled_risk = update.rescale & (max_fn(update.col_mag) < tiny)
     return update.row_subnormal | update.weight_subnormal | u_risk | column_risk | rescaled_risk
@@ -395,6 +400,27 @@ def _holds_if(xp: Any, needed: Any, check: Callable[[], Any]) -> Any:
     return xp.cond(needed, check, lambda: accepted)
 
 
+def _shifted_mean_step(column: Any, p_ab: Any, third: Any, w_exp: Any) -> Any:
+    """Return `2^w_exp * column * p_ab * third` for a nonpositive `w_exp`.
+
+    Absorb as much of the shift into p_ab as its magnitude supports (keeping it O(1) so
+    neither JVP nor VJP overflows near fmax), and apply any remaining shift elementwise
+    on the column to avoid flushing small entries.
+    """
+    p_mag = k.component_abs(stop_gradient(p_ab))
+    used = (p_mag > 0) & k.isfinite(p_mag)
+    _, p_exp = k.frexp(k.where(used, p_mag, 1))
+    p_exp = k.where(used, p_exp - 1, 0)
+    available, needed = k.where(p_exp > 0, p_exp, 0), -w_exp
+    absorbed = -k.where(available < needed, available, needed)
+    rest = w_exp - absorbed
+    tiny = float(np.finfo(canonical_dtype(p_mag)).tiny)
+    smallest = k.ones((), dtype=p_mag.dtype, like=p_mag) * tiny
+    large = k.component_abs(stop_gradient(column)) >= k.ldexp(smallest, -rest)
+    step = (k.where(large, k.ldexp(column, rest), column) * k.ldexp(p_ab, absorbed)) * third
+    return k.where(large, step, k.ldexp(step, rest))
+
+
 def potter_row(
     carry: tuple[Any, Any, Any], data: tuple[Any, ...], hold: Hold
 ) -> tuple[Any, Any, Any]:
@@ -455,25 +481,7 @@ def potter_row(
 
     p_ab, third = _scalar_pair3(u_scale, weight, safe_innov, alpha * alpha)
     if w_exp is not None:
-        # Absorb as much of the negative power-of-two shift into p_ab as its magnitude
-        # supports (keeping p_ab_s ~ O(1) so neither JVP nor VJP overflows near fmax),
-        # and apply any remaining shift elementwise on column to avoid flushing small entries.
-        p_mag = k.component_abs(stop_gradient(p_ab))
-        p_nz = (p_mag > 0) & k.isfinite(p_mag)
-        _, p_exp = k.frexp(k.where(p_nz, p_mag, 1))
-        p_exp = k.where(p_nz, p_exp - 1, 0)
-        neg_w = -w_exp
-        pos_p = k.where(p_exp > 0, p_exp, 0)
-        e_p = -k.where(pos_p < neg_w, pos_p, neg_w)
-        e_rem = w_exp - e_p
-        p_ab_s = k.ldexp(p_ab, e_p)
-        tiny_s = k.ones((), dtype=u_mag.dtype, like=u_mag) * tiny
-        col_r = _rows(column, mean)
-        col_thresh = k.ldexp(tiny_s, -e_rem)
-        col_big = k.component_abs(stop_gradient(col_r)) >= col_thresh
-        col_m = k.where(col_big, k.ldexp(col_r, e_rem), col_r)
-        delta_mean = (col_m * p_ab_s) * third
-        delta_mean = k.where(col_big, delta_mean, k.ldexp(delta_mean, e_rem))
+        delta_mean = _shifted_mean_step(_rows(column, mean), p_ab, third, w_exp)
     else:
         delta_mean = (_rows(column, mean) * p_ab) * third
     mean_new = mean + delta_mean
