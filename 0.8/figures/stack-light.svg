@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 300" width="720" height="300" role="img" font-family="system-ui, sans-serif" aria-label="The layers of Structax: applications on top; operators and queries, the query planner, exact derivatives and numerical checks inside Structax; JAX, PyTorch and NumPy below">
+<style>
+  .surface { fill: #ffffff; stroke: #e3e3e3; }
+  .frame { fill: none; stroke: #257de0; stroke-width: 1.5; stroke-dasharray: 5 4; }
+  .box { fill: #f6f6f6; stroke: #d4d4d4; }
+  .shared { fill: #eaf2fd; stroke: #257de0; stroke-width: 1.5; }
+  .name { fill: #666666; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .note { fill: #666666; font-size: 12px; }
+  .strong { fill: #191919; font-size: 13px; font-weight: 600; }
+  .brand { fill: #257de0; font-size: 13px; font-weight: 600; }
+  .mid { text-anchor: middle; }
+</style>
+<rect class="surface" x="0.5" y="0.5" width="719" height="299" rx="8"/>
+
+<rect class="box" x="24" y="14" width="672" height="32" rx="6"/>
+<text class="strong mid" x="360" y="35">Gaussian processes · Kalman filtering · PDEs &amp; graphs · Second-order ML</text>
+
+<rect class="frame" x="24" y="56" width="672" height="178" rx="8"/>
+<text class="brand" x="36" y="75">Structax</text>
+
+<rect class="box" x="36" y="84" width="648" height="42" rx="6"/>
+<text class="strong mid" x="360" y="102">Structured operators &amp; queries</text>
+<text class="name mid" x="360" y="118">diag, low_rank, kron, block_tridiagonal, sparse, toeplitz, ...</text>
+
+<rect class="shared" x="36" y="133" width="319" height="42" rx="6"/>
+<text class="strong mid" x="195.5" y="151">Query planner</text>
+<text class="note mid" x="195.5" y="167">algebraic rules &amp; shared factors</text>
+<rect class="shared" x="365" y="133" width="319" height="42" rx="6"/>
+<text class="strong mid" x="524.5" y="151">Exact derivatives</text>
+<text class="note mid" x="524.5" y="167">query-level JVP &amp; VJP</text>
+
+<rect class="box" x="36" y="182" width="648" height="42" rx="6"/>
+<text class="strong mid" x="360" y="200">Limits, status and residual checks</text>
+<text class="note mid" x="360" y="216">optional: error bounds with stx.certify, Lean 4 checks of NumPy plans</text>
+
+<rect class="box" x="24" y="244" width="672" height="42" rx="6"/>
+<text class="strong mid" x="360" y="262">JAX · PyTorch · NumPy</text>
+<text class="note mid" x="360" y="278">JAX and PyTorch on CPU or GPU, NumPy on CPU</text>
+</svg>

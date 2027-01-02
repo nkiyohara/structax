@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 360" width="760" height="360" role="img" font-family="system-ui, -apple-system, Segoe UI, sans-serif" aria-label="Marginal variances of a 20 × 20 Gaussian Markov random field">
+<style>
+  .surface { fill: #ffffff; stroke: #e3e3e3; }
+  .title { fill: #191919; font-weight: 600; font-size: 15px; }
+  .subtitle, .tick { fill: #666666; font-size: 12px; }
+  .axis-label { fill: #666666; font-size: 12px; }
+  .legend { fill: #191919; font-size: 12px; }
+  .legend-box { fill: #ffffff; fill-opacity: 0.85; stroke: #e3e3e3; }
+  .grid { stroke: #ececec; stroke-width: 1; }
+  .frame { stroke: #c4c4c4; stroke-width: 1; fill: none; }
+  .ref { stroke: #666666; stroke-width: 1; stroke-dasharray: 4 3; fill: none; }
+  .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .thin { stroke-width: 1.2; }
+  .dashed { stroke-dasharray: 6 4; }
+  .band { stroke: none; fill-opacity: 0.18; }
+  .dot { stroke: #ffffff; stroke-width: 1.5; }
+  .s-blue { stroke: #257de0; } .f-blue { fill: #257de0; }
+  .s-orange { stroke: #f47230; } .f-orange { fill: #f47230; }
+  .s-green { stroke: #0f9d58; } .f-green { fill: #0f9d58; }
+  .s-violet { stroke: #7c3aed; } .f-violet { fill: #7c3aed; }
+  .s-fg { stroke: #191919; } .f-fg { fill: #191919; }
+  .s-muted { stroke: #666666; } .f-muted { fill: #666666; }
+</style>
+<rect class="surface" x="0.5" y="0.5" width="759" height="359" rx="8"/>
+<text class="title" x="24" y="32">Marginal variances of a 20 × 20 Gaussian Markov random field</text>
+<text class="subtitle" x="24" y="52">The diagonal of Q⁻¹ along the middle row of the grid, from one selected inversion per κ²</text>
+<line class="grid" x1="72.0" x2="740.0" y1="308.0" y2="308.0"/>
+<text class="tick" x="64.0" y="312.0" text-anchor="end">0</text>
+<line class="grid" x1="72.0" x2="740.0" y1="257.3" y2="257.3"/>
+<text class="tick" x="64.0" y="261.3" text-anchor="end">0.2</text>
+<line class="grid" x1="72.0" x2="740.0" y1="206.7" y2="206.7"/>
+<text class="tick" x="64.0" y="210.7" text-anchor="end">0.4</text>
+<line class="grid" x1="72.0" x2="740.0" y1="156.0" y2="156.0"/>
+<text class="tick" x="64.0" y="160.0" text-anchor="end">0.6</text>
+<line class="grid" x1="72.0" x2="740.0" y1="105.3" y2="105.3"/>
+<text class="tick" x="64.0" y="109.3" text-anchor="end">0.8</text>
+<line class="grid" x1="72.0" x2="72.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="72.0" y="326.0" text-anchor="middle">0</text>
+<line class="grid" x1="239.0" x2="239.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="239.0" y="326.0" text-anchor="middle">5</text>
+<line class="grid" x1="406.0" x2="406.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="406.0" y="326.0" text-anchor="middle">10</text>
+<line class="grid" x1="573.0" x2="573.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="573.0" y="326.0" text-anchor="middle">15</text>
+<line class="grid" x1="740.0" x2="740.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="740.0" y="326.0" text-anchor="middle">20</text>
+<rect class="frame" x="72.0" y="80.0" width="668.0" height="228.0"/>
+<text class="axis-label" x="406.0" y="346.0" text-anchor="middle">column of the grid</text>
+<text class="axis-label" x="22.0" y="194.0" text-anchor="middle" transform="rotate(-90 22.0 194.0)">variance, diag(Q⁻¹)</text>
+<clipPath id="sparse-matrices-variances-clip-0"><rect x="72.0" y="80.0" width="668.0" height="228.0"/></clipPath>
+<g clip-path="url(#sparse-matrices-variances-clip-0)">
+<polyline class="line s-blue" points="72.0,217.2 105.4,191.0 138.8,177.7 172.2,169.7 205.6,164.5 239.0,161.1 272.4,158.8 305.8,157.3 339.2,156.5 372.6,156.1 406.0,156.1 439.4,156.5 472.8,157.3 506.2,158.8 539.6,161.1 573.0,164.5 606.4,169.7 639.8,177.7 673.2,191.0 706.6,217.2"/>
+<circle class="dot f-blue" cx="72.0" cy="217.2" r="3.5"/>
+<circle class="dot f-blue" cx="105.4" cy="191.0" r="3.5"/>
+<circle class="dot f-blue" cx="138.8" cy="177.7" r="3.5"/>
+<circle class="dot f-blue" cx="172.2" cy="169.7" r="3.5"/>
+<circle class="dot f-blue" cx="205.6" cy="164.5" r="3.5"/>
+<circle class="dot f-blue" cx="239.0" cy="161.1" r="3.5"/>
+<circle class="dot f-blue" cx="272.4" cy="158.8" r="3.5"/>
+<circle class="dot f-blue" cx="305.8" cy="157.3" r="3.5"/>
+<circle class="dot f-blue" cx="339.2" cy="156.5" r="3.5"/>
+<circle class="dot f-blue" cx="372.6" cy="156.1" r="3.5"/>
+<circle class="dot f-blue" cx="406.0" cy="156.1" r="3.5"/>
+<circle class="dot f-blue" cx="439.4" cy="156.5" r="3.5"/>
+<circle class="dot f-blue" cx="472.8" cy="157.3" r="3.5"/>
+<circle class="dot f-blue" cx="506.2" cy="158.8" r="3.5"/>
+<circle class="dot f-blue" cx="539.6" cy="161.1" r="3.5"/>
+<circle class="dot f-blue" cx="573.0" cy="164.5" r="3.5"/>
+<circle class="dot f-blue" cx="606.4" cy="169.7" r="3.5"/>
+<circle class="dot f-blue" cx="639.8" cy="177.7" r="3.5"/>
+<circle class="dot f-blue" cx="673.2" cy="191.0" r="3.5"/>
+<circle class="dot f-blue" cx="706.6" cy="217.2" r="3.5"/>
+<polyline class="line s-orange" points="72.0,223.3 105.4,204.8 138.8,198.2 172.2,195.4 205.6,194.1 239.0,193.5 272.4,193.2 305.8,193.1 339.2,193.0 372.6,193.0 406.0,193.0 439.4,193.0 472.8,193.1 506.2,193.2 539.6,193.5 573.0,194.1 606.4,195.4 639.8,198.2 673.2,204.8 706.6,223.3"/>
+<circle class="dot f-orange" cx="72.0" cy="223.3" r="3.5"/>
+<circle class="dot f-orange" cx="105.4" cy="204.8" r="3.5"/>
+<circle class="dot f-orange" cx="138.8" cy="198.2" r="3.5"/>
+<circle class="dot f-orange" cx="172.2" cy="195.4" r="3.5"/>
+<circle class="dot f-orange" cx="205.6" cy="194.1" r="3.5"/>
+<circle class="dot f-orange" cx="239.0" cy="193.5" r="3.5"/>
+<circle class="dot f-orange" cx="272.4" cy="193.2" r="3.5"/>
+<circle class="dot f-orange" cx="305.8" cy="193.1" r="3.5"/>
+<circle class="dot f-orange" cx="339.2" cy="193.0" r="3.5"/>
+<circle class="dot f-orange" cx="372.6" cy="193.0" r="3.5"/>
+<circle class="dot f-orange" cx="406.0" cy="193.0" r="3.5"/>
+<circle class="dot f-orange" cx="439.4" cy="193.0" r="3.5"/>
+<circle class="dot f-orange" cx="472.8" cy="193.1" r="3.5"/>
+<circle class="dot f-orange" cx="506.2" cy="193.2" r="3.5"/>
+<circle class="dot f-orange" cx="539.6" cy="193.5" r="3.5"/>
+<circle class="dot f-orange" cx="573.0" cy="194.1" r="3.5"/>
+<circle class="dot f-orange" cx="606.4" cy="195.4" r="3.5"/>
+<circle class="dot f-orange" cx="639.8" cy="198.2" r="3.5"/>
+<circle class="dot f-orange" cx="673.2" cy="204.8" r="3.5"/>
+<circle class="dot f-orange" cx="706.6" cy="223.3" r="3.5"/>
+<polyline class="line s-green" points="72.0,248.6 105.4,244.2 138.8,243.7 172.2,243.6 205.6,243.6 239.0,243.6 272.4,243.6 305.8,243.6 339.2,243.6 372.6,243.6 406.0,243.6 439.4,243.6 472.8,243.6 506.2,243.6 539.6,243.6 573.0,243.6 606.4,243.6 639.8,243.7 673.2,244.2 706.6,248.6"/>
+<circle class="dot f-green" cx="72.0" cy="248.6" r="3.5"/>
+<circle class="dot f-green" cx="105.4" cy="244.2" r="3.5"/>
+<circle class="dot f-green" cx="138.8" cy="243.7" r="3.5"/>
+<circle class="dot f-green" cx="172.2" cy="243.6" r="3.5"/>
+<circle class="dot f-green" cx="205.6" cy="243.6" r="3.5"/>
+<circle class="dot f-green" cx="239.0" cy="243.6" r="3.5"/>
+<circle class="dot f-green" cx="272.4" cy="243.6" r="3.5"/>
+<circle class="dot f-green" cx="305.8" cy="243.6" r="3.5"/>
+<circle class="dot f-green" cx="339.2" cy="243.6" r="3.5"/>
+<circle class="dot f-green" cx="372.6" cy="243.6" r="3.5"/>
+<circle class="dot f-green" cx="406.0" cy="243.6" r="3.5"/>
+<circle class="dot f-green" cx="439.4" cy="243.6" r="3.5"/>
+<circle class="dot f-green" cx="472.8" cy="243.6" r="3.5"/>
+<circle class="dot f-green" cx="506.2" cy="243.6" r="3.5"/>
+<circle class="dot f-green" cx="539.6" cy="243.6" r="3.5"/>
+<circle class="dot f-green" cx="573.0" cy="243.6" r="3.5"/>
+<circle class="dot f-green" cx="606.4" cy="243.6" r="3.5"/>
+<circle class="dot f-green" cx="639.8" cy="243.7" r="3.5"/>
+<circle class="dot f-green" cx="673.2" cy="244.2" r="3.5"/>
+<circle class="dot f-green" cx="706.6" cy="248.6" r="3.5"/>
+</g>
+<rect class="legend-box" x="627.0" y="86.0" width="107.0" height="59.0" rx="4"/>
+<text class="legend" x="661.0" y="102.0">κ² = 0.01</text>
+<line class="line s-blue" x1="635.0" x2="653.0" y1="98.0" y2="98.0"/>
+<text class="legend" x="661.0" y="119.0">κ² = 0.1</text>
+<line class="line s-orange" x1="635.0" x2="653.0" y1="115.0" y2="115.0"/>
+<text class="legend" x="661.0" y="136.0">κ² = 1.0</text>
+<line class="line s-green" x1="635.0" x2="653.0" y1="132.0" y2="132.0"/>
+</svg>

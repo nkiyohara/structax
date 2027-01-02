@@ -12,7 +12,7 @@
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.7/guide/operators-and-queries/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.8/guide/operators-and-queries/">
       
       
       
@@ -318,6 +318,8 @@
       
         
       
+        
+      
     
     
     
@@ -341,6 +343,10 @@
   
     
       
+      
+        
+      
+        
       
         
       
@@ -1648,6 +1654,8 @@
       
         
       
+        
+      
     
     
     
@@ -2148,6 +2156,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../updating-factors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Updating a factor
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../curvature/" class="md-nav__link">
         
   
@@ -2282,6 +2317,70 @@
   
   
   
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_13" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_13" id="__nav_4_13_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Migration
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_13_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_4_13">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Migration
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
     <li class="md-nav__item">
       <a href="../migration/" class="md-nav__link">
         
@@ -2290,7 +2389,7 @@
   <span class="md-ellipsis">
     
   
-  Migrating to Structax v0.7.0
+  Migration
 
     
   </span>
@@ -2298,6 +2397,96 @@
   
 
       </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration/v0.8.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  v0.8.0
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration/v0.7.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  v0.7.0
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration/v0.6.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  v0.6.0
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
     </li>
   
 
@@ -2319,6 +2508,10 @@
   
     
     
+      
+        
+      
+        
       
         
       
@@ -2433,6 +2626,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../../concepts/numerical-accuracy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Numerical accuracy
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../concepts/lean-proofs/" class="md-nav__link">
         
   
@@ -2441,6 +2661,33 @@
     
   
   Lean proofs
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/lean-verification/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Lean verification internals
 
     
   </span>
@@ -3528,6 +3775,8 @@
       
         
       
+        
+      
     
     
     
@@ -3986,7 +4235,8 @@ can follow without factoring the matrix again.
 <p>from a factor <span class="arithmatex">\(F\)</span> of <span class="arithmatex">\(A\)</span>. It solves with the saved root and factors only the <span class="arithmatex">\(k \times k\)</span>
 Schur complement <span class="arithmatex">\(D - B^{\mathsf H} A^{-1} B\)</span>, which takes <span class="arithmatex">\(O(n^2 k + k^3)\)</span> work.
 <code>stx.factor_updates.delete_cholesky(F, indices)</code> removes rows and columns and updates
-only the part of the factor that follows the first deleted index.</p>
+only the part of the factor that follows the first deleted index. For both calls in one
+compiled loop, see <a href="../updating-factors/#a-sliding-window">a sliding window</a>.</p>
 <p>Here a kernel matrix gains two points and then loses the oldest one:</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-24-1" name="__codelineno-24-1" href="#__codelineno-24-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-24-2" name="__codelineno-24-2" href="#__codelineno-24-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>

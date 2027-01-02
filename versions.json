@@ -1,6 +1,12 @@
 {
-  "latest": "0.7",
+  "latest": "0.8",
   "versions": [
+    {
+      "version": "0.8",
+      "title": "0.8",
+      "ref": "refs/tags/v0.8.0",
+      "url": "0.8/"
+    },
     {
       "version": "0.7",
       "title": "0.7",

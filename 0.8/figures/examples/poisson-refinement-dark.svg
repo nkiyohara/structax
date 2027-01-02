@@ -1,0 +1,150 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 360" width="760" height="360" role="img" font-family="system-ui, -apple-system, Segoe UI, sans-serif" aria-label="The five-point Poisson solution converges at second order">
+<style>
+  .surface { fill: #ffffff; stroke: #e3e3e3; }
+  .title { fill: #191919; font-weight: 600; font-size: 15px; }
+  .subtitle, .tick { fill: #666666; font-size: 12px; }
+  .axis-label { fill: #666666; font-size: 12px; }
+  .legend { fill: #191919; font-size: 12px; }
+  .legend-box { fill: #ffffff; fill-opacity: 0.85; stroke: #e3e3e3; }
+  .grid { stroke: #ececec; stroke-width: 1; }
+  .frame { stroke: #c4c4c4; stroke-width: 1; fill: none; }
+  .ref { stroke: #666666; stroke-width: 1; stroke-dasharray: 4 3; fill: none; }
+  .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .thin { stroke-width: 1.2; }
+  .dashed { stroke-dasharray: 6 4; }
+  .band { stroke: none; fill-opacity: 0.18; }
+  .dot { stroke: #ffffff; stroke-width: 1.5; }
+  .s-blue { stroke: #257de0; } .f-blue { fill: #257de0; }
+  .s-orange { stroke: #f47230; } .f-orange { fill: #f47230; }
+  .s-green { stroke: #0f9d58; } .f-green { fill: #0f9d58; }
+  .s-violet { stroke: #7c3aed; } .f-violet { fill: #7c3aed; }
+  .s-fg { stroke: #191919; } .f-fg { fill: #191919; }
+  .s-muted { stroke: #666666; } .f-muted { fill: #666666; }
+    .surface { fill: #191919; stroke: #333333; }
+    .title, .legend { fill: #efefef; }
+    .legend-box { fill: #191919; stroke: #333333; }
+    .subtitle, .tick, .axis-label { fill: #9c9c9c; }
+    .grid { stroke: #2b2b2b; }
+    .frame { stroke: #444444; }
+    .ref { stroke: #9c9c9c; }
+    .dot { stroke: #191919; }
+    .s-blue { stroke: #338ced; } .f-blue { fill: #338ced; }
+    .s-orange { stroke: #e76624; } .f-orange { fill: #e76624; }
+    .s-green { stroke: #34d399; } .f-green { fill: #34d399; }
+    .s-violet { stroke: #a78bfa; } .f-violet { fill: #a78bfa; }
+    .s-fg { stroke: #efefef; } .f-fg { fill: #efefef; }
+    .s-muted { stroke: #9c9c9c; } .f-muted { fill: #9c9c9c; }
+</style>
+<rect class="surface" x="0.5" y="0.5" width="759" height="359" rx="8"/>
+<text class="title" x="24" y="32">The five-point Poisson solution converges at second order</text>
+<text class="subtitle" x="24" y="52">u⋆ = e^(x+y) sin(πx) sin(πy) on the unit square, solved by fast sine transforms</text>
+<line class="grid" x1="72.0" x2="367.0" y1="308.0" y2="308.0"/>
+<text class="tick" x="64.0" y="312.0" text-anchor="end">0</text>
+<line class="grid" x1="72.0" x2="367.0" y1="257.3" y2="257.3"/>
+<text class="tick" x="64.0" y="261.3" text-anchor="end">1</text>
+<line class="grid" x1="72.0" x2="367.0" y1="206.7" y2="206.7"/>
+<text class="tick" x="64.0" y="210.7" text-anchor="end">2</text>
+<line class="grid" x1="72.0" x2="367.0" y1="156.0" y2="156.0"/>
+<text class="tick" x="64.0" y="160.0" text-anchor="end">3</text>
+<line class="grid" x1="72.0" x2="367.0" y1="105.3" y2="105.3"/>
+<text class="tick" x="64.0" y="109.3" text-anchor="end">4</text>
+<line class="grid" x1="72.0" x2="72.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="72.0" y="326.0" text-anchor="middle">0</text>
+<line class="grid" x1="131.0" x2="131.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="131.0" y="326.0" text-anchor="middle">0.2</text>
+<line class="grid" x1="190.0" x2="190.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="190.0" y="326.0" text-anchor="middle">0.4</text>
+<line class="grid" x1="249.0" x2="249.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="249.0" y="326.0" text-anchor="middle">0.6</text>
+<line class="grid" x1="308.0" x2="308.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="308.0" y="326.0" text-anchor="middle">0.8</text>
+<line class="grid" x1="367.0" x2="367.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="367.0" y="326.0" text-anchor="middle">1</text>
+<rect class="frame" x="72.0" y="80.0" width="295.0" height="228.0"/>
+<text class="axis-label" x="219.5" y="346.0" text-anchor="middle">x</text>
+<text class="axis-label" x="22.0" y="194.0" text-anchor="middle" transform="rotate(-90 22.0 194.0)">temperature on the line y = 1/2</text>
+<clipPath id="poisson-refinement-clip-0"><rect x="72.0" y="80.0" width="295.0" height="228.0"/></clipPath>
+<g clip-path="url(#poisson-refinement-clip-0)">
+<polyline class="line s-fg thin" points="72.0,308.0 73.5,306.7 75.0,305.3 76.4,304.0 77.9,302.6 79.4,301.3 80.8,299.9 82.3,298.5 83.8,297.1 85.3,295.7 86.8,294.3 88.2,292.8 89.7,291.4 91.2,289.9 92.7,288.5 94.1,287.0 95.6,285.5 97.1,284.0 98.5,282.5 100.0,281.0 101.5,279.5 103.0,277.9 104.5,276.4 105.9,274.9 107.4,273.3 108.9,271.8 110.3,270.2 111.8,268.7 113.3,267.1 114.8,265.5 116.2,263.9 117.7,262.4 119.2,260.8 120.7,259.2 122.2,257.6 123.6,256.0 125.1,254.4 126.6,252.8 128.1,251.2 129.5,249.6 131.0,248.0 132.5,246.4 133.9,244.8 135.4,243.2 136.9,241.6 138.4,240.1 139.9,238.5 141.3,236.9 142.8,235.3 144.3,233.7 145.8,232.2 147.2,230.6 148.7,229.0 150.2,227.5 151.7,225.9 153.1,224.4 154.6,222.8 156.1,221.3 157.6,219.8 159.0,218.3 160.5,216.8 162.0,215.3 163.4,213.8 164.9,212.3 166.4,210.9 167.9,209.4 169.4,208.0 170.8,206.6 172.3,205.2 173.8,203.8 175.2,202.4 176.7,201.0 178.2,199.7 179.7,198.3 181.2,197.0 182.6,195.7 184.1,194.4 185.6,193.2 187.1,191.9 188.5,190.7 190.0,189.5 191.5,188.3 192.9,187.1 194.4,186.0 195.9,184.9 197.4,183.8 198.8,182.7 200.3,181.6 201.8,180.6 203.3,179.6 204.8,178.6 206.2,177.6 207.7,176.7 209.2,175.8 210.7,174.9 212.1,174.1 213.6,173.3 215.1,172.5 216.6,171.7 218.0,171.0 219.5,170.3 221.0,169.6 222.4,169.0 223.9,168.3 225.4,167.8 226.9,167.2 228.3,166.7 229.8,166.2 231.3,165.8 232.8,165.4 234.2,165.0 235.7,164.7 237.2,164.3 238.7,164.1 240.2,163.8 241.6,163.6 243.1,163.5 244.6,163.4 246.0,163.3 247.5,163.2 249.0,163.2 250.5,163.3 251.9,163.3 253.4,163.5 254.9,163.6 256.4,163.8 257.9,164.1 259.3,164.3 260.8,164.7 262.3,165.0 263.8,165.4 265.2,165.9 266.7,166.4 268.2,166.9 269.6,167.5 271.1,168.1 272.6,168.8 274.1,169.5 275.6,170.3 277.0,171.1 278.5,171.9 280.0,172.8 281.4,173.7 282.9,174.7 284.4,175.8 285.9,176.8 287.4,178.0 288.8,179.1 290.3,180.4 291.8,181.6 293.2,183.0 294.7,184.3 296.2,185.7 297.7,187.2 299.1,188.7 300.6,190.2 302.1,191.8 303.6,193.5 305.1,195.2 306.5,196.9 308.0,198.7 309.5,200.6 311.0,202.5 312.4,204.4 313.9,206.4 315.4,208.4 316.9,210.5 318.3,212.6 319.8,214.8 321.3,217.0 322.8,219.3 324.2,221.6 325.7,223.9 327.2,226.4 328.6,228.8 330.1,231.3 331.6,233.9 333.1,236.5 334.6,239.1 336.0,241.8 337.5,244.5 339.0,247.3 340.4,250.1 341.9,253.0 343.4,255.9 344.9,258.8 346.4,261.8 347.8,264.9 349.3,267.9 350.8,271.0 352.2,274.2 353.7,277.4 355.2,280.7 356.7,283.9 358.1,287.3 359.6,290.6 361.1,294.0 362.6,297.5 364.1,300.9 365.5,304.5 367.0,308.0"/>
+<circle class="dot f-blue" cx="81.2" cy="299.6" r="2.5"/>
+<circle class="dot f-blue" cx="90.4" cy="290.7" r="2.5"/>
+<circle class="dot f-blue" cx="99.7" cy="281.4" r="2.5"/>
+<circle class="dot f-blue" cx="108.9" cy="271.8" r="2.5"/>
+<circle class="dot f-blue" cx="118.1" cy="262.0" r="2.5"/>
+<circle class="dot f-blue" cx="127.3" cy="252.0" r="2.5"/>
+<circle class="dot f-blue" cx="136.5" cy="242.0" r="2.5"/>
+<circle class="dot f-blue" cx="145.8" cy="232.1" r="2.5"/>
+<circle class="dot f-blue" cx="155.0" cy="222.4" r="2.5"/>
+<circle class="dot f-blue" cx="164.2" cy="213.0" r="2.5"/>
+<circle class="dot f-blue" cx="173.4" cy="204.1" r="2.5"/>
+<circle class="dot f-blue" cx="182.6" cy="195.7" r="2.5"/>
+<circle class="dot f-blue" cx="191.8" cy="188.0" r="2.5"/>
+<circle class="dot f-blue" cx="201.1" cy="181.1" r="2.5"/>
+<circle class="dot f-blue" cx="210.3" cy="175.1" r="2.5"/>
+<circle class="dot f-blue" cx="219.5" cy="170.2" r="2.5"/>
+<circle class="dot f-blue" cx="228.7" cy="166.5" r="2.5"/>
+<circle class="dot f-blue" cx="237.9" cy="164.1" r="2.5"/>
+<circle class="dot f-blue" cx="247.2" cy="163.2" r="2.5"/>
+<circle class="dot f-blue" cx="256.4" cy="163.7" r="2.5"/>
+<circle class="dot f-blue" cx="265.6" cy="165.9" r="2.5"/>
+<circle class="dot f-blue" cx="274.8" cy="169.8" r="2.5"/>
+<circle class="dot f-blue" cx="284.0" cy="175.4" r="2.5"/>
+<circle class="dot f-blue" cx="293.2" cy="182.9" r="2.5"/>
+<circle class="dot f-blue" cx="302.5" cy="192.2" r="2.5"/>
+<circle class="dot f-blue" cx="311.7" cy="203.3" r="2.5"/>
+<circle class="dot f-blue" cx="320.9" cy="216.4" r="2.5"/>
+<circle class="dot f-blue" cx="330.1" cy="231.3" r="2.5"/>
+<circle class="dot f-blue" cx="339.3" cy="247.9" r="2.5"/>
+<circle class="dot f-blue" cx="348.6" cy="266.4" r="2.5"/>
+<circle class="dot f-blue" cx="357.8" cy="286.4" r="2.5"/>
+<circle class="dot f-orange" cx="108.9" cy="271.7" r="5"/>
+<circle class="dot f-orange" cx="145.8" cy="231.8" r="5"/>
+<circle class="dot f-orange" cx="182.6" cy="195.0" r="5"/>
+<circle class="dot f-orange" cx="219.5" cy="169.3" r="5"/>
+<circle class="dot f-orange" cx="256.4" cy="162.6" r="5"/>
+<circle class="dot f-orange" cx="293.2" cy="181.8" r="5"/>
+<circle class="dot f-orange" cx="330.1" cy="230.5" r="5"/>
+</g>
+<rect class="legend-box" x="78.0" y="86.0" width="100.0" height="59.0" rx="4"/>
+<text class="legend" x="112.0" y="102.0">exact u⋆</text>
+<line class="line s-fg" x1="86.0" x2="104.0" y1="98.0" y2="98.0"/>
+<text class="legend" x="112.0" y="119.0">n = 31</text>
+<circle class="dot f-blue" cx="95.0" cy="115.0" r="3.5"/>
+<text class="legend" x="112.0" y="136.0">n = 7</text>
+<circle class="dot f-orange" cx="95.0" cy="132.0" r="3.5"/>
+<line class="grid" x1="445.0" x2="740.0" y1="308.0" y2="308.0"/>
+<text class="tick" x="437.0" y="312.0" text-anchor="end">10⁻⁶</text>
+<line class="grid" x1="445.0" x2="740.0" y1="262.4" y2="262.4"/>
+<text class="tick" x="437.0" y="266.4" text-anchor="end">10⁻⁵</text>
+<line class="grid" x1="445.0" x2="740.0" y1="216.8" y2="216.8"/>
+<text class="tick" x="437.0" y="220.8" text-anchor="end">10⁻⁴</text>
+<line class="grid" x1="445.0" x2="740.0" y1="171.2" y2="171.2"/>
+<text class="tick" x="437.0" y="175.2" text-anchor="end">10⁻³</text>
+<line class="grid" x1="445.0" x2="740.0" y1="125.6" y2="125.6"/>
+<text class="tick" x="437.0" y="129.6" text-anchor="end">10⁻²</text>
+<line class="grid" x1="445.0" x2="740.0" y1="80.0" y2="80.0"/>
+<text class="tick" x="437.0" y="84.0" text-anchor="end">10⁻¹</text>
+<line class="grid" x1="539.8" x2="539.8" y1="80.0" y2="308.0"/>
+<text class="tick" x="539.8" y="326.0" text-anchor="middle">10⁻²</text>
+<line class="grid" x1="675.3" x2="675.3" y1="80.0" y2="308.0"/>
+<text class="tick" x="675.3" y="326.0" text-anchor="middle">10⁻¹</text>
+<rect class="frame" x="445.0" y="80.0" width="295.0" height="228.0"/>
+<text class="axis-label" x="592.5" y="346.0" text-anchor="middle">grid spacing h</text>
+<text class="axis-label" x="395.0" y="194.0" text-anchor="middle" transform="rotate(-90 395.0 194.0)">largest error</text>
+<clipPath id="poisson-refinement-clip-1"><rect x="445.0" y="80.0" width="295.0" height="228.0"/></clipPath>
+<g clip-path="url(#poisson-refinement-clip-1)">
+<polyline class="line s-blue" points="688.5,105.6 647.6,132.8 606.8,160.1 566.0,187.5 525.2,215.0 484.4,242.4"/>
+<circle class="dot f-blue" cx="688.5" cy="105.6" r="3.5"/>
+<circle class="dot f-blue" cx="647.6" cy="132.8" r="3.5"/>
+<circle class="dot f-blue" cx="606.8" cy="160.1" r="3.5"/>
+<circle class="dot f-blue" cx="566.0" cy="187.5" r="3.5"/>
+<circle class="dot f-blue" cx="525.2" cy="215.0" r="3.5"/>
+<circle class="dot f-blue" cx="484.4" cy="242.4" r="3.5"/>
+<polyline class="line s-muted dashed" points="688.5,130.5 647.6,157.9 606.8,185.4 566.0,212.9 525.2,240.3 484.4,267.8"/>
+</g>
+<rect class="legend-box" x="550.0" y="260.0" width="184.0" height="42.0" rx="4"/>
+<text class="legend" x="584.0" y="276.0">sine-transform solve</text>
+<line class="line s-blue" x1="558.0" x2="576.0" y1="272.0" y2="272.0"/>
+<text class="legend" x="584.0" y="293.0">∝ h²</text>
+<line class="line s-muted" x1="558.0" x2="576.0" y1="289.0" y2="289.0"/>
+</svg>

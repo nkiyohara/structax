@@ -5,7 +5,7 @@
 > solves, log determinants, inverse diagonals, samples and derivatives share
 > factorizations.
 
-Version: 0.7
+Version: 0.8
 
 This file is for coding agents and for people who work with them. Its links and names
 match the version above.
@@ -158,63 +158,64 @@ decorated function has the same `.plan(...)` method. Custom rules are passed wit
 
 ## Guides
 
-- [Get started](https://nkiyohara.github.io/structax/0.7/getting-started/): one likelihood with three structures
-- [Operators and queries](https://nkiyohara.github.io/structax/0.7/guide/operators-and-queries/): builders and queries
-- [Planning and limits](https://nkiyohara.github.io/structax/0.7/guide/planning-and-limits/): plans, costs and memory
-- [Results and failures](https://nkiyohara.github.io/structax/0.7/guide/results-and-failures/): statuses and residual checks
-- [Derivatives](https://nkiyohara.github.io/structax/0.7/guide/derivatives/): forward and reverse mode, freezing
-- [Distributions](https://nkiyohara.github.io/structax/0.7/guide/distributions/): Gaussian and Student-t laws
-- [State space and control](https://nkiyohara.github.io/structax/0.7/guide/state-space-and-control/): filtering, smoothing, Riccati equations
-- [Curvature](https://nkiyohara.github.io/structax/0.7/guide/curvature/): K-FAC, Gauss-Newton and Fisher operators
-- [Frameworks and backends](https://nkiyohara.github.io/structax/0.7/guide/frameworks-and-backends/): PyTorch, Flax, Equinox, SciPy, Lineax
-- [Benchmarks](https://nkiyohara.github.io/structax/0.7/guide/benchmarks/): CPU scaling and RTX 3090 timings
-- [Migrating to v0.7.0](https://nkiyohara.github.io/structax/0.7/guide/migration/): required changes, new features and the v0.6.0 renames
-- [Contracts](https://nkiyohara.github.io/structax/0.7/concepts/contracts/): what a plan and a status guarantee
+- [Get started](https://nkiyohara.github.io/structax/0.8/getting-started/): one likelihood with three structures
+- [Operators and queries](https://nkiyohara.github.io/structax/0.8/guide/operators-and-queries/): builders and queries
+- [Planning and limits](https://nkiyohara.github.io/structax/0.8/guide/planning-and-limits/): plans, costs and memory
+- [Results and failures](https://nkiyohara.github.io/structax/0.8/guide/results-and-failures/): statuses and residual checks
+- [Derivatives](https://nkiyohara.github.io/structax/0.8/guide/derivatives/): forward and reverse mode, freezing
+- [Distributions](https://nkiyohara.github.io/structax/0.8/guide/distributions/): Gaussian and Student-t laws
+- [State space and control](https://nkiyohara.github.io/structax/0.8/guide/state-space-and-control/): filtering, smoothing, Riccati equations
+- [Curvature](https://nkiyohara.github.io/structax/0.8/guide/curvature/): K-FAC, Gauss-Newton and Fisher operators
+- [Frameworks and backends](https://nkiyohara.github.io/structax/0.8/guide/frameworks-and-backends/): PyTorch, Flax, Equinox, SciPy, Lineax
+- [Benchmarks](https://nkiyohara.github.io/structax/0.8/guide/benchmarks/): CPU scaling and RTX 3090 timings
+- [Updating factors](https://nkiyohara.github.io/structax/0.8/guide/updating-factors/): sliding windows and one sparse analysis for many matrices
+- [Migration](https://nkiyohara.github.io/structax/0.8/guide/migration/): the changes that each release requires, newest first
+- [Contracts](https://nkiyohara.github.io/structax/0.8/concepts/contracts/): what a plan and a status guarantee
 
 ## Examples
 
-- [All examples](https://nkiyohara.github.io/structax/0.7/examples/)
-- [Gaussian processes](https://nkiyohara.github.io/structax/0.7/examples/gaussian-processes/)
-- [Kalman smoothing](https://nkiyohara.github.io/structax/0.7/examples/kalman-smoothing/)
-- [Poisson equation](https://nkiyohara.github.io/structax/0.7/examples/poisson/)
-- [Sparse matrices](https://nkiyohara.github.io/structax/0.7/examples/sparse-matrices/)
-- [Second-order training](https://nkiyohara.github.io/structax/0.7/examples/second-order-training/)
+- [All examples](https://nkiyohara.github.io/structax/0.8/examples/)
+- [Gaussian processes](https://nkiyohara.github.io/structax/0.8/examples/gaussian-processes/)
+- [Kalman smoothing](https://nkiyohara.github.io/structax/0.8/examples/kalman-smoothing/)
+- [Poisson equation](https://nkiyohara.github.io/structax/0.8/examples/poisson/)
+- [Sparse matrices](https://nkiyohara.github.io/structax/0.8/examples/sparse-matrices/)
+- [Second-order training](https://nkiyohara.github.io/structax/0.8/examples/second-order-training/)
 
 ## API reference
 
-- [Index](https://nkiyohara.github.io/structax/0.7/reference/)
-- [`stx.compute`](https://nkiyohara.github.io/structax/0.7/reference/planning/#structax.compute),
-  [`stx.results`](https://nkiyohara.github.io/structax/0.7/reference/planning/#structax.results),
-  [`stx.plan`](https://nkiyohara.github.io/structax/0.7/reference/planning/#structax.plan),
-  [`stx.factor`](https://nkiyohara.github.io/structax/0.7/reference/planning/#structax.factor)
-- [`stx.certify`](https://nkiyohara.github.io/structax/0.7/reference/certification/#structax.certify)
+- [Index](https://nkiyohara.github.io/structax/0.8/reference/)
+- [`stx.compute`](https://nkiyohara.github.io/structax/0.8/reference/planning/#structax.compute),
+  [`stx.results`](https://nkiyohara.github.io/structax/0.8/reference/planning/#structax.results),
+  [`stx.plan`](https://nkiyohara.github.io/structax/0.8/reference/planning/#structax.plan),
+  [`stx.factor`](https://nkiyohara.github.io/structax/0.8/reference/planning/#structax.factor)
+- [`stx.certify`](https://nkiyohara.github.io/structax/0.8/reference/certification/#structax.certify)
   checks an unbatched real action or solve against its concrete Result on the host.
   Inspect each column of `stx.Certification` for `stx.CertificationLevel.BOUND`
   before using its forward error enclosure. Call it outside JIT. No Lean
   installation is needed.
-- [`stx.Limits`](https://nkiyohara.github.io/structax/0.7/reference/planning/#structax.Limits),
-  [`stx.Result`](https://nkiyohara.github.io/structax/0.7/reference/planning/#structax.Result),
-  [`stx.Status`](https://nkiyohara.github.io/structax/0.7/reference/planning/#structax.Status),
-  [`stx.PlanningError`](https://nkiyohara.github.io/structax/0.7/reference/planning/#structax.PlanningError)
-- [`stx.recover`](https://nkiyohara.github.io/structax/0.7/reference/planning/#structax.recover),
-  [`stx.stop_gradient`](https://nkiyohara.github.io/structax/0.7/reference/planning/#structax.stop_gradient)
-- [Operators](https://nkiyohara.github.io/structax/0.7/reference/operators/) and
-  [structured families](https://nkiyohara.github.io/structax/0.7/reference/structures/), `stx.structures`
-- [Queries](https://nkiyohara.github.io/structax/0.7/reference/queries/) and
-  [linear algebra](https://nkiyohara.github.io/structax/0.7/reference/linalg/), `stx.linalg`
-- [Methods](https://nkiyohara.github.io/structax/0.7/reference/methods/), `stx.methods`, with
-  [`stx.methods.CG`](https://nkiyohara.github.io/structax/0.7/reference/methods/#structax.methods.CG)
-- [Properties](https://nkiyohara.github.io/structax/0.7/reference/properties/), `stx.properties`
-- [`stx.distributions.Gaussian`](https://nkiyohara.github.io/structax/0.7/reference/distributions/#structax.distributions.Gaussian) and
-  [`stx.distributions.OnlineGaussian`](https://nkiyohara.github.io/structax/0.7/reference/distributions/#structax.distributions.OnlineGaussian),
+- [`stx.Limits`](https://nkiyohara.github.io/structax/0.8/reference/planning/#structax.Limits),
+  [`stx.Result`](https://nkiyohara.github.io/structax/0.8/reference/planning/#structax.Result),
+  [`stx.Status`](https://nkiyohara.github.io/structax/0.8/reference/planning/#structax.Status),
+  [`stx.PlanningError`](https://nkiyohara.github.io/structax/0.8/reference/planning/#structax.PlanningError)
+- [`stx.recover`](https://nkiyohara.github.io/structax/0.8/reference/planning/#structax.recover),
+  [`stx.stop_gradient`](https://nkiyohara.github.io/structax/0.8/reference/planning/#structax.stop_gradient)
+- [Operators](https://nkiyohara.github.io/structax/0.8/reference/operators/) and
+  [structured families](https://nkiyohara.github.io/structax/0.8/reference/structures/), `stx.structures`
+- [Queries](https://nkiyohara.github.io/structax/0.8/reference/queries/) and
+  [linear algebra](https://nkiyohara.github.io/structax/0.8/reference/linalg/), `stx.linalg`
+- [Methods](https://nkiyohara.github.io/structax/0.8/reference/methods/), `stx.methods`, with
+  [`stx.methods.CG`](https://nkiyohara.github.io/structax/0.8/reference/methods/#structax.methods.CG)
+- [Properties](https://nkiyohara.github.io/structax/0.8/reference/properties/), `stx.properties`
+- [`stx.distributions.Gaussian`](https://nkiyohara.github.io/structax/0.8/reference/distributions/#structax.distributions.Gaussian) and
+  [`stx.distributions.OnlineGaussian`](https://nkiyohara.github.io/structax/0.8/reference/distributions/#structax.distributions.OnlineGaussian),
   whose `condition(observation=H, y=y, noise=R)` assimilates one observation. Start with
   `prior.online(max_observations=K)` to drop rows later with `state.remove(index)`
-- [`stx.state_space.OnlineFilter`](https://nkiyohara.github.io/structax/0.7/reference/state_space/#structax.state_space.OnlineFilter):
+- [`stx.state_space.OnlineFilter`](https://nkiyohara.github.io/structax/0.8/reference/state_space/#structax.state_space.OnlineFilter):
   a streaming Kalman filter. Start with `model.online()` and call `state.step(y)`
-- [`stx.factor_updates.append_cholesky`](https://nkiyohara.github.io/structax/0.7/reference/queries/#structax.factor_updates.append_cholesky) and
-  [`stx.factor_updates.delete_cholesky`](https://nkiyohara.github.io/structax/0.7/reference/queries/#structax.factor_updates.delete_cholesky)
+- [`stx.factor_updates.append_cholesky`](https://nkiyohara.github.io/structax/0.8/reference/queries/#structax.factor_updates.append_cholesky) and
+  [`stx.factor_updates.delete_cholesky`](https://nkiyohara.github.io/structax/0.8/reference/queries/#structax.factor_updates.delete_cholesky)
   add or remove rows and columns of a saved Cholesky factor
-- [`stx.sparsity.sparse_factor_closure`](https://nkiyohara.github.io/structax/0.7/reference/structures/#structax.sparsity.sparse_factor_closure)
+- [`stx.sparsity.sparse_factor_closure`](https://nkiyohara.github.io/structax/0.8/reference/structures/#structax.sparsity.sparse_factor_closure)
   reuses one symbolic analysis across sparse matrices with the same pattern
 
 ## Attribution and citation

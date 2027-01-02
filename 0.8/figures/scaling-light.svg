@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 400" width="720" height="400" role="img" font-family="system-ui, sans-serif" aria-label="Time per call against matrix size for Structax and dense JAX">
+<style>
+  .surface { fill: #ffffff; stroke: #e3e3e3; }
+  .title { fill: #191919; font-weight: 600; font-size: 15px; }
+  .text { fill: #666666; font-size: 12px; }
+  .label { fill: #191919; font-size: 12px; font-weight: 600; }
+  .grid { stroke: #ececec; stroke-width: 1; }
+  .structax { stroke: #257de0; }
+  .dense { stroke: #f47230; }
+  .dot.structax { fill: #257de0; }
+  .dot.dense { fill: #f47230; }
+  .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .dot { stroke: #ffffff; stroke-width: 2; }
+</style>
+<rect class="surface" x="0.5" y="0.5" width="719" height="399" rx="8"/>
+<text class="title" x="24" y="32">Solve and log determinant of a diagonal plus rank-50 matrix</text>
+<text class="text" x="24" y="52">Time per call on one CPU core, float64, after compilation</text>
+<line class="grid" x1="64" x2="560" y1="352.0" y2="352.0"/>
+<text class="text" x="54" y="356.0" text-anchor="end">1 ms</text>
+<line class="grid" x1="64" x2="560" y1="301.6" y2="301.6"/>
+<text class="text" x="54" y="305.6" text-anchor="end">10 ms</text>
+<line class="grid" x1="64" x2="560" y1="251.2" y2="251.2"/>
+<text class="text" x="54" y="255.2" text-anchor="end">100 ms</text>
+<line class="grid" x1="64" x2="560" y1="200.8" y2="200.8"/>
+<text class="text" x="54" y="204.8" text-anchor="end">1 s</text>
+<line class="grid" x1="64" x2="560" y1="150.39999999999998" y2="150.39999999999998"/>
+<text class="text" x="54" y="154.39999999999998" text-anchor="end">10 s</text>
+<line class="grid" x1="64" x2="560" y1="100.0" y2="100.0"/>
+<text class="text" x="54" y="104.0" text-anchor="end">100 s</text>
+<text class="text" x="64.0" y="374" text-anchor="middle">n = 10³</text>
+<text class="text" x="229.33333333333331" y="374" text-anchor="middle">n = 10⁴</text>
+<text class="text" x="394.66666666666663" y="374" text-anchor="middle">n = 10⁵</text>
+<text class="text" x="560.0" y="374" text-anchor="middle">n = 10⁶</text>
+<polyline class="line dense" points="64.0,292.2 113.8,246.2 163.5,207.0 213.3,165.8 263.1,123.3"/>
+<circle class="dot dense" cx="64.0" cy="292.2" r="5"/>
+<circle class="dot dense" cx="113.8" cy="246.2" r="5"/>
+<circle class="dot dense" cx="163.5" cy="207.0" r="5"/>
+<circle class="dot dense" cx="213.3" cy="165.8" r="5"/>
+<circle class="dot dense" cx="263.1" cy="123.3" r="5"/>
+<text class="label" x="275.0811704657796" y="121.26538767474096">Dense JAX</text>
+<text class="text" x="275.0811704657796" y="137.26538767474096">35 s at n = 16,000</text>
+<circle class="dot dense" cx="139" cy="74" r="5"/>
+<text class="text" x="150" y="78">Dense JAX</text>
+<polyline class="line structax" points="64.0,351.2 142.9,342.3 229.3,316.2 308.2,287.2 394.7,250.5 473.6,226.7 560.0,199.4"/>
+<circle class="dot structax" cx="64.0" cy="351.2" r="5"/>
+<circle class="dot structax" cx="142.9" cy="342.3" r="5"/>
+<circle class="dot structax" cx="229.3" cy="316.2" r="5"/>
+<circle class="dot structax" cx="308.2" cy="287.2" r="5"/>
+<circle class="dot structax" cx="394.7" cy="250.5" r="5"/>
+<circle class="dot structax" cx="473.6" cy="226.7" r="5"/>
+<circle class="dot structax" cx="560.0" cy="199.4" r="5"/>
+<text class="label" x="572.0" y="197.3603559695907">Structax</text>
+<text class="text" x="572.0" y="213.3603559695907">1.1 s at n = 1,000,000</text>
+<circle class="dot structax" cx="29" cy="74" r="5"/>
+<text class="text" x="40" y="78">Structax</text>
+</svg>
