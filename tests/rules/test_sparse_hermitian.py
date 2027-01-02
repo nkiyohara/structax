@@ -218,3 +218,116 @@ def test_duplicate_cancellation_cannot_hide_a_finite_asymmetric_pair(backend):
     result = stx.results(stx.logdet(a), limits=LIMITS)
     assert int(result.status) == stx.Status.VIOLATED
     assert np.isnan(to_host_array(result.value))
+
+
+def _unpromised_sparse(backend, matrix):
+    rows, cols = np.nonzero(matrix)
+    return static_sparse(backend.array(matrix[rows, cols]), rows, cols, matrix.shape)
+
+
+def test_sparse_assembled_checkpoint(tmp_path, backend):
+    from structax.serialization import load_plan, save_plan
+
+    base = np.array([[3.0, 0.5, 0.0], [0.5, 4.0, 0.0], [0.0, 0.0, 3.0]])
+    update = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.25], [0.0, 0.25, 1.0]])
+    a = _sparse(backend, base, stx.positive_definite) + _sparse(
+        backend, update, stx.positive_definite
+    )
+    rhs = np.arange(1.0, 4.0)
+    queries = stx.logdet(a), stx.solve(a, backend.array(rhs)), stx.diagonal(stx.inv(a))
+    plan = stx.plan(queries, limits=LIMITS)
+    assert "assemble_sparse_sum" in plan.explain()
+    path = tmp_path / "assembled.json"
+    save_plan(plan, path)
+    results = load_plan(path).results(queries)
+    matrix = base + update
+    expected = (
+        np.linalg.slogdet(matrix)[1],
+        np.linalg.solve(matrix, rhs),
+        np.diag(np.linalg.inv(matrix)),
+    )
+    for result, reference in zip(results, expected, strict=True):
+        assert int(result.status) == stx.Status.OK
+        np.testing.assert_allclose(to_host_array(result.value), reference, rtol=1e-13)
+
+
+@pytest.mark.parametrize("duplicates", [False, True])
+@pytest.mark.parametrize("dtype, scale", [(np.float32, 1e37), (np.float64, 1e302)])
+def test_sparse_overflowing_term_scale(backend, duplicates, dtype, scale):
+    # The sum of magnitudes overflows, but the signed sums are representable.
+    prefix = np.array([[0, np.finfo(dtype).max * 0.9], [0, 0]], dtype)
+    tail = np.array([[scale, 0.5 * scale], [0.1 * scale, scale]], dtype)
+    terms = np.stack((prefix, -prefix, tail))
+    if duplicates:
+        part, rows, cols = np.nonzero(terms)
+        values = backend.array(terms[part, rows, cols])
+        a = static_sparse(values, rows, cols, tail.shape, stx.positive_definite)
+    else:
+        x, y, z = (_unpromised_sparse(backend, t) for t in terms)
+        a = stx.assume(x + y + z, stx.positive_definite)
+    with np.errstate(over="ignore", invalid="ignore"):
+        result = stx.results(stx.logdet(a), limits=LIMITS)
+    assert int(result.status) == stx.Status.VIOLATED
+    assert np.isnan(to_host_array(result.value))
+
+
+def test_sparse_row_reduced_kkt_inertia(backend):
+    matrix = np.array([[2, 0, 0.6, 0.7], [0, 3, 1, 0.5], [0.6, 1, 0, 0], [0.7, 0.5, 0, 0]])
+    transform = np.diag([0.7, 1, 1, 1])
+    transform[3, 2] = -0.7 / 0.6
+    t = _unpromised_sparse(backend, transform)
+    k = _sparse(backend, matrix, stx.hermitian)
+    result = stx.results(inertia(t @ k @ t.H), limits=LIMITS)
+    assert int(result.status) == stx.Status.OK
+    np.testing.assert_array_equal(to_host_array(result.value), [2, 2, 0])
+
+
+def test_sparse_float32_posterior(backend):
+    prior = np.eye(4)
+    prior[:3, :3] = [[1, 0.6, 0.36], [0.6, 1, 0.6], [0.36, 0.6, 1]]
+    innovation = prior[:3, :3] + 1e-4 * np.eye(3)
+    gain = prior[:, :3] @ np.linalg.inv(innovation)
+    p, s, k = (_unpromised_sparse(backend, m.astype(np.float32)) for m in (prior, innovation, gain))
+    posterior = stx.assume(p - k @ s @ k.H, stx.positive_definite)
+    result = stx.results(stx.logdet(posterior), limits=LIMITS)
+    assert int(result.status) == stx.Status.OK
+    reference = np.linalg.slogdet(prior - gain @ innovation @ gain.T)[1]
+    np.testing.assert_allclose(to_host_array(result.value), reference, atol=0.003, rtol=0)
+
+
+def test_block_assembled_posterior(backend):
+    prior = np.array([[1, 0.6, 0.36], [0.6, 1, 0.6], [0.36, 0.6, 1]])
+    innovation = prior + 0.01 * np.eye(3)
+    gain = prior @ np.linalg.inv(innovation)
+    empty = backend.array(np.empty((0, 3, 3)))
+    p = block_tridiagonal(backend.array(prior[None]), empty)
+    s = block_tridiagonal(backend.array(innovation[None]), empty)
+    k = block_tridiagonal(backend.array(gain[None]), empty, upper=empty)
+    a = p - k @ s @ k.H
+    rhs = np.ones(3)
+    queries = (
+        stx.logabsdet(a),
+        stx.quadratic_form(stx.inv(a), backend.array(rhs)),
+        stx.diagonal(stx.inv(a)),
+    )
+    matrix = prior - gain @ innovation @ gain.T
+    inverse = np.linalg.inv(matrix)
+    expected = np.linalg.slogdet(matrix)[1], rhs @ inverse @ rhs, np.diag(inverse)
+    for result, reference in zip(stx.results(queries, limits=LIMITS), expected, strict=True):
+        assert int(result.status) == stx.Status.OK
+        np.testing.assert_allclose(to_host_array(result.value), reference, rtol=1e-12)
+
+
+def test_block_assembled_saddle_point_skew(backend):
+    empty = backend.array(np.empty((0, 3, 3)))
+    left = np.array([[[1e17, 0, 0], [0, 0, 3], [0, 2.2, 0]]])
+    right = np.array([[[0.0, 0, 0], [0, 0, 2], [0, 2, 0]]])
+    a = block_tridiagonal(backend.array(left), empty) - block_tridiagonal(
+        backend.array(right), empty
+    )
+    query = stx.solve(a, backend.array(np.ones(3)))
+    plan = stx.plan(query, limits=LIMITS)
+    assert any(prop == stx.hermitian for _, prop in plan.verified)
+    result = plan.results(query)
+    assert int(result.status) == stx.Status.VIOLATED
+    assert np.isnan(to_host_array(result.value)).all()

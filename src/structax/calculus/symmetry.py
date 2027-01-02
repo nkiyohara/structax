@@ -57,14 +57,26 @@ from .weights import Weight
 Array = Any
 
 
-def entries_match(entry: Array, mirror: Array, scale: Array, n: int) -> tuple[Array, Array]:
+def entries_match(
+    entry: Array, mirror: Array, scale: Array, n: int, *, terms=None, row_scale=None
+) -> tuple[Array, Array]:
     """Whether aᵢⱼ and aⱼᵢ are finite, and conjugate on their own scale. `scale` is
     √|aᵢᵢ aⱼⱼ|, below which a difference is rounding of a positive semidefinite matrix.
     This is `checks.hermitian_pairs` for entries that are stored apart."""
     magnitude = kernels.maximum(kernels.component_abs(entry), kernels.component_abs(mirror))
     error = kernels.component_abs(entry - kernels.conj(mirror))
     finite = kernels.all(kernels.isfinite(entry) & kernels.isfinite(mirror))
-    bound = checks.structure_tolerance(n, magnitude.dtype) * kernels.maximum(magnitude, scale)
+    tolerance = checks.structure_tolerance(n, magnitude.dtype)
+    local = kernels.maximum(magnitude, scale)
+    bound = tolerance * local
+    if terms is not None:
+        # Compare in units of error. Scaling a near-maximal entry up to a
+        # pre-cancellation magnitude can overflow and accept arbitrary skew.
+        # Retain half the digits of the local comparison, even at a zero pivot.
+        reference = local if row_scale is None else kernels.maximum(local, row_scale)
+        cap = sqrt(tolerance) * reference
+        allowance = tolerance * kernels.where(kernels.isfinite(terms), terms, 0)
+        bound = kernels.maximum(bound, kernels.where(allowance < cap, allowance, cap))
     return finite, kernels.all(error <= bound)
 
 

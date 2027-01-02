@@ -1,5 +1,6 @@
 """Numerical block-banded factorizations, scans, solves, and exact assemblies."""
 
+from dataclasses import replace
 from functools import reduce
 from math import prod
 from operator import add
@@ -38,7 +39,7 @@ from ...operators import (
     identity,
 )
 from ...operators.builders import permutation_from_bijection
-from ...properties import assume, hermitian, isometric, positive_definite, unitary
+from ...properties import assume, hermitian, isometric, positive_definite, symmetric, unitary
 from ...queries import apply, solve, working_precision
 from ...rules import forms
 from ...rules.core import properties_of
@@ -82,14 +83,21 @@ def _block_diagonal(blocks):
     return _transpose(k.gather(_transpose(entries), indices))
 
 
-def _adjoints_agree(lower, diagonal, upper):
+def _adjoints_agree(lower, diagonal, upper, *, terms=None):
     # A finite complex diagonal can overflow abs before its imaginary part is checked.
     roots = k.sqrt(k.component_abs(_block_diagonal(diagonal)))
     rows, cols = roots[:, :, None], roots[:, None, :]
     width = diagonal.shape[-1]
-    finite, matches = entries_match(diagonal, _transpose(diagonal), rows * cols, width)
+    main = off = None
+    if terms is not None:
+        below, center, above = terms
+        main = k.maximum(center, _transpose(center))
+        off = k.maximum(above, _transpose(below))
+    finite, matches = entries_match(diagonal, _transpose(diagonal), rows * cols, width, terms=main)
     # Upper block i connects the rows of block i to the columns of block i + 1.
-    off_finite, off_matches = entries_match(upper, _transpose(lower), rows[:-1] * cols[1:], width)
+    off_finite, off_matches = entries_match(
+        upper, _transpose(lower), rows[:-1] * cols[1:], width, terms=off
+    )
     return finite & off_finite, matches & off_matches
 
 
@@ -549,7 +557,7 @@ def _product_layouts(a):
     return layouts
 
 
-def _packed_bands(a, layout, dtype, like):
+def _packed_bands(a, layout, dtype, like, *, magnitudes=None):
     rows, cols, p, q = layout
     if isinstance(a, BlockBanded):
         return {d: _cast(x, dtype) for d, x in a._bands()}
@@ -571,6 +579,8 @@ def _packed_bands(a, layout, dtype, like):
         for weight, term in zip(a.weights, a.terms, strict=True):
             for d, values in _packed_bands(term, layout, dtype, like).items():
                 values = values * weight
+                if magnitudes is not None:
+                    magnitudes[d] = magnitudes.get(d, 0) + k.abs(values)
                 result[d] = result[d] + values if d in result else values
         return result
     layouts = _product_layouts(a)
@@ -616,10 +626,25 @@ def _packed_bands(a, layout, dtype, like):
 def _pack_expression(a):
     layout = _packed_layout(a)
     leaves = array_leaves(a)
-    bands = _packed_bands(a, layout, a.dtype, leaves[0])
+    props = properties_of(a)
+    check_sum = isinstance(a, Sum) and hermitian in props and positive_definite not in props
+    magnitudes = {} if check_sum else None
+    bands = _packed_bands(a, layout, a.dtype, leaves[0], magnitudes=magnitudes)
     offsets = tuple(sorted(bands))
-    return BlockBanded(
-        tuple(bands[d] for d in offsets), offsets, layout[:2], properties=properties_of(a)
+    packed = BlockBanded(tuple(bands[d] for d in offsets), offsets, layout[:2], properties=props)
+    if magnitudes is None or not _is_tridiagonal(packed):
+        return packed
+    # Check the sum here, while its individual contributions are available.
+    # LU consumes both guarded triangles without rechecking a rounded leaf.
+    before = replace(packed, bands=tuple(magnitudes[d] for d in offsets))
+    terms = _tridiagonal(before, working_precision(before))
+    finite, matches = _adjoints_agree(*_tridiagonal(packed, working_precision(a)), terms=terms)
+    status = verify_promise(hermitian, a, k.where(finite, matches, True))
+    valid = require(finite)
+    return replace(
+        packed,
+        bands=tuple(guard(band, valid, status) for band in packed.bands),
+        properties=props - {hermitian, symmetric},
     )
 
 
