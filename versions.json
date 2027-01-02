@@ -52,7 +52,7 @@
     {
       "version": "dev",
       "title": "dev",
-      "ref": "main",
+      "ref": "refs/heads/main",
       "url": "dev/"
     }
   ]
