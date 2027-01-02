@@ -626,12 +626,24 @@ def _call_if(predicate, x, *inputs, function, shape, dtype):
 
     @value.defjvp
     def derivative(primals, tangents):
-        # Differentiate the equivalent conditional so reverse mode never
-        # needs to transpose a dynamic loop, including at higher orders.
-        def conditional(enabled, *args):
-            return jax.lax.cond(enabled, lambda: evaluate(*args), zeros)
+        # A batched cond would put stop_gradient on linear tangents, which
+        # reverse mode cannot transpose. Stop only inactive primal derivatives
+        # and mask both sides of the JVP to isolate singular inactive lanes.
+        enabled = primals[0]
 
-        return jax.jvp(conditional, primals, tangents)
+        def primal(x):
+            if jnp.issubdtype(jnp.result_type(x), jnp.inexact):
+                return jnp.where(enabled, x, jax.lax.stop_gradient(x))
+            return x
+
+        def mask(x):
+            if getattr(x, "dtype", None) == jax.dtypes.float0:
+                return x
+            return jnp.where(enabled, x, jnp.zeros_like(x))
+
+        args = jax.tree.map(primal, primals[1:])
+        out, tangent = jax.jvp(evaluate, args, jax.tree.map(mask, tangents[1:]))
+        return mask(out), mask(tangent)
 
     return value(predicate, x, *inputs, *captured)
 
