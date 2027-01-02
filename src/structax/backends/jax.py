@@ -37,7 +37,7 @@ from .base import (
 )
 from .jax_linear import linear
 from .jax_loops import checkpointed_repeat, conjugate_gradient, map_slices
-from .jax_parallel import banded_substitution
+from .jax_parallel import banded_cholesky, banded_substitution
 from .jax_scaling import accuracy, frexp, ldexp, physical_dtype
 from .krylov import Krylov
 from .registration import initialize_kernels
@@ -664,6 +664,7 @@ class _TangentTree:
 _Literal = jax_registration.Literal
 _registered = jax_registration.registered
 _bands = Recurrences(jnp, jax.lax.scan, asarray=jnp.asarray)
+_substitution = partial(banded_substitution, _bands.banded_substitution)
 _krylov = Krylov(
     jnp,
     jax.lax.while_loop,
@@ -843,8 +844,10 @@ class JAX(Backend):
 
     kernels = {
         "levinson": _floating(_bands.levinson),
-        "banded_cholesky": _floating(_bands.banded_cholesky),
-        "banded_substitution": _floating(partial(banded_substitution, _bands.banded_substitution)),
+        "banded_cholesky": _floating(
+            partial(banded_cholesky, _bands.banded_cholesky, _substitution)
+        ),
+        "banded_substitution": _floating(_substitution),
         "banded_lu": _floating(_bands.banded_lu),
         "banded_lu_solve": _floating(_bands.banded_lu_solve, positions=(0, 2)),
         "banded_inverse_diagonal": _floating(_bands.banded_inverse_diagonal),
