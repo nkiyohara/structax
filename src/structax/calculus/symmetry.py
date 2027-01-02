@@ -80,6 +80,15 @@ def entries_match(
     return finite, kernels.all(error <= bound)
 
 
+def hermitian_average(entry: Array, mirror: Array, valid: Array) -> Array:
+    """Round a verified assembly to exact conjugate pairs, preserving failed inputs."""
+    # Halve before adding large entries, but after adding tiny ones.
+    other = kernels.conj(mirror)
+    large = kernels.maximum(kernels.component_abs(entry), kernels.component_abs(other)) > 1
+    total = kernels.where(large, entry * 0.5, entry) + kernels.where(large, other * 0.5, other)
+    return kernels.where(valid, kernels.where(large, total, total * 0.5), entry)
+
+
 def _formed(a):
     entries = ask(dense_entries(a))
     return kernels.all(kernels.isfinite(entries)), checks.hermitian_pairs(entries)

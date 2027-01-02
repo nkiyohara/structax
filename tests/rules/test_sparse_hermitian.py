@@ -331,3 +331,49 @@ def test_block_assembled_saddle_point_skew(backend):
     result = plan.results(query)
     assert int(result.status) == stx.Status.VIOLATED
     assert np.isnan(to_host_array(result.value)).all()
+
+
+@pytest.mark.parametrize("noise", [0.01, 0.001])
+def test_sparse_rescaled_posterior(backend, noise):
+    prior = np.array([[1, 0.6, 0.36], [0.6, 1, 0.6], [0.36, 0.6, 1]])
+    innovation = prior + noise * np.eye(3)
+    gain = prior @ np.linalg.inv(innovation)
+    scale = np.array([0.3, 0.7, 1.9])
+    p, s, k = (_unpromised_sparse(backend, m) for m in (prior, innovation, gain))
+    d = stx.diag(backend.array(scale))
+    a = stx.assume(d @ (p - k @ s @ k.H) @ d, stx.positive_definite)
+    result = stx.results(stx.logdet(a), limits=LIMITS)
+    assert int(result.status) == stx.Status.OK
+    matrix = np.diag(scale) @ (prior - gain @ innovation @ gain.T) @ np.diag(scale)
+    np.testing.assert_allclose(
+        to_host_array(result.value), np.linalg.slogdet(matrix)[1], rtol=1e-13
+    )
+
+
+@pytest.mark.parametrize("blocked", [False, True])
+@pytest.mark.parametrize("skew", [0.0, 0.01])
+def test_shifted_kkt_after_congruence(backend, blocked, skew):
+    matrix = np.array([[2, 0, 0.6, 0.7], [0, 3, 1, 0.5], [0.6, 1, 0, 0], [0.7, 0.5, 0, 0]])
+    matrix[3, 0] += skew
+    transform = np.diag([0.7, 1, 1, 1])
+    transform[3, 2] = -0.7 / 0.6
+    shift = np.array([0.1, 0.1, 0, 0])
+    if blocked:
+        empty = backend.array(np.empty((0, 4, 4)))
+        t = block_tridiagonal(backend.array(transform[None]), empty, upper=empty)
+        k = block_tridiagonal(backend.array(matrix[None]), empty)
+        r = block_tridiagonal(backend.array(np.diag(shift)[None]), empty)
+    else:
+        t = _unpromised_sparse(backend, transform)
+        k = _sparse(backend, matrix, stx.hermitian)
+        r = stx.diag(backend.array(shift))
+    a = stx.assume(t @ k @ t.H + r, stx.hermitian)
+    query = stx.logabsdet(a) if blocked else inertia(a)
+    result = stx.results(query, limits=LIMITS)
+    if skew:
+        assert int(result.status) == stx.Status.VIOLATED
+    else:
+        assert int(result.status) == stx.Status.OK
+        reference = transform @ matrix @ transform.T + np.diag(shift)
+        expected = np.linalg.slogdet(reference)[1] if blocked else [2, 2, 0]
+        np.testing.assert_allclose(to_host_array(result.value), expected, rtol=1e-13)

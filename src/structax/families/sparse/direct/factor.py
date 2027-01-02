@@ -9,7 +9,7 @@ from typing import Any, ClassVar, cast
 from .... import kernels as k
 from ....backends import canonical_dtype
 from ....calculus.derivatives import pseudoinverse_pullback
-from ....calculus.symmetry import assembled_around, entries_match
+from ....calculus.symmetry import assembled_around, entries_match, hermitian_average
 from ....calculus.tangents import pseudoinverse_tangent
 from ....errors import Unsupported
 from ....fields import static
@@ -158,16 +158,27 @@ def _product_support(left, right):
     return tuple(pairs), tuple(take_left), tuple(take_right)
 
 
-def _assemble_part(a, dtype, like, *, keep_terms=False):
+def _term_magnitudes(a, dtype):
+    terms = k.abs(k.astype(a.values, dtype=dtype))
+    if a.coalesce is not None:
+        terms = k.scatter_add(terms, _indices(a.coalesce, terms), n=len(a.rows))
+    return terms
+
+
+def _assemble_part(a, dtype, like, *, absolute=False):
     if isinstance(a, StaticSparse):
+        if absolute:
+            return _term_magnitudes(a, dtype), tuple(zip(*_pattern(a), strict=True))
         a = replace(a, values=guard(a.values, require(k.all(k.isfinite(a.values)))))
-    values, pairs = _assemble_values(a, dtype, like, keep_terms=keep_terms)
+    values, pairs = _assemble_values(a, dtype, like, absolute=absolute)
+    if absolute:
+        return (k.abs(values) if isinstance(a, Leaf) else values), pairs
     # Guard each operand before gathering its participating coordinates: a
     # nonfinite entry outside the product support still invalidates the input.
     return guard(values, require(k.all(k.isfinite(values)))), pairs
 
 
-def _assemble_values(a, dtype, like, *, keep_terms=False):
+def _assemble_values(a, dtype, like, *, absolute=False):
     if isinstance(a, StaticSparse):
         return k.astype(stored_values(a, dtype=dtype), dtype=dtype), tuple(
             zip(*_pattern(a), strict=True)
@@ -209,38 +220,36 @@ def _assemble_values(a, dtype, like, *, keep_terms=False):
             if isinstance(a, Block):
                 column_start = 0
             for part in row:
-                entries, support = _assemble_part(part, dtype, like, keep_terms=keep_terms)
+                entries, support = _assemble_part(part, dtype, like, absolute=absolute)
                 values.append(entries)
                 pairs.extend((i + row_start, j + column_start) for i, j in support)
                 column_start += part.shape[1]
             row_start += row[0].shape[0]
-        entries = k.concatenate(tuple(values)), tuple(pairs)
-        return entries if keep_terms else _accumulate(*entries)
+        return _accumulate(k.concatenate(tuple(values)), tuple(pairs))
     if isinstance(a, Sum):
-        parts = [_assemble_part(part, dtype, like) for part in a.terms]
+        parts = [_assemble_part(part, dtype, like, absolute=absolute) for part in a.terms]
         values = k.concatenate(
             tuple(
-                guard(
+                k.mul(values, abs(weight))
+                if absolute
+                else guard(
                     k.mul(values, weight),
                     require(k.isfinite(k.ones((), dtype=dtype, like=values) * weight)),
                 )
                 for (values, _), weight in zip(parts, a.weights, strict=True)
             )
         )
-        pairs = tuple(pair for _, support in parts for pair in support)
-        return (values, pairs) if keep_terms else _accumulate(values, pairs)
+        return _accumulate(values, tuple(pair for _, pairs in parts for pair in pairs))
 
     first, *remaining = a.factors
-    values, pairs = _assemble_part(first, dtype, like)
-    for index, part in enumerate(remaining):
-        right, support = _assemble_part(part, dtype, like)
+    values, pairs = _assemble_part(first, dtype, like, absolute=absolute)
+    for part in remaining:
+        right, support = _assemble_part(part, dtype, like, absolute=absolute)
         pairs, left_slots, right_slots = _product_support(pairs, support)
         terms = k.mul(
             k.gather(values, _indices(left_slots, values)),
             k.gather(right, _indices(right_slots, right)),
         )
-        if keep_terms and index == len(remaining) - 1:
-            return terms, pairs
         values, pairs = _accumulate(terms, pairs)
     return values, pairs
 
@@ -271,9 +280,22 @@ def _assembled(a):
     properties = properties_of(a)
     if _hermitian_block_grid(a):
         properties = properties | {hermitian}
-    # Let ordinary COO coalescing perform the last reduction. The factor can
-    # then measure rounding of each sum without a separate operator or array.
-    values, pairs = _assemble_part(a, dtype, base.values, keep_terms=hermitian in properties)
+    values, pairs = _assemble_part(a, dtype, base.values)
+    if hermitian in properties:
+        # Replay the same reductions with absolute operands so a later shift
+        # or rescaling retains the rounding of every earlier inner product.
+        terms, _ = _assemble_part(a, dtype, base.values, absolute=True)
+        support = set(pairs)
+        missing = tuple((j, i) for i, j in pairs if (j, i) not in support)
+        if missing:
+            pairs += missing
+            values = k.pad(values, after=len(missing))
+            terms = k.pad(terms, after=len(missing))
+        pattern = {pair: slot for slot, pair in enumerate(pairs)}
+        mirror, matches = _mirror_check(values, pattern, a.shape[0], terms)
+        finite = k.all(k.isfinite(k.abs(values)))
+        status = verify_promise(hermitian, a, k.where(finite, matches, True))
+        values = guard(hermitian_average(values, mirror, finite & matches), require(finite), status)
     rows, cols = zip(*pairs, strict=True) if pairs else ((), ())
     return static_sparse(
         values,
@@ -316,38 +338,38 @@ def _factor_values(a, dtype):
     return k.where(resolved, values, 0), resolved
 
 
-def _verify_hermitian(a, values, pattern, resolved):
-    pairs = sorted({(max(i, j), min(i, j)) for i, j in pattern})
-    sentinel = len(pattern)
-    padded = k.concatenate((values, k.zeros((1,), dtype=values.dtype, like=values)))
+def _mirror_check(values, pattern, n, terms):
+    """Compare each coordinate with its mirror in storage order, including implicit zeros."""
 
-    def gather(coords, entries=padded):
-        slots = tuple(pattern.get(pair, sentinel) for pair in coords)
-        return k.gather(entries, _indices(slots, entries))
+    def gather(coords, entries):
+        slots = tuple(pattern.get(pair, len(pattern)) for pair in coords)
+        return k.gather(k.pad(entries, after=1), _indices(slots, entries))
 
-    mirrors = tuple((j, i) for i, j in pairs)
-    lower = gather(pairs)
-    upper = gather(mirrors)
-    # Missing diagonals contribute zero, leaving the pair's own scale intact.
-    left = k.sqrt(k.abs(gather((i, i) for i, _ in pairs)))
-    right = k.sqrt(k.abs(gather((j, j) for _, j in pairs)))
-    n = a.shape[0]
-    before = row_scale = None
-    if a.coalesce is not None and len(a.coalesce) > len(pattern):
-        terms = k.abs(k.astype(a.values, dtype=values.dtype))
-        terms = k.scatter_add(terms, _indices(a.coalesce, terms), n=len(pattern))
-        terms = k.concatenate((terms, k.zeros((1,), dtype=terms.dtype, like=terms)))
-        before = k.maximum(gather(pairs, terms), gather(mirrors, terms))
+    mirrors = tuple((j, i) for i, j in pattern)
+    mirror = gather(mirrors, values)
+    left = k.sqrt(k.abs(gather(((i, i) for i, _ in pattern), values)))
+    right = k.sqrt(k.abs(gather(((j, j) for _, j in pattern), values)))
+    row_scale = None
+    if terms is not None and n:
+        terms = k.maximum(terms, gather(mirrors, terms))
         # A cancelled constraint can have a zero diagonal. Limit its rounding
         # allowance to the smaller of the two row scales in factor order.
-        rows = tuple(i for i, _ in pattern)
-        means = k.scatter_add(k.component_abs(values) / n, _indices(rows, values), n=n)
-        first = k.gather(means, _indices(tuple(i for i, _ in pairs), values))
-        second = k.gather(means, _indices(tuple(j for _, j in pairs), values))
+        rows = _indices(tuple(i for i, _ in pattern), values)
+        cols = _indices(tuple(j for _, j in pattern), values)
+        means = k.scatter_add(k.component_abs(values) / int(n), rows, n=n)
+        first, second = k.gather(means, rows), k.gather(means, cols)
         row_scale = k.where(first < second, first, second)
-    _, holds = entries_match(lower, upper, left * right, n, terms=before, row_scale=row_scale)
+    _, holds = entries_match(values, mirror, left * right, n, terms=terms, row_scale=row_scale)
+    return mirror, holds
+
+
+def _verify_hermitian(a, values, pattern, resolved):
+    terms = None
+    if a.coalesce is not None and len(a.coalesce) > len(pattern):
+        terms = _term_magnitudes(a, values.dtype)
+    _, holds = _mirror_check(values, pattern, a.shape[0], terms)
     status = verify_promise(hermitian, a, k.where(resolved, holds, True))
-    return padded, status, resolved & holds
+    return k.pad(values, after=1), status, resolved & holds
 
 
 def _elimination_work(ptr):
