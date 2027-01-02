@@ -327,6 +327,8 @@ def diagonal_selected_principal(a: Product, offset: int) -> Array:
         return kernels.zeros((count,), dtype=dtype)
     indices = cast(Selection, left).checked_indices()
     if offset:
+        if _has_inverse(a) and (chain := _chain_entries(query, stream=True)) is not None:
+            return chain
         row, col, _ = query.span()
         rows, cols = indices[row : row + count], indices[col : col + count]
         if not middle:
@@ -985,6 +987,23 @@ def _chain_entries(query, *, stream):
     a = query.operator
     row, col, count = query.span()
     _, dtype = query.output_spec(frozenset())
+    # A sum in the chain can hide a solve on just one branch. Project
+    # each summand with the same outer factors before adding its entries.
+    for i, part in enumerate(a.factors):
+        if isinstance(part, Sum) and _has_inverse(part):
+            terms = tuple(
+                reduce(matmul, (*a.factors[:i], term, *a.factors[i + 1 :])) for term in part.terms
+            )
+            return ask(diagonal(Sum(part.weights, terms), query.offset))
+    if len(a.factors) == 2 and not _multiple_solves(a):
+        # The pair rules reuse the stored inverse rows or stream both solves.
+        return None
+    if not stream and not _multiple_solves(a):
+        # Keep a thin cut through a low-rank multiplier. An inverse
+        # sandwiched between two panels instead uses the panels directly.
+        sandwich = len(a.factors) == 3 and isinstance(a.factors[1], Inverse)
+        if not sandwich and any(int(p.shape[0]) < int(count) for p in a.factors[1:]):
+            return None
     scales = {
         i: scale
         for i, part in enumerate(a.factors)
@@ -1107,19 +1126,17 @@ def _projected_product(query):
             return guard(
                 entries, require(error <= bound), _gram_status(entries, scale, solved, rhs)
             )
-        if (chain := _chain_entries(query, stream=False)) is not None:
-            return chain
-    if _multiple_solves(query.operator):
-        if not query.offset and len(factors) == 3:
-            first, variation, last = factors
-            if (
-                isinstance(variation, Dense)
-                and same(first, last)
-                and (scale := _inverse_scale(first)) is not None
-            ):
-                matrix = cast(Value, ask(dense_entries(first)))
-                entries = variation.in_orientation(variation.matrix)
-                return _inverse_variation_entries(matrix, entries, scale)
+    if not query.offset and len(factors) == 3 and _multiple_solves(query.operator):
+        first, variation, last = factors
+        if (
+            isinstance(variation, Dense)
+            and same(first, last)
+            and (scale := _inverse_scale(first)) is not None
+        ):
+            matrix = cast(Value, ask(dense_entries(first)))
+            entries = variation.in_orientation(variation.matrix)
+            return _inverse_variation_entries(matrix, entries, scale)
+    if not _woodbury_projection(query.operator):
         if (chain := _chain_entries(query, stream=False)) is not None:
             return chain
     if isinstance(left, Inverse) and int(right.shape[1]) < int(left.shape[1]):
@@ -1255,12 +1272,7 @@ def diagonal_by_columns(a: Operator, offset: int) -> Array:
             return _gram_entries(inverse, _product_column(basis, i, dtype), scale)
 
         return as_original(kernels.map(gram, kernels.arange(n=n), count=n, column_loop=True), dtype)
-    if (
-        isinstance(a, Product)
-        and len(a.factors) >= 3
-        and _has_inverse(a)
-        and not _woodbury_projection(a)
-    ):
+    if isinstance(a, Product) and _has_inverse(a) and not _woodbury_projection(a):
         if (chain := _chain_entries(query, stream=True)) is not None:
             return chain
     if (pair := _streamed_pair(a, dtype, row, col, n)) is not None:

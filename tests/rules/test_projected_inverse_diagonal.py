@@ -502,3 +502,23 @@ def test_low_rank_inverse_diagonal_pullback_keeps_the_feature_cut():
         reverse = stx.plan(query)._reverse._activity(active_inputs=(0,)).scalar_program
     assert column_loops(reverse) == 0
     assert int(reverse.work.flops) < 30 * n * rank**2
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_projection_inside_longer_products(stream):
+    k, m = _cancelling_projection(1e-9)
+    with stx.use_backend("numpy"):
+
+        def queries(matrix):
+            a = stx.inv(stx.dense(matrix))
+            b, c = stx.dense(m), stx.dense(np.eye(3))
+            picks = stx.selection(np.array([1, 1, 2]), 3)
+            yield stx.diagonal(picks @ a @ b @ picks.T, 1)
+            for product in (c @ a @ b @ c, b @ c @ a, (a @ b + stx.identity(3)) @ c):
+                yield stx.diagonal(product)
+                yield stx.trace(product)
+
+        for bad, good in zip(queries(k), queries(np.eye(3)), strict=True):
+            plan = stx.plan(bad, limits=_limits(stream))
+            assert int(plan.results(bad).status) == stx.Status.UNRESOLVED
+            assert plan.results(good).ok
