@@ -1201,7 +1201,8 @@ def _nan_leaf(value, result, path, *, check_exact=True):
         backend = _runtime.native_backend_of(status)
         if backend is not _runtime.native_backend_of(value):
             if _is_concrete(status):
-                status, host = _host_array(status), True
+                # An empty nested list has lost the axes after its first empty one.
+                status, host = _host_array(status).reshape(tuple(status.shape)), True
             else:
                 # A traced status cannot be copied to the host, so the value joins it.
                 value = backend.asarray(value, like=status)

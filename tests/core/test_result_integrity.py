@@ -491,6 +491,22 @@ def test_replace_masks_a_value_with_the_status_of_another_library(name, status_n
     assert np.isnan(np.asarray(stx.values(scalar))).all()
 
 
+@pytest.mark.parametrize("name", BACKENDS)
+@pytest.mark.parametrize("status_name", BACKENDS)
+@pytest.mark.parametrize("columns", [1, 3])
+def test_replace_keeps_the_shape_of_an_empty_batch(name, status_name, columns):
+    array, status_array = arrays(name), arrays(status_name)
+    status = status_array(np.zeros((0, columns), np.int32))
+    value = array(np.zeros((0, 2, columns)))
+    r = stx.Result(status_array(np.zeros((0, 2, columns))), status, stx.Diagnostics())
+    copied = replace(r, value=value)
+    assert type(copied.value) is type(value) and copied.status is status
+    direct = stx.Result(value, status, stx.Diagnostics())
+    for result in (copied, direct):
+        assert result.status_axes == ("batch", "column")
+        assert tuple(stx.values(result).shape) == (0, 2, columns)
+
+
 def test_replace_masks_a_host_value_with_a_traced_status():
     value = np.arange(1.0, 5.0).reshape(2, 2)
 
