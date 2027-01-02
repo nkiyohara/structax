@@ -1,4 +1,6 @@
-"""Parallel bidiagonal substitution with a sequential fallback."""
+"""Parallel width-one Cholesky and substitution with sequential fallbacks."""
+
+from functools import partial
 
 import jax
 import jax.numpy as jnp
@@ -18,9 +20,12 @@ def _in_range(value, may_be_zero, tiny):
 
 
 def _reduce_rows(multiplier, rhs, safe, tiny):
-    """Cyclic reduction (Hockney, JACM 12, 1965) of x[i] = rhs[i] + m[i] x[i-1]."""
+    """Cyclic reduction (Hockney, JACM 12, 1965) of x[i] = rhs[i] + m[i] x[i-1].
+
+    Also report whether every nonzero product of multipliers stayed in range, and whether
+    every product stayed finite."""
     if rhs.shape[0] == 1:
-        return rhs, safe[0, 0]
+        return rhs, safe[0, 0], jnp.all(jnp.isfinite(multiplier))
 
     # Eliminate the even rows in parallel, then recover them from the solved odd rows.
     odd_m = multiplier[1::2]
@@ -31,45 +36,59 @@ def _reduce_rows(multiplier, rhs, safe, tiny):
     product = odd_m * left_m
     safe_product = _in_range(product, (odd_m == 0) | (left_m == 0), tiny)
     paired_safe = safe[1::2] & safe[: 2 * count : 2] & safe_product
-    odd, valid = _reduce_rows(product, rhs[1::2] + odd_m * even_rhs[:count], paired_safe, tiny)
+    odd, valid, finite = _reduce_rows(
+        product, rhs[1::2] + odd_m * even_rhs[:count], paired_safe, tiny
+    )
+    finite = finite & jnp.all(jnp.isfinite(multiplier))
     if rhs.shape[0] % 2:
         valid = valid & safe[-1, 0]
     even = jnp.concatenate((even_rhs[:1], even_rhs[1:] + even_m[1:] * odd[: even_rhs.shape[0] - 1]))
     paired = jnp.stack((even[:count], odd), axis=1).reshape(2 * count, rhs.shape[1])
-    return jnp.concatenate((paired, even[count:])), valid
+    return jnp.concatenate((paired, even[count:])), valid, finite
 
 
 def _candidate(diagonal, below, rhs):
-    """Try reduction and check its range and the original substitution step."""
+    """Try reduction and check its range and the original substitution step.
+
+    Return the solution with two independent verdicts. The first requires every product of
+    multipliers to stay in range. In a decaying recurrence those products vanish, although
+    the terms they drop are far below the rounding of the solution. The second verdict lets
+    products underflow, but never overflow, if each original row holds and no term of these
+    rows is itself lost. The row check then bounds the backward error without the products.
+    """
     precision = jnp.finfo(rhs.dtype)
     # Leave headroom at the normal/subnormal boundary, including for complex products.
     tiny = 4 * precision.tiny
     multiplier = -below / diagonal
     normalized_rhs = rhs / diagonal
-    safe = (
+    entries = (
         jnp.isfinite(diagonal)
         & (diagonal != 0)
         & jnp.isfinite(below)
         & _in_range(multiplier, below == 0, tiny)
     )
-    solution, safe = _reduce_rows(multiplier, normalized_rhs, safe, tiny)
+    solution, safe, finite = _reduce_rows(multiplier, normalized_rhs, entries, tiny)
 
     # Check the unnormalized row arithmetic as well. Scaling by the largest local
     # term allows for cancellation and avoids overflow in the error bound.
-    previous_term = below * jnp.concatenate((jnp.zeros_like(solution[:1]), solution[:-1]))
+    previous = jnp.concatenate((jnp.zeros_like(solution[:1]), solution[:-1]))
+    previous_term = below * previous
     numerator = rhs - previous_term
     recovered = numerator / diagonal
     scale = jnp.maximum(_magnitude(rhs), _magnitude(previous_term)) / _magnitude(diagonal)
     scale = jnp.maximum(scale, _magnitude(solution))
     agrees = _magnitude(solution - recovered) <= (16 * precision.eps) * scale
-    valid = safe & jnp.all(
+    valid = jnp.all(
         _in_range(normalized_rhs, rhs == 0, tiny)
         & jnp.isfinite(solution)
         & jnp.isfinite(recovered)
         & jnp.isfinite(scale)
         & agrees
     )
-    return solution, valid
+    observed = jnp.all(entries) & jnp.all(
+        _in_range(previous_term, (below == 0) | (previous == 0), tiny)
+    )
+    return solution, valid & safe, valid & finite & observed
 
 
 def _on_cpu(x):
@@ -112,9 +131,9 @@ def banded_substitution(reference, factor, b, *, width, orientation="plain"):
 
     def solve(v, backwards):
         d, off = (diagonal[::-1], off_diagonal[::-1]) if backwards else (diagonal, off_diagonal)
-        result, safe = _candidate(d, pad(off), v[::-1] if backwards else v)
+        result, in_range, certified = _candidate(d, pad(off), v[::-1] if backwards else v)
         return jax.lax.cond(
-            safe,
+            in_range | certified,
             lambda: result[::-1] if backwards else result,
             lambda: reference(
                 factor, v, width=1, orientation="transpose" if backwards else "plain"
@@ -127,6 +146,124 @@ def banded_substitution(reference, factor, b, *, width, orientation="plain"):
         matvec, rhs, lambda _, v: solve(v, transpose), lambda _, v: solve(v, not transpose)
     )
     return result[:, 0] if b.ndim == 1 else result
+
+
+def _reduce_pivots(a, b, c):
+    """Cyclic reduction of q[i] = a[i] - b[i] / (q[i-1] + c[i]), where b[0] = 0.
+
+    Two steps compose to a step of the same form. Each divisor s is a Schur complement of
+    the matrix, so that it is positive for a positive definite one."""
+    if a.shape[0] == 1:
+        return a
+    count = a.shape[0] // 2
+    a1, b1, c1 = (x[: 2 * count : 2] for x in (a, b, c))
+    a2, b2, c2 = (x[1::2] for x in (a, b, c))
+    s = a1 + c2
+    into, out = b1 / s, b2 / s
+    odd = _reduce_pivots(a2 - out, out * into, c1 - into)
+    rest = a[2::2].shape[0]
+    even = jnp.concatenate((a[:1], a[2::2] - b[2::2] / (odd[:rest] + c[2::2])))
+    paired = jnp.stack((even[:count], odd), axis=1).reshape(2 * count)
+    return jnp.concatenate((paired, even[count:]))
+
+
+def _after_first(x):
+    return jnp.concatenate((jnp.zeros_like(x[:1]), x))
+
+
+def _cholesky_candidate(bands):
+    """Try cyclic reduction for the pivots, then check the original Cholesky recurrence.
+
+    The pivots of D^(-1/2) A D^(-1/2), with D = diag(A), lie in (0, 1] and satisfy
+    q[i] = 1 - r[i] / q[i-1]. One Newton step removes the error that the reduction gathers
+    over an ill-conditioned matrix.
+
+    The step also bounds how far rounding can move a pivot. Let h[i] = r[i] / q[i-1]² and
+    g[i] = 1 + (1 + t) h[i] g[i-1]. If e g[i] <= q[i] t / (1 + t) in every row, induction
+    shows that errors of at most e per row move q[i] by at most e g[i]. Then every pivot of
+    the sequential recurrence is positive too. Otherwise, as for an indefinite or a nearly
+    singular matrix, the sequential recurrence decides.
+    """
+    precision = jnp.finfo(bands.dtype)
+    tiny, tolerance = 4 * precision.tiny, 8 * precision.eps
+    diagonal, off = bands[0].real, bands[1, :-1]
+    ratio = _after_first(jnp.abs(off / diagonal[:-1]) * jnp.abs(off / diagonal[1:]))
+    one = jnp.ones_like(diagonal)
+    trial = _reduce_pivots(one, ratio, jnp.zeros_like(one))
+
+    before = jnp.concatenate((one[:1], trial[:-1]))
+    quotient = ratio / before
+    sources = jnp.stack((1 - quotient - trial, one), axis=1)
+    slope = quotient / before
+    # A contraction leaves room for a large t. Otherwise (1 + t)^n must stay bounded.
+    slack = jnp.maximum((1 - jnp.max(slope)) / 2, 1 / slope.shape[0])
+    slope = jnp.stack((slope, (1 + slack) * slope), axis=1)
+    corrected, _, finite = _reduce_rows(slope, sources, jnp.isfinite(slope), tiny)
+    # Without a barrier XLA fuses the recovery stages into each of the checks below and
+    # evaluates them again, at four times the cost on a GPU.
+    correction, growth = jax.lax.optimization_barrier(corrected).T
+    scaled = trial + correction
+    # The tolerance of the row check and the rounding of one sequential step.
+    error = 2 * tolerance * growth
+
+    pivot = diagonal * scaled
+    root = jnp.sqrt(pivot)
+    below = off / root[:-1]
+    recovered = diagonal - _after_first(jnp.abs(below) ** 2)
+    valid = (
+        finite
+        & jnp.all(jnp.isfinite(bands[0]) & (bands[0].imag == 0) & (diagonal >= tiny))
+        & jnp.all(jnp.isfinite(off) & _in_range(below, off == 0, tiny))
+        & jnp.all(error < scaled * (slack / (1 + slack)))
+        & jnp.all(jnp.abs(pivot - recovered) <= tolerance * diagonal)
+    )
+    return jnp.stack((root.astype(bands.dtype), jnp.pad(below, (0, 1)))), valid
+
+
+def _cholesky_tangent(substitute, factor, direction):
+    """Differentiate l[i]² = a[i] - |w[i]|² and w[i] = b[i] / l[i-1] along the bands."""
+    root, below = factor[0].real, factor[1, :-1]
+    leading, trailing = below / root[1:], below / root[:-1]
+    moved = direction[1, :-1] / root[:-1]
+    source = direction[0].real / (2 * root) - _after_first((jnp.conj(leading) * moved).real)
+    slope = jnp.abs(leading) * jnp.abs(trailing)
+    step = jnp.stack((jnp.ones_like(root), jnp.pad(-slope, (0, 1))))
+    change = substitute(step, source, width=1)
+    return jnp.stack((change.astype(factor.dtype), jnp.pad(moved - trailing * change[:-1], (0, 1))))
+
+
+def banded_cholesky(reference, substitute, bands, *, width):
+    """Use cyclic reduction at depth O(log n) and work O(n) for a tridiagonal matrix on
+    accelerators; keep the sequential scan on CPU, for other widths and for any matrix
+    whose pivots are not clearly positive."""
+    if (
+        width != 1
+        or bands.ndim != 2
+        or bands.shape[0] != 2
+        or bands.shape[1] < _MIN_PARALLEL_SIZE
+        or _on_cpu(bands)
+    ):
+        return reference(bands, width=width)
+    sequential = partial(reference, width=1)
+
+    @jax.custom_jvp
+    def factorize(bands):
+        factor, valid = _cholesky_candidate(bands)
+        return jax.lax.cond(valid, lambda: factor, lambda: sequential(bands))
+
+    @factorize.defjvp
+    def derivative(primals, tangents):
+        # A rejected trial can contain infinities, so only the recurrence is differentiated.
+        (bands,), (direction,) = primals, tangents
+        factor = factorize(bands)
+        _, valid = _cholesky_candidate(jax.lax.stop_gradient(bands))
+        return factor, jax.lax.cond(
+            valid,
+            lambda: _cholesky_tangent(substitute, factor, direction),
+            lambda: jax.jvp(sequential, (bands,), (direction,))[1],
+        )
+
+    return factorize(bands)
 
 
 def _dplr_action(a, u, v, x):
