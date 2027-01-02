@@ -752,7 +752,42 @@ class Nested(Public):
         super().__init__(value, status, diagnostics, status_axes)
 
 
-HANDWRITTEN = [Forwarded, Public, Options, Assigned, Extended, Nested]
+@dataclass(frozen=True, repr=False)
+class AssignedHooked(Assigned):
+    """A constructor that calls a hook which takes no arguments."""
+
+    def __init__(self, value, status, diagnostics=stx.Diagnostics(), status_axes=None):
+        object.__setattr__(self, "value", value)
+        object.__setattr__(self, "status", status)
+        object.__setattr__(self, "diagnostics", diagnostics)
+        object.__setattr__(self, "status_axes", status_axes)
+        self.__post_init__()
+
+    def __post_init__(self):
+        super().__post_init__()
+
+
+@dataclass(frozen=True, repr=False)
+class PublicHooked(Public):
+    def __init__(self, value, status, diagnostics=stx.Diagnostics(), status_axes=None):
+        super().__init__(value, status, diagnostics, status_axes)
+
+    def __post_init__(self):
+        super().__post_init__()
+
+
+@dataclass(frozen=True, repr=False)
+class NestedAssigned(Assigned):
+    """An inner constructor whose own default says that nothing is masked."""
+
+    def __init__(self, value, status, diagnostics=stx.Diagnostics(), status_axes=None):
+        super().__init__(value, status, diagnostics, status_axes=status_axes)
+
+
+HANDWRITTEN = [
+    *(Forwarded, Public, Options, Assigned, Extended, Nested),
+    *(AssignedHooked, PublicHooked, NestedAssigned),
+]
 register_kinds(Tagged, Hooked, Scaled, Derived, Custom, *HANDWRITTEN)
 GENERATED = [Tagged, Hooked, Scaled, Derived]
 
@@ -802,27 +837,32 @@ def test_recover_keeps_a_subclass_and_its_fields(name, kind):
             stx.recover(bad, copy_with_tag(old, "other"))
 
 
-@pytest.mark.parametrize("kind", [Tagged, *HANDWRITTEN])
+@pytest.mark.parametrize("kind", [stx.Result, Tagged, *HANDWRITTEN])
+@pytest.mark.parametrize("shape", [(2, 2, 2), (2, 3, 4)])
+@pytest.mark.parametrize("axis", [0, -1])
 @pytest.mark.parametrize("masked", [True, False])
-def test_subclass_keeps_an_event_axis_before_its_batch_axes(kind, masked):
+def test_subclass_keeps_the_layout_of_its_event_axis(kind, shape, axis, masked):
     # Equal extents make a misplaced mask silent.
-    value = np.arange(1.0, 9.0).reshape(2, 2, 2)
-    status = codes(0, 3, 0, 0).reshape(2, 2)
-    clean = tagged(kind, value, status * 0)
-    clean = replace(clean, status_axes=("batch", "batch"), _masked=True, _event_axis=-3)
-    assert clean._event_axis == -3
-    expected = np.where(status[None] != 0, NAN, value)
+    value = np.arange(1.0, 1.0 + np.prod(shape)).reshape(shape)
+    event = -3 if axis == 0 else None
+    status = np.zeros(np.delete(shape, axis), np.int32)
+    clean = kind(value, status, diagnostics=stx.Diagnostics())
+    clean = replace(clean, status_axes=("batch", "batch"), _masked=True, _event_axis=event)
+    status = status.copy()
+    status[0, 1] = 3
+    expected = np.where(np.expand_dims(status != 0, axis), NAN, value)
     # Without a copied mask, the values are masked when they are read.
     options = {} if masked else {"_masked": None}
     bad = replace(clean, status=status, **options)
     clean = replace(clean, **options)
-    assert bad._event_axis == clean._event_axis == -3
+    assert bad._event_axis == clean._event_axis == event
     np.testing.assert_array_equal(stx.values(bad), expected)
-    saved = stx.recover(bad, clean)
-    assert type(saved) is kind and saved._event_axis == -3
-    np.testing.assert_array_equal(stx.values(saved), value)
-    relabelled = replace(clean, status=status, status_axes=("batch", "column"))
-    assert relabelled._event_axis is None
+    saved = stx.recover(bad, replace(clean, value=-value))
+    assert type(saved) is kind and saved._event_axis == event
+    np.testing.assert_array_equal(stx.values(saved), np.where(np.isnan(expected), -value, value))
+    if shape[-1] == shape[-2]:
+        relabelled = replace(clean, status=status, status_axes=("batch", "column"))
+        assert relabelled._event_axis is None
 
 
 def test_constructor_may_skip_the_hook():
@@ -834,6 +874,15 @@ def test_constructor_may_skip_the_hook():
 
     r = Plain(np.array([1.0, 2.0]), codes(0, 3))
     assert r._premasked is False and r._event_axis is None
+    np.testing.assert_array_equal(stx.values(r), [1.0, NAN])
+
+
+def test_explicit_distrust_overrides_a_trusted_mask():
+    class Distrusting(stx.Result):
+        def __post_init__(self, _masked=None):
+            super().__post_init__(_masked=False)
+
+    r = Distrusting(np.array([1.0, 2.0]), codes(0, 3), stx.Diagnostics(), _masked=True)
     np.testing.assert_array_equal(stx.values(r), [1.0, NAN])
 
 
@@ -873,9 +922,15 @@ def copy_with_tag(r, tag):
 
 
 @pytest.mark.torch
-@pytest.mark.parametrize("kind", [stx.Result, *GENERATED, Forwarded, Public, Extended, Nested])
+@pytest.mark.parametrize(
+    "kind",
+    [stx.Result, *GENERATED, Forwarded, Public, Extended, Nested, AssignedHooked, PublicHooked],
+)
 def test_recover_returns_a_subclass_from_a_full_torch_graph(kind):
     torch = pytest.importorskip("torch")
+    # Dynamo keeps at most eight specializations of one code object, which the cases share
+    # even though each of them compiles its own closure.
+    torch.compiler.reset()
 
     @torch.compile(backend="eager", fullgraph=True)
     def function(value, code):

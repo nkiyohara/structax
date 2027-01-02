@@ -361,7 +361,10 @@ DIAGNOSTIC_FIELDS = frozenset(
 
 
 class _MaskOrigin:
-    """The record that `dataclasses.replace` copies, true if its value is masked."""
+    """The record that `dataclasses.replace` copies, true if its value is masked.
+
+    Without a record, it is a caller's own ``_masked=True``.
+    """
 
     __slots__ = ("record",)
 
@@ -369,7 +372,18 @@ class _MaskOrigin:
         self.record = record
 
     def __bool__(self):
-        return self.record._premasked
+        return self.record is None or self.record._premasked
+
+
+def _remember_mask(record, value):
+    """Keep a `_masked` argument in `_premasked` until `__post_init__` reads it.
+
+    An outer constructor may have stored the argument of its caller already. The default
+    of an inner constructor or hook, None or False, must not erase it.
+    """
+    if value is None or (not value and isinstance(record._premasked, _MaskOrigin)):
+        return
+    object.__setattr__(record, "_premasked", value)
 
 
 class _MaskArgument:
@@ -385,7 +399,7 @@ class _MaskArgument:
 
     def __set__(self, record, value):
         # A handwritten constructor can assign every argument before `__post_init__`.
-        object.__setattr__(record, "_premasked", value)
+        _remember_mask(record, value)
 
 
 def _without_mask_argument(hook):
@@ -396,8 +410,10 @@ def _without_mask_argument(hook):
         if type(self).__post_init__ is not __post_init__:
             # A further subclass has called this hook through super().
             return hook(self, *arguments)
-        # The constructor of `Result` reads the argument from its own slot.
-        object.__setattr__(self, "_premasked", arguments[0])
+        # The constructor of `Result` reads the argument from its own slot. A handwritten
+        # constructor calls the hook without one.
+        if arguments:
+            _remember_mask(self, arguments[0])
         hook(self, *arguments[1:])
         object.__setattr__(self, "_premasked", self._premasked is True)
 
@@ -415,15 +431,18 @@ def _with_mask_arguments(constructor):
     @wraps(constructor)
     def __init__(self, *arguments, **options):
         private = {name: options.pop(name, None) for name in dropped}
+        masked = private.get("_masked", options.get("_masked"))
         event = private.get("_event_axis")
-        if isinstance(private.get("_masked", options.get("_masked")), _MaskOrigin):
-            event = None  # `__post_init__` takes the layout from the source record.
-        if private.get("_masked") is not None:
-            object.__setattr__(self, "_premasked", private["_masked"])
+        stated = private.get("_masked")
+        _remember_mask(self, _MaskOrigin(None) if stated is True else stated)
         constructor(self, *arguments, **options)
-        object.__setattr__(self, "_premasked", getattr(self, "_premasked", False) is True)
-        if event is not None and self.status_axes[-1:] != ("column",):
-            object.__setattr__(self, "_event_axis", event)
+        object.__setattr__(self, "_premasked", self._premasked is True)
+        if event is not None:
+            # As in `__post_init__`, a column role or new roles drop the copied layout.
+            axes = self.status_axes
+            copied = not isinstance(masked, _MaskOrigin) or axes == masked.record.status_axes
+            if copied and axes[-1:] != ("column",):
+                object.__setattr__(self, "_event_axis", event)
 
     return __init__
 
@@ -475,8 +494,8 @@ class Result(PyTreeNode, Generic[T]):
     def __post_init__(self, _masked=None):
         if _prepare is not None:
             _prepare()
-        if _masked is None:
-            _masked = self._premasked
+        _remember_mask(self, _masked)
+        _masked = self._premasked
         source = _masked.record if isinstance(_masked, _MaskOrigin) else None
         object.__setattr__(self, "_premasked", bool(_masked))
         if source is not None and self._event_axis is None:
