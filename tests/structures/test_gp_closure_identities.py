@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 import structax as stx
+from structax.ir.program import column_loops
 from structax.planner import differential
 from structax.queries import Trace
 
@@ -723,13 +724,18 @@ def test_cholesky_gram_trace(complex_values):
     answer = plan.results(query)
     assert answer.ok
     np.testing.assert_allclose(answer.value, np.trace(np.linalg.solve(k, u @ u.conj().T)))
-    # The baseline goes through an LU. The stored A is checked to be Hermitian, which
-    # the baseline relies on, so the saving in the trace itself is spent on the check.
+    # Both plans factor the coefficient once. The specialized rule batches
+    # the guarded solves instead of looping over the projected columns.
     baseline = stx.plan(query, rules=stx.api.default_rules.without("trace_cholesky_gram"))
     assert factorizations(plan) == ["cholesky"]
-    assert "lu" in factorizations(baseline)
-    # One Cholesky factor in place of the factor, a triangular solve and an LU.
-    assert int(plan.cost().factor.flops) < int(baseline.cost().factor.flops)
+    assert factorizations(baseline) == ["cholesky"]
+    assert column_loops(plan._program) == 0
+    assert column_loops(baseline._program) > 0
+    fallback = baseline.results(query)
+    assert fallback.ok
+    np.testing.assert_allclose(fallback.value, answer.value)
+    assert int(plan.cost().factor.flops) == int(baseline.cost().factor.flops)
+    assert int(plan.cost().compute.flops) < int(baseline.cost().compute.flops)
 
 
 def test_cholesky_gram_trace_refutes_an_indefinite_matrix():

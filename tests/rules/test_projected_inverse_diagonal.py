@@ -384,3 +384,107 @@ def test_joint_plan_preserves_cancelling_projection(query):
         projected = query(stx.inv(stx.dense(k)) @ stx.dense(m))
         plan = stx.plan(projected, optimize="joint")
         assert int(plan.results(projected).status) == stx.Status.UNRESOLVED
+
+
+def _cancelling_projection(t):
+    k = np.array([[1, 0.7, 0.3], [0.7, 0.49 + t, 0.21], [0.3, 0.21, 0.09 + t]])
+    m = np.zeros((3, 3))
+    m[:, 1] = [0, 1.432267632051065e-08, 1.0000000028043132]
+    exact = _exact_inverse(k) @ np.vectorize(Fraction)(m)
+    assert Fraction(9, 10) < exact.trace() < Fraction(13, 10)
+    return k, m
+
+
+@pytest.mark.parametrize("backend", ["numpy", "jax"])
+@pytest.mark.parametrize("prop", [stx.hermitian, stx.positive_definite])
+@pytest.mark.parametrize("options", [{"optimize": "joint"}, {"limits": _limits(True)}])
+def test_eigenbasis_projected_cancellation(backend, prop, options):
+    xp = np if backend == "numpy" else jnp
+    with stx.use_backend(backend):
+
+        def query(k, m):
+            return stx.trace(stx.inv(stx.dense(xp.asarray(k), prop)) @ stx.dense(xp.asarray(m)))
+
+        plan = stx.plan(query(*_cancelling_projection(1e-9)), **options)
+        for t in (1e-8, 1e-9):
+            assert (
+                int(plan.results(query(*_cancelling_projection(t))).status) == stx.Status.UNRESOLVED
+            )
+        # A well-conditioned cancellation of large terms is benign.
+        healthy = plan.results(query(np.eye(3), np.diag([1e6, -1e6, 0.0])))
+        assert healthy.ok
+        np.testing.assert_allclose(healthy.value, 0, atol=1e-9)
+
+
+@pytest.mark.parametrize("options", [{"optimize": "joint"}, {"limits": stx.Limits(max_flops=600)}])
+@pytest.mark.parametrize("readout", [stx.trace, stx.diagonal])
+def test_wrapped_inverse_projection(readout, options):
+    k, m = _cancelling_projection(1e-9)
+    with stx.use_backend("numpy"):
+
+        def queries(matrix):
+            a = stx.inv(stx.dense(matrix)) @ stx.dense(m)
+            return [readout(b) for b in (2 * a, a + stx.identity(3), a + a.T, (a + a.H).T)]
+
+        for bad, good in zip(queries(k), queries(np.eye(3)), strict=True):
+            plan = stx.plan(bad, **options)
+            assert int(plan.results(bad).status) == stx.Status.UNRESOLVED
+            assert plan.results(good).ok
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize(
+    "dtype,conditions", [(np.float32, (1e4,)), (np.float64, (1e8, 1e10, 1e12))]
+)
+@pytest.mark.parametrize("shared", [True, False])
+def test_cyclic_inverse_variation(stream, dtype, conditions, shared):
+    with stx.use_backend("numpy"):
+
+        def query(k, v, rotation):
+            b = stx.inv(stx.dense(k))
+            other = b if shared else stx.inv(stx.dense(k.copy()))
+            factors = [b, stx.diag(np.ones(2, dtype)), other, stx.dense(v)]
+            a, b, c, d = factors[rotation:] + factors[:rotation]
+            return stx.trace(a @ b @ c @ d)
+
+        bad = np.array([[1, 0], [2, 1 + np.finfo(dtype).eps]], dtype)
+        good = np.eye(2, dtype=dtype)
+        for rotation in range(4):
+            plan = stx.plan(query(good, bad, rotation), limits=_limits(stream))
+            assert [i.op for i in plan._program.body].count("lu") == (1 if shared else 2)
+            for condition in conditions:
+                k = np.array([[1 + 2 / condition, 1], [1, 1 + 2 / condition]], dtype)
+                assert int(plan.results(query(k, bad, rotation)).status) == stx.Status.UNRESOLVED
+                healthy = plan.results(query(k, good, rotation))
+                inverse = _exact_inverse(k)
+                assert healthy.ok
+                np.testing.assert_allclose(
+                    healthy.value,
+                    float((inverse @ inverse).trace()),
+                    rtol=4 * np.finfo(dtype).eps * condition,
+                )
+
+
+@pytest.mark.parametrize("dtype,conditions", [(np.float32, (1e3, 1e4)), (np.float64, (1e8, 1e9))])
+@pytest.mark.parametrize("pd", [False, True])
+def test_inverse_diagonal_jacobians(dtype, conditions, pd):
+    with stx.use_backend("jax"):
+
+        def f(x):
+            k = stx.dense(x, stx.positive_definite) if pd else stx.dense(x)
+            return stx.compute(stx.diagonal(stx.inv(k)), errors="nan")
+
+        @jax.jit
+        def derivatives(x):
+            tangent = jnp.eye(2, dtype=dtype)
+            return jax.jvp(f, (x,), (tangent,))[1], jax.jacfwd(f)(x), jax.jacrev(f)(x)
+
+        for condition in conditions:
+            k = np.array([[1 + 2 / condition, 1], [1, 1 + 2 / condition]], dtype)
+            inverse = _exact_inverse(k)
+            jacobian = -(inverse[:, :, None] * inverse.T[:, None, :]).astype(float)
+            tol = 4 * np.finfo(dtype).eps * condition
+            jvp, forward, reverse = derivatives(jnp.asarray(k))
+            np.testing.assert_allclose(jvp, -np.diag(inverse @ inverse).astype(float), rtol=tol)
+            np.testing.assert_allclose(forward, jacobian, rtol=tol)
+            np.testing.assert_allclose(reverse, jacobian, rtol=tol)

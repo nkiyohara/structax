@@ -17,7 +17,7 @@ from ..calculus.network_facts import diagonal_network
 from ..checks import pivot_tolerance, resolved, scaled_length
 from ..fields import map_leaves
 from ..ir import Value, ask, guard, require
-from ..ir.trace import can_form_dense
+from ..ir.trace import can_form_dense, current
 from ..operators import (
     BandedLU,
     BlockDiagonal,
@@ -43,6 +43,7 @@ from ..operators import (
     kron,
     multi_dot,
     multiply,
+    operators_in,
     same,
     selected_kronecker_positions,
 )
@@ -251,7 +252,7 @@ def diagonal_permutation_conjugate(query: DiagonalEntries) -> Array:
 @reduction(
     Trace,
     # Factoring a completed projection loses the two solve directions.
-    where=lambda a: not (isinstance(a, Product) and _has_inverse(a)),
+    where=lambda a: not contains_projection(a),
     forms=lambda a: (factored_forms.FormRequest(a, factored_forms.eigen),),
     proof="Structax.Closure.trace_from_eigen",
 )
@@ -390,6 +391,14 @@ def diagonal_selected_kronecker(a: Product, offset: int) -> Array:
 def diagonal_sum(a: Sum, offset: int) -> Array:
     """A diagonal of a weighted sum is the weighted sum of those diagonals."""
     dtype = diagonal(a, offset).output_spec(frozenset())[1]
+    if not offset and len(a.terms) == 2 and contains_projection(a):
+        left, right = a.terms
+        if same(left.T, right) or same(left.H, right):
+            # Both orientations read the same guarded entries.
+            entries = as_original(ask(diagonal(left)), dtype)
+            other = entries if same(left.T, right) else kernels.conj(entries)
+            x, y = a.weights
+            return weight_value(x, dtype) * entries + weight_value(y, dtype) * other
     return reduce(
         add,
         (
@@ -772,6 +781,18 @@ def _inverse_diagonal_by_columns(a, offset, dtype, scale):
     )
 
 
+def contains_projection(a: Operator) -> bool:
+    """A change of form must not hide an inverse product under a wrapper."""
+    return any(
+        isinstance(node, Product)
+        and any(
+            isinstance(part, Inverse) and not factored_forms.diagonal_expression(part)
+            for part in operators_in(node)
+        )
+        for node in operators_in(a)
+    )
+
+
 def _has_inverse(a):
     """An inverse whose action needs a growth check, including nested products."""
     if isinstance(a, Inverse):
@@ -810,12 +831,9 @@ def _projected_apply(a, rhs):
 def _projection_growth(power, length, scale, source_power, source):
     bound, exponent, width = scale
     fraction, shift = kernels.frexp(bound)
-    # Conservative fallback for a partial projection with no dual solve.
-    # Use the two-sided perturbation test whenever both solutions
-    # are available, so high gain alone need not reject the result.
-    eps = pivot_tolerance(1, length.dtype, c=1)
-    floor = max(eps**0.5, pivot_tolerance(width, length.dtype))
-    growth = length * fraction * floor
+    # This tests only the backward error of an intermediate action.
+    # The output projection carries its own primal and dual check.
+    growth = length * fraction * pivot_tolerance(width, length.dtype)
     ratio = growth / kernels.where(source > 0, source, 1)
     _, extra = kernels.frexp(ratio)
     ok = (
@@ -957,6 +975,102 @@ def _triangular_gram(a):
     return guard(values, require(ok))
 
 
+def _chain_entries(query, *, stream):
+    """Bound the first-order variation at every solve in a product.
+
+    At a cut L B R with B = A⁻¹ the two vectors are Bᵀ Lᵀ eᵢ and
+    B R eⱼ. Reuse the two sweeps across cuts. For the absolute floor,
+    propagate the input norms with inverse gains replaced by 1 / ‖A‖.
+    """
+    a = query.operator
+    row, col, count = query.span()
+    _, dtype = query.output_spec(frozenset())
+    scales = {
+        i: scale
+        for i, part in enumerate(a.factors)
+        if _has_inverse(part) and (scale := _inverse_scale(part)) is not None
+    }
+    if not scales:
+        return None
+    first, last = min(scales), max(scales)
+    stored = (
+        first == last == 1
+        and last == len(a.factors) - 2
+        and isinstance(a.factors[0], Dense)
+        and isinstance(a.factors[-1], Dense)
+    )
+    if (
+        not stream
+        and not stored
+        and not all(
+            can_form_dense((part.shape[0], count), explicit_only=False)
+            for part in a.factors[first : last + 1]
+        )
+    ):
+        stream = True
+
+    def contract(x, y, *, projected=False):
+        # The portion outside the solves supplies the actual projection
+        # vectors. Keep powers separate even for very differently scaled A.
+        if not projected:
+            for part in a.factors[:first]:
+                x = _projected_apply(part.T, x)
+            for part in reversed(a.factors[last + 1 :]):
+                y = _projected_apply(part, y)
+        power, magnitude = _norm_product(scaled_length(x), scaled_length(y))
+        primal = {}
+        for i in range(last, first - 1, -1):
+            part = a.factors[i]
+            y = cast(Value, ask(apply(part, y)))
+            if i in scales:
+                primal[i] = y
+                bound, exponent, _ = scales[i]
+                fraction, shift = kernels.frexp(bound)
+                power = power - (shift + exponent)
+                magnitude = magnitude / fraction
+            elif (size := part.norm_bound()) is not None:
+                fraction, shift = kernels.frexp(size)
+                power = power + shift
+                magnitude = magnitude * fraction
+            else:
+                magnitude = magnitude * 0
+
+        value = kernels.sum(cast(Value, x) * y, axis=0)
+        checks = []
+        for i in range(first, last + 1):
+            x = cast(Value, ask(apply(a.factors[i].T, x)))
+            if i in scales:
+                scale = scales[i]
+                shift, length = _norm_product(scaled_length(x), scaled_length(primal[i]))
+                fraction, exponent = kernels.frexp(scale[0])
+                source = (power + exponent + scale[1], magnitude * fraction)
+                # Allocate the total error allowance equally across solves.
+                sensitivity = (shift, length * len(scales))
+                checks.append(require(_resolved_projection(value, scale, sensitivity, source)))
+        return guard(value, *checks)
+
+    if stream:
+
+        def entry(i):
+            x = kernels.one_hot(i + row, n=a.shape[0], dtype=dtype)
+            y = kernels.one_hot(i + col, n=a.shape[1], dtype=dtype)
+            return contract(x, y)
+
+        return kernels.map(entry, kernels.arange(n=count), count=count, column_loop=True)
+    if stored:
+        # The two stored panels already supply all requested directions.
+        # They need neither a full identity nor a column loop.
+        left = cast(Dense, a.factors[0])
+        right = cast(Dense, a.factors[-1])
+        x = kernels.transpose(left.in_orientation(left.matrix))[:, row : row + count]
+        y = right.in_orientation(right.matrix)[:, col : col + count]
+        return contract(x, y, projected=True)
+    units = kernels.eye(n=count, dtype=dtype)
+    x = kernels.pad(units, before=row, after=a.shape[0] - row - count)
+    y = kernels.pad(units, before=col, after=a.shape[1] - col - count)
+    return contract(x, y)
+
+
 def _projected_product(query):
     """Contract at the narrow cut and reuse stored inverse rows for dual solves."""
     left, right = _thin_product_halves(query.operator)
@@ -967,10 +1081,60 @@ def _projected_product(query):
     if not query.offset and (projection := _hermitian_projection(query.operator)) is not None:
         inverse, basis, scale = projection
         return as_original(_gram_entries(inverse, basis.in_orientation(basis.matrix), scale), dtype)
+    factors = query.operator.factors
+    if (
+        len(factors) == 3
+        and isinstance(factors[1], Inverse)
+        and not _woodbury_projection(query.operator)
+    ):
+        outer, inverse, basis = factors
+        if (
+            not query.offset
+            and isinstance(basis, Dense)
+            and factored_forms.adjoint_pair(outer, basis)
+            and not can_form_dense(basis.shape)
+            and current().limits.max_column_loops == 0
+            and (scale := _inverse_scale(inverse)) is not None
+        ):
+            # With neither a second matrix nor a column loop available,
+            # reuse the primal only if it also solves the adjoint equation.
+            rhs = basis.in_orientation(basis.matrix)
+            solved = cast(Value, ask(apply(inverse, rhs)))
+            residual = cast(Value, ask(apply(inverse.operand.H, solved))) - rhs
+            error = kernels.sqrt(kernels.sum_squares(residual))
+            bound = kernels.sqrt(kernels.sum_squares(rhs)) * pivot_tolerance(scale[2], error.dtype)
+            entries = kernels.sum(kernels.conj(rhs) * solved, axis=0)
+            return guard(
+                entries, require(error <= bound), _gram_status(entries, scale, solved, rhs)
+            )
+        if (chain := _chain_entries(query, stream=False)) is not None:
+            return chain
+    if _multiple_solves(query.operator):
+        if not query.offset and len(factors) == 3:
+            first, variation, last = factors
+            if (
+                isinstance(variation, Dense)
+                and same(first, last)
+                and (scale := _inverse_scale(first)) is not None
+            ):
+                matrix = cast(Value, ask(dense_entries(first)))
+                entries = variation.in_orientation(variation.matrix)
+                return _inverse_variation_entries(matrix, entries, scale)
+        if (chain := _chain_entries(query, stream=False)) is not None:
+            return chain
     if isinstance(left, Inverse) and int(right.shape[1]) < int(left.shape[1]):
-        # A thin RHS needs only its own solves, never the full inverse.
-        solved = _projected_apply(left, _projected_matrix(right))
-        return as_original(kernels.diagonal(solved, offset=query.offset), dtype)
+        # The offset selects only count dual coordinates, even for a
+        # rectangular product. Never construct the full identity.
+        rhs = cast(Value, _projected_matrix(right))[:, col : col + count]
+        solved = cast(Value, ask(apply(left, rhs)))
+        result = as_original(kernels.diagonal(solved[row : row + count]), dtype)
+        if (scale := _inverse_scale(left)) is None:
+            return result
+        units = kernels.pad(
+            kernels.eye(n=count, dtype=dtype), before=row, after=left.shape[0] - row - count
+        )
+        dual = ask(apply(left.T, units))
+        return guard(result, _pair_status(scale, _pair_check(result, scale, dual, solved, rhs)))
     # A stored inverse contributes A⁻ᵀ eᵢ on the left or A⁻¹ eⱼ on the
     # right. Check only the projections participating in the contraction.
     # No transpose solve is needed to read rows of an existing inverse.
@@ -1036,7 +1200,7 @@ def _streamed_pair(a, dtype, row, col, count):
     """Solve on the multiplier and the corresponding dual unit vector.
     Both solves share the coefficient factorization and use vector workspace.
     """
-    if not isinstance(a, Product) or len(a.factors) != 2 or a.shape[0] != a.shape[1]:
+    if not isinstance(a, Product) or len(a.factors) != 2:
         return None
     if _retained_tensor_pair(a):
         return None
@@ -1066,7 +1230,10 @@ def _streamed_pair(a, dtype, row, col, count):
 
 @reduction(
     DiagonalEntries,
-    where=lambda a: not factored_forms.diagonal_expression(a),
+    where=lambda a: (
+        not factored_forms.diagonal_expression(a)
+        and (isinstance(a, Product) or not contains_projection(a))
+    ),
     columnwise_diagonal=True,
     proof="Matrix.mulVec_single_one",
 )
@@ -1088,6 +1255,14 @@ def diagonal_by_columns(a: Operator, offset: int) -> Array:
             return _gram_entries(inverse, _product_column(basis, i, dtype), scale)
 
         return as_original(kernels.map(gram, kernels.arange(n=n), count=n, column_loop=True), dtype)
+    if (
+        isinstance(a, Product)
+        and len(a.factors) >= 3
+        and _has_inverse(a)
+        and not _woodbury_projection(a)
+    ):
+        if (chain := _chain_entries(query, stream=True)) is not None:
+            return chain
     if (pair := _streamed_pair(a, dtype, row, col, n)) is not None:
         return pair
 
@@ -1107,7 +1282,35 @@ def diagonal_by_columns(a: Operator, offset: int) -> Array:
     return guard(values, *checks) if checks else values
 
 
-@reduction(Trace, proof="Structax.Closure.trace_from_diagonal")
+def _multiple_solves(a):
+    return isinstance(a, Product) and sum(map(_has_inverse, a.factors)) >= 2
+
+
+def _cyclic_projection(a):
+    # tr(B G Gᴴ) must be checked on Gᴴ B G, before summing over the
+    # ambient space. A rowwise contraction can hide the Gram error.
+    if not isinstance(a, Product) or len(a.factors) != 3:
+        return False
+    first, middle, last = a.factors
+    return (
+        isinstance(first, Inverse)
+        and factored_forms.adjoint_pair(middle, last)
+        or isinstance(last, Inverse)
+        and factored_forms.adjoint_pair(first, middle)
+    )
+
+
+def _weighted_chain(a):
+    return _multiple_solves(a) and any(map(_diagonal_factor, a.factors))
+
+
+@reduction(
+    Trace,
+    # Check all cyclic orderings at the same diagonal weight. Otherwise
+    # the large entries of a different cut can hide cancellation.
+    where=lambda a: not _weighted_chain(a) and not _cyclic_projection(a),
+    proof="Structax.Closure.trace_from_diagonal",
+)
 def trace_from_diagonal(a: Operator) -> Array:
     """tr A = Σ diag A."""
     return kernels.sum(ask(diagonal(a)))
@@ -1146,6 +1349,14 @@ def trace_distribute(a: Product) -> Array:
     )
 
 
+def _rotate_diagonal(a):
+    i = next(i for i, part in enumerate(a.factors) if _diagonal_factor(part))
+    # Keep nested solve factors intact, in particular the LU or Cholesky
+    # products retained by the derivative of an inverse diagonal.
+    rest = a.factors[i + 1 :] + a.factors[:i]
+    return a.factors[i], rest[0] if len(rest) == 1 else Product(rest)
+
+
 @reduction(
     Trace,
     where=lambda a: any(_diagonal_factor(p) for p in a.factors),
@@ -1153,9 +1364,7 @@ def trace_distribute(a: Product) -> Array:
 )
 def trace_with_diagonal(a: Product) -> Array:
     """tr(diag(d) M) = Σ d · diag M, after rotating a diagonal factor to the front."""
-    i = next(i for i, part in enumerate(a.factors) if _diagonal_factor(part))
-    part = a.factors[i]
-    remaining = reduce(matmul, (*a.factors[i + 1 :], *a.factors[:i]))
+    part, remaining = _rotate_diagonal(a)
     dtype = diagonal(a).output_spec(frozenset())[1]
     entries = ask(apply(part, kernels.ones((part.shape[0],), dtype=dtype)))
     return kernels.sum(entries * as_original(ask(diagonal(remaining)), dtype))
@@ -1175,7 +1384,7 @@ def _cuts(a):
         )
 
 
-def _inverse_variation_trace(matrix, weight, entries, scale):
+def _inverse_variation_entries(matrix, entries, scale):
     """For B = K⁻¹, P = V B and F = B P, δF = -B δK F - F δK B.
 
     Only diag(F) is needed. Bound its two perturbations with column
@@ -1202,7 +1411,7 @@ def _inverse_variation_trace(matrix, weight, entries, scale):
     v = lengths(product_rows) / lengths(columns)
     source = (-shift - exponent, v / fraction)
     ok = _resolved_projection(values, scale, (0, sensitivity), source)
-    return guard(kernels.sum(ask(apply(weight, values))), require(ok))
+    return guard(values, require(ok))
 
 
 @reduction(Trace, forms=_cuts, proof="Structax.Closure.trace_mul")
@@ -1211,17 +1420,15 @@ def trace_of_stored_product(a: Product, forms: Any) -> Array:
     if _has_inverse(a):
         # The pullback of diag(K⁻¹) pairs K⁻¹ D K⁻¹ with a variation
         # of K. Reuse the same inverse and contract at D.
-        if len(a.factors) == 4:
-            first, weight, third, variation = a.factors
-            if (
-                isinstance(weight, Diagonal)
-                and isinstance(variation, Dense)
-                and same(first, third)
-                and (scale := _inverse_scale(first)) is not None
-            ):
-                matrix = cast(Value, ask(dense_entries(first)))
-                entries = variation.in_orientation(variation.matrix)
-                return _inverse_variation_trace(matrix, weight, entries, scale)
+        if _weighted_chain(a):
+            weight, remaining = _rotate_diagonal(a)
+            values = _checked_product(diagonal(remaining))
+            return kernels.sum(ask(apply(weight, values)))
+        if _cyclic_projection(a):
+            left, middle, right = a.factors
+            a = Product(
+                (right, left, middle) if isinstance(left, Inverse) else (middle, right, left)
+            )
         return kernels.sum(_checked_product(diagonal(a)))
     left, right = map(_dense_form_matrix, forms)
     return kernels.sum(left * kernels.transpose(right))
@@ -1262,7 +1469,7 @@ def _needs_eigenbasis(a: Operator) -> bool:
     is the identity, so the rule would repeat the sum over the diagonal of A⁻¹ M, once
     for each eigen form of A."""
     parts = _inverse_and_rest(a)
-    if parts is None:
+    if parts is None or _has_inverse(parts[1]):
         return False
     if isinstance(parts[0], TensorNetwork):
         return not diagonal_network(parts[0])
@@ -1290,11 +1497,24 @@ def trace_in_eigenbasis(a: Product, forms: Any) -> Array:
     basis, middle = eigen
     values = ask(diagonal(middle))
     reciprocal = checked_reciprocal(operand, values)
+    magnitude = kernels.abs(values)
     if int(middle.shape[0]):
-        magnitude = kernels.abs(values)
         reciprocal = guard(reciprocal, require(resolved(magnitude, kernels.max(magnitude))))
     entries = ask(diagonal(inv(basis) @ rest @ basis))
-    return as_original(kernels.sum(reciprocal * entries), trace(a).output_spec(frozenset())[1])
+    terms = reciprocal * entries
+    answer = kernels.sum(terms)
+    if int(middle.shape[0]):
+        # A perturbation of size w ε max|λ| changes term i by up to
+        # |term_i| w ε max|λ| / |λ_i|. Accumulate before cancellation.
+        # The unamplified contraction scale allows a well-conditioned
+        # trace to vanish even when its individual terms are large.
+        radius = kernels.max(magnitude)
+        tolerance = pivot_tolerance(middle.shape[0], magnitude.dtype)
+        error = kernels.sum(kernels.abs(terms) * ((radius * tolerance) / magnitude))
+        natural = kernels.sum(kernels.abs(entries)) / radius
+        target = kernels.maximum(kernels.abs(answer), natural)
+        answer = guard(answer, require(kernels.isfinite(error) & (error <= target)))
+    return as_original(answer, trace(a).output_spec(frozenset())[1])
 
 
 def _cholesky_gram(query):
