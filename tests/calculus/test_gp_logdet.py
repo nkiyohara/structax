@@ -249,3 +249,89 @@ def test_nearly_equal_columns_keep_the_difference_in_the_basis_gradient():
     np.testing.assert_allclose(diagonal[:2], (common + difference) / 2, rtol=2e-12)
     expected = 2 * (common + delta * difference * np.array([[1, -1], [-1, 1]]))
     np.testing.assert_allclose(action[:2, :2], expected, rtol=2e-12)
+
+
+def _batch(mixed):
+    d, u = _inputs(np.float64, False)
+    other_d, other_u = _inputs(np.float64, mixed)
+    return jnp.stack((d, other_d)), jnp.stack((u, other_u))
+
+
+def test_gp_vmap_skips_bordered_qr_for_an_entirely_safe_batch(monkeypatch):
+    from structax.calculus import second
+
+    calls = []
+    border = second._border_rows
+
+    def observe(d, u, unit):
+        # A Python side effect would only record tracing of the QR branch.
+        jax.debug.callback(calls.append, d)
+        return border(d, u, unit)
+
+    monkeypatch.setattr(second, "_border_rows", observe)
+    with stx.use_backend("jax"):
+        evaluate = jax.jit(jax.vmap(jax.value_and_grad(_logdet, (0, 1))))
+        reference = jax.vmap(jax.value_and_grad(_dense, (0, 1)))
+        for mixed in (False, True):
+            args = _batch(mixed)
+            actual, expected = evaluate(*args), reference(*args)
+            for got, want in zip(jax.tree.leaves(actual), jax.tree.leaves(expected), strict=True):
+                np.testing.assert_allclose(got, want, rtol=2e-12, atol=2e-12)
+            jax.effects_barrier()
+            assert bool(calls) == mixed
+
+
+def test_gp_eager_grad_does_not_trace_an_inactive_border(monkeypatch):
+    from structax.calculus import second
+
+    traces = []
+    border = second._border_rows
+
+    def observe(d, u, unit):
+        traces.append(True)
+        return border(d, u, unit)
+
+    monkeypatch.setattr(second, "_border_rows", observe)
+    with stx.use_backend("jax"):
+        grad = jax.grad(_logdet, (0, 1))
+        for high in (False, False, True):
+            args = tuple(map(jnp.asarray, _inputs(np.float64, high)))
+            expected = jax.grad(_dense, (0, 1))(*args)
+            for got, want in zip(grad(*args), expected, strict=True):
+                np.testing.assert_allclose(got, want, rtol=2e-12, atol=2e-12)
+            assert bool(traces) == high
+
+
+@pytest.mark.parametrize("jacobian", [jax.jacfwd, jax.jacrev])
+def test_gp_batched_curvature(jacobian):
+    with stx.use_backend("jax"):
+        hessian = jax.jit(jax.vmap(jacobian(jax.grad(_logdet))))
+        for mixed in (False, True):
+            args = _batch(mixed)
+            expected = jax.vmap(jax.hessian(_dense))(*args)
+            np.testing.assert_allclose(hessian(*args), expected, rtol=2e-11, atol=2e-11)
+
+
+def test_gp_batched_failure_and_shared_recovery():
+    def result(d, u):
+        return stx.results(stx.logdet(stx.diag(d, PD) + stx.low_rank(u)), limits=LIMITS)
+
+    def loss(d, u):
+        return result(d, u).value
+
+    def recovered(d, fallback, u):
+        return stx.recover(result(d, u), result(fallback, u)).value
+
+    good, u = _batch(True)
+    good, u = jnp.tile(good, (2, 1)), jnp.tile(u, (2, 1, 1))
+    d = good.at[2:, 0].set(-1.0)
+    with stx.use_backend("jax"):
+        active = jax.jit(jax.vmap(jax.grad(loss, (0, 1))))
+        for bar in active(d, u):
+            assert jnp.isfinite(bar[:2]).all()
+            assert jnp.isnan(bar[2:]).all()
+        primary, backup, shared = jax.jit(jax.vmap(jax.grad(recovered, (0, 1, 2))))(d, good, u)
+        diagonal, basis = active(good, u)
+        np.testing.assert_array_equal(primary, diagonal.at[2:].set(0))
+        np.testing.assert_array_equal(backup, diagonal.at[:2].set(0))
+        np.testing.assert_array_equal(shared, basis)

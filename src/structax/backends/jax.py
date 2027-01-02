@@ -599,11 +599,39 @@ def _hilbert_vjp(function, x, cotangent, *, has_aux=False):
 
 
 def _call_if(predicate, x, *inputs, function, shape, dtype):
-    return jax.lax.cond(
-        predicate,
-        lambda: _call(x, *inputs, function=function, shape=shape, dtype=dtype),
-        lambda: jnp.zeros(shape, dtype=dtype),
-    )
+    def active(*args):
+        return _call(*args, function=function, shape=shape, dtype=dtype)
+
+    def zeros():
+        return jnp.zeros(shape, dtype=dtype)
+
+    # Avoid staging a fresh conditional on every eager pullback.
+    if not isinstance(predicate, Tracer):
+        return active(x, *inputs) if predicate else zeros()
+
+    # Make differentiable values captured by the callback explicit to custom_jvp.
+    evaluate, captured = jax.closure_convert(active, x, *inputs)
+
+    @jax.custom_jvp
+    def value(pending, *args):
+        # vmap turns cond into a select. A one-step loop skips the callback
+        # when no lane is pending and retains the zeros in inactive lanes.
+        return jax.lax.while_loop(
+            lambda state: state[0],
+            lambda state: (jnp.zeros_like(state[0]), evaluate(*args)),
+            (pending, zeros()),
+        )[1]
+
+    @value.defjvp
+    def derivative(primals, tangents):
+        # Differentiate the equivalent conditional so reverse mode never
+        # needs to transpose a dynamic loop, including at higher orders.
+        def conditional(enabled, *args):
+            return jax.lax.cond(enabled, lambda: evaluate(*args), zeros)
+
+        return jax.jvp(conditional, primals, tangents)
+
+    return value(predicate, x, *inputs, *captured)
 
 
 def _call_adjoint(y, *inputs, function, like, adjoint=None):
