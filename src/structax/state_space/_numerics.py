@@ -161,6 +161,9 @@ def _innovation(mean, p, h, r, y, *, limits, rules, verify_residuals, projected=
         verify_residuals=verify_residuals,
         per_step=True,
     )
+    # Callers validate P₀, Q and R first. An innovation that is not positive here
+    # was lost to rounding, so it breaks no promise made about the model.
+    code = xp.where(code == int(Status.VIOLATED), int(Status.UNRESOLVED), code)
     status, solved, determinant = contained(xp.maximum(status, code), solved, determinant)
     d = hp.shape[-1]
     term = projection = None

@@ -4,9 +4,12 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.arrays import to_host_array
 
 import structax as stx
+from structax.api.defaults import default_rules
 from structax.state_space import LinearGaussianStateSpace
+from structax.state_space._numerics import _innovation
 
 OVERFLOWS = ("observation", "transition", "prior", "data")
 
@@ -151,3 +154,78 @@ def test_torch_overflow_recovers_exact_gradients(parallel):
         loss = value.log_likelihood + value.means.sum() + value.covariances.sum()
         assert (torch.autograd.grad(loss, h, retain_graph=True)[0] == 0).all()
         assert torch.isnan(torch.autograd.grad(trial.value.log_likelihood, h)[0]).all()
+
+
+def cancelled_model(array, **changes):
+    """Two equal sensors of a diffuse state. Rounding removes R, so S is singular.
+
+    Powers of two make the second Cholesky pivot exactly zero on any platform.
+    """
+    unit = np.eye(2)
+    values = {
+        "process_noise": unit,
+        "observation_noise": unit,
+        "initial_covariance": 2.0**67 * unit,
+    }
+    values = {name: array(value) for name, value in (values | changes).items()}
+    return LinearGaussianStateSpace(
+        array(unit), observation_matrices=array(np.ones((2, 2))), **values
+    )
+
+
+def test_indefinite_computed_innovation_is_unresolved(backend):
+    # P is indefinite here only as the result of an earlier computation.
+    eye = np.eye(2)
+    args = (np.zeros(2), np.diag([1.0, -3.0]), eye, eye, np.ones(2))
+    result = _innovation(
+        *map(backend.array, args), limits=stx.Limits(), rules=default_rules, verify_residuals=True
+    )
+    assert result.status == stx.Status.UNRESOLVED
+
+
+@pytest.mark.parametrize("parallel", [False, True])
+def test_cancelled_innovation_is_no_model_violation(backend, parallel):
+    y = backend.array(np.ones((3, 2)))
+    result = cancelled_model(backend.array).filter.results(y, parallel=parallel)
+    assert result.status == stx.Status.UNRESOLVED
+    assert cancelled_model(backend.array).online().update(y[0]).status == stx.Status.UNRESOLVED
+
+
+@pytest.mark.parametrize("parallel", [False, True])
+@pytest.mark.parametrize("name", ["process_noise", "observation_noise", "initial_covariance"])
+def test_invalid_covariance_outranks_a_cancelled_innovation(backend, name, parallel):
+    model = cancelled_model(backend.array, **{name: np.diag([1.0, -1.0])})
+    result = model.filter.results(backend.array(np.ones((3, 2))), parallel=parallel)
+    assert result.status == stx.Status.VIOLATED
+
+
+@pytest.mark.parametrize("parallel", [False, True])
+@pytest.mark.parametrize(
+    ("d", "prior", "process", "noise"),
+    [(2, 1e8, 1e-8, 1e-8), (1, 1.0, 1e-2, 1e-12), (1, 1e12, 1e-2, 1.0)],
+    ids=["aligned", "precise sensor", "diffuse prior"],
+)
+def test_healthy_single_precision_filters_stay_resolved(
+    backend, d, prior, process, noise, parallel
+):
+    unit = np.eye(d)
+    values = unit, process * unit, unit[:1], noise * np.eye(1), prior * unit, np.ones((8, 1))
+    f, q, h, r, p, y = (backend.array(a.astype(np.float32)) for a in values)
+    model = LinearGaussianStateSpace(f, q, h, r, initial_covariance=p)
+    result = model.filter.results(y, parallel=parallel)
+    assert result.status == stx.Status.OK
+    computed = to_host_array(result.value.covariances)
+    assert computed.dtype == np.float32
+
+    # P R / (P + R) never cancels, so this scalar filter is accurate in float64.
+    mean, likelihood, variance, expected = 0.0, 0.0, prior, []
+    for t in range(8):
+        variance += process if t else 0
+        total = variance + noise
+        likelihood -= (np.log(2 * np.pi * total) + (1 - mean) ** 2 / total) / 2
+        mean += variance / total * (1 - mean)
+        variance *= noise / total
+        expected.append(variance)
+    np.testing.assert_allclose(computed[:, 0, 0], expected, rtol=1e-4)
+    np.testing.assert_allclose(computed[:, 1:, 1:].sum((1, 2)), (d - 1) * prior, rtol=1e-6)
+    np.testing.assert_allclose(float(result.value.log_likelihood), likelihood, rtol=1e-5)
