@@ -54,7 +54,13 @@ def _candidate(diagonal, below, rhs):
     multipliers to stay in range. In a decaying recurrence those products vanish, although
     the terms they drop are far below the rounding of the solution. The second verdict lets
     products underflow, but never overflow, if each original row holds and no term of these
-    rows is itself lost. The row check then bounds the backward error without the products.
+    rows is itself lost.
+
+    The row check alone is not enough. A term that vanished after a cancellation fits the
+    tolerance of its row, and a later multiplier can amplify it. The last column of the
+    reduction therefore carries the growth g[i] = 1 + |m[i]| g[i-1] of a unit error in every
+    row. A level drops less than z = 8 tiny max|x| from a row, so that all levels together
+    move x[i] by less than z g[i] per level. That must stay below the rounding of row i.
     """
     precision = jnp.finfo(rhs.dtype)
     # Leave headroom at the normal/subnormal boundary, including for complex products.
@@ -67,7 +73,16 @@ def _candidate(diagonal, below, rhs):
         & jnp.isfinite(below)
         & _in_range(multiplier, below == 0, tiny)
     )
-    solution, safe, finite = _reduce_rows(multiplier, normalized_rhs, entries, tiny)
+    size, columns = rhs.shape
+    spread = jnp.broadcast_to(multiplier, rhs.shape)
+    growing = jnp.abs(multiplier).astype(multiplier.dtype)
+    reduced, safe, finite = _reduce_rows(
+        jnp.concatenate((spread, growing), axis=1),
+        jnp.concatenate((normalized_rhs, jnp.ones_like(multiplier)), axis=1),
+        entries,
+        tiny,
+    )
+    solution, growth = reduced[:, :columns], reduced[:, columns:].real
 
     # Check the unnormalized row arithmetic as well. Scaling by the largest local
     # term allows for cancellation and avoids overflow in the error bound.
@@ -88,7 +103,16 @@ def _candidate(diagonal, below, rhs):
     observed = jnp.all(entries) & jnp.all(
         _in_range(previous_term, (below == 0) | (previous == 0), tiny)
     )
-    return solution, valid & safe, valid & finite & observed
+    # An entry before the first nonzero one of the right-hand side is exactly zero.
+    nonzero = rhs != 0
+    first = jnp.where(jnp.any(nonzero, axis=0), jnp.argmax(nonzero, axis=0), size)
+    exact = jnp.arange(size)[:, None] < first
+    dropped = 2 * size.bit_length() * tiny * growth
+    largest = jnp.max(_magnitude(solution), axis=0, initial=0)
+    negligible = jnp.all(dropped <= precision.eps) & jnp.all(
+        exact | (dropped * (1 + largest) <= precision.eps * scale)
+    )
+    return solution, valid & safe, valid & finite & observed & negligible
 
 
 def _on_cpu(x):
@@ -183,6 +207,9 @@ def _cholesky_candidate(bands):
     shows that errors of at most e per row move q[i] by at most e g[i]. Then every pivot of
     the sequential recurrence is positive too. Otherwise, as for an indefinite or a nearly
     singular matrix, the sequential recurrence decides.
+
+    The realized pivots must be normal numbers, and the diagonal so large that the
+    tolerance of its row check is one. Otherwise a flushed pivot or residual could pass.
     """
     precision = jnp.finfo(bands.dtype)
     tiny, tolerance = 4 * precision.tiny, 8 * precision.eps
@@ -212,7 +239,9 @@ def _cholesky_candidate(bands):
     recovered = diagonal - _after_first(jnp.abs(below) ** 2)
     valid = (
         finite
-        & jnp.all(jnp.isfinite(bands[0]) & (bands[0].imag == 0) & (diagonal >= tiny))
+        & jnp.all(jnp.isfinite(bands[0]) & (bands[0].imag == 0))
+        & jnp.all(tolerance * diagonal >= tiny)
+        & jnp.all(jnp.isfinite(root) & (root > 0) & (pivot >= tiny))
         & jnp.all(jnp.isfinite(off) & _in_range(below, off == 0, tiny))
         & jnp.all(error < scaled * (slack / (1 + slack)))
         & jnp.all(jnp.abs(pivot - recovered) <= tolerance * diagonal)
@@ -220,13 +249,27 @@ def _cholesky_candidate(bands):
     return jnp.stack((root.astype(bands.dtype), jnp.pad(below, (0, 1)))), valid
 
 
-def _cholesky_tangent(substitute, factor, direction):
-    """Differentiate l[i]² = a[i] - |w[i]|² and w[i] = b[i] / l[i-1] along the bands."""
+def _tangent_slope(factor):
+    """The coefficients w[i] / l[i] and w[i] / l[i-1] of the tangent and their product."""
     root, below = factor[0].real, factor[1, :-1]
     leading, trailing = below / root[1:], below / root[:-1]
+    return leading, trailing, jnp.abs(leading) * jnp.abs(trailing)
+
+
+def _tangent_in_range(factor):
+    """Whether no nonzero coefficient of the tangent is lost. A large direction can make
+    the term of a vanished one matter, and the sequential scan never forms the product."""
+    absent = factor[1, :-1] == 0
+    tiny = 4 * jnp.finfo(factor.dtype).tiny
+    return jnp.all(jnp.stack([_in_range(part, absent, tiny) for part in _tangent_slope(factor)]))
+
+
+def _cholesky_tangent(substitute, factor, direction):
+    """Differentiate l[i]² = a[i] - |w[i]|² and w[i] = b[i] / l[i-1] along the bands."""
+    root = factor[0].real
+    leading, trailing, slope = _tangent_slope(factor)
     moved = direction[1, :-1] / root[:-1]
     source = direction[0].real / (2 * root) - _after_first((jnp.conj(leading) * moved).real)
-    slope = jnp.abs(leading) * jnp.abs(trailing)
     step = jnp.stack((jnp.ones_like(root), jnp.pad(-slope, (0, 1))))
     change = substitute(step, source, width=1)
     return jnp.stack((change.astype(factor.dtype), jnp.pad(moved - trailing * change[:-1], (0, 1))))
@@ -256,9 +299,9 @@ def banded_cholesky(reference, substitute, bands, *, width):
         # A rejected trial can contain infinities, so only the recurrence is differentiated.
         (bands,), (direction,) = primals, tangents
         factor = factorize(bands)
-        _, valid = _cholesky_candidate(jax.lax.stop_gradient(bands))
+        fixed, valid = _cholesky_candidate(jax.lax.stop_gradient(bands))
         return factor, jax.lax.cond(
-            valid,
+            valid & _tangent_in_range(fixed),
             lambda: _cholesky_tangent(substitute, factor, direction),
             lambda: jax.jvp(sequential, (bands,), (direction,))[1],
         )

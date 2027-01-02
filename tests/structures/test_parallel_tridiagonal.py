@@ -9,8 +9,9 @@ import pytest
 
 import structax as stx
 from structax.backends import by_name, jax_parallel
-from structax.backends.jax_parallel import _candidate, _cholesky_candidate
+from structax.backends.jax_parallel import _candidate, _cholesky_candidate, _tangent_in_range
 from structax.backends.structured import Recurrences
+from structax.distributions import Gaussian
 
 SEQUENTIAL = Recurrences(jnp, jax.lax.scan, asarray=jnp.asarray)
 CHOLESKY = partial(by_name("jax").kernels["banded_cholesky"], width=1)
@@ -387,3 +388,161 @@ def test_public_solve_reports_refutation_and_recovers_a_zero_gradient():
     np.testing.assert_allclose(
         jax.jit(jax.grad(recovered))(diagonal), jax.jit(jax.grad(active))(diagonal), rtol=1e-12
     )
+
+
+# Scales at which a small rounding or a vanished product decides the answer.
+
+
+def amplified_loss(dtype, steps):
+    """A cancelled term of 2^lost that `steps` later multipliers scale back up exactly.
+
+    The third row cancels all but the contribution of the first entry through two small
+    multipliers. Their product vanishes, and the error fits the tolerance of that row.
+    """
+    n, single = 64, np.finfo(dtype).eps > 1e-10
+    weak, start, side, growth = (80, 40, 20, 5) if single else (540, 450, 41, 30)
+    off = jnp.zeros(n - 1, dtype).at[1:3].set(-(2.0**-weak)).at[3 : 3 + steps].set(-(2.0**growth))
+    rhs = jnp.zeros(n, dtype).at[1].set(2.0**start).at[2].set(2.0**-side)
+    rhs = rhs.at[3].set(-(2.0 ** -(weak + side)))
+    return jnp.ones(n, dtype), off, rhs, 2.0 ** (start - 2 * weak + growth * steps)
+
+
+AMPLIFIERS = {np.float32: 32, np.float64: 36, np.complex64: 32, np.complex128: 36}
+
+
+@pytest.mark.parametrize("dtype", DTYPES)
+@pytest.mark.parametrize("upper", [False, True])
+def test_a_vanished_product_is_refused_if_a_later_row_amplifies_it(dtype, upper):
+    steps = AMPLIFIERS[dtype]
+    diagonal, off, rhs, expected = amplified_loss(dtype, steps)
+    row = 3 + steps
+    _, in_range, certified = substitution_trial(jnp.stack((diagonal, jnp.pad(off, (0, 1)))), rhs)
+    assert not in_range and not certified
+    if upper:
+        off, rhs, row = off[::-1], rhs[::-1], len(rhs) - 1 - row
+
+    def answer(b):
+        query = stx.solve(stx.banded((off, diagonal), (1 if upper else -1, 0)), b)
+        return stx.plan(query, limits=stx.Limits(max_dense_entries=0)).results(query)
+
+    result = jax.jit(answer)(rhs)
+    assert result.ok and result.value[row] == expected
+    tangent = jax.jit(lambda b: jax.jvp(lambda x: answer(x).value, (b,), (b,))[1])(rhs)
+    assert tangent[row] == expected
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_certified_solutions_are_exact_over_every_amplification(dtype):
+    for steps in range(AMPLIFIERS[dtype] + 1):
+        diagonal, off, rhs, expected = amplified_loss(dtype, steps)
+        factor = jnp.stack((diagonal, jnp.pad(off, (0, 1))))
+        solution, in_range, certified = substitution_trial(factor, rhs)
+        assert not (in_range or certified) or solution[3 + steps] == expected
+        assert SUBSTITUTE(factor, rhs)[3 + steps] == expected
+
+
+def test_one_amplified_column_sends_all_columns_to_the_scan():
+    diagonal, off, rhs, expected = amplified_loss(np.float64, 36)
+    factor = jnp.stack((diagonal, jnp.pad(off, (0, 1))))
+    sides = jnp.stack((jnp.zeros_like(rhs), rhs, jnp.zeros_like(rhs)), axis=1)
+    value = SUBSTITUTE(factor, sides)
+    assert value[39, 1] == expected
+    np.testing.assert_array_equal(value, SEQUENTIAL.banded_substitution(factor, sides, width=1))
+
+
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_ordinary_sides_stay_certified_with_leading_zeros_and_zero_columns(dtype):
+    n = 4096
+    rng = np.random.default_rng(5)
+    factor = pack(rng.uniform(1, 2, n), rng.uniform(-0.5, 0.5, n - 1), dtype)
+    sides = np.stack((rng.normal(size=n), np.zeros(n), rng.normal(size=n)), axis=1)
+    sides[:100, 2] = 0
+    below = jnp.pad(factor[1, :-1], (1, 0))[:, None]
+    solution, _, certified = _candidate(factor[0, :, None], below, jnp.asarray(sides, dtype))
+    assert certified
+    expected = SEQUENTIAL.banded_substitution(factor, jnp.asarray(sides, dtype), width=1)
+    np.testing.assert_allclose(solution, expected, rtol=0, atol=32 * np.finfo(dtype).eps)
+
+
+def online(diagonal, off):
+    precision = stx.banded((off, diagonal, off), (-1, 0, 1), stx.positive_definite)
+    prior = Gaussian.from_precision(precision, linear=jnp.zeros_like(diagonal))
+    return prior.online(observation_like=stx.diag(jnp.ones_like(diagonal)))
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_an_order_one_tangent_survives_a_vanished_slope(dtype):
+    n, power = 65, 80 if dtype == np.float32 else 540
+
+    def loss(t):
+        diagonal = jnp.ones(n, dtype).at[0].set(1 + t * 2.0**power)
+        off = jnp.zeros(n - 1, dtype).at[0].set(2.0**-power)
+        return 2.0**power * online(diagonal, off).variance()[1]
+
+    zero = jnp.zeros((), dtype)
+    assert (
+        online(jnp.ones(n, dtype), jnp.zeros(n - 1, dtype).at[0].set(2.0**-power))
+        .variance.results()
+        .ok
+    )
+    assert jax.jit(lambda t: jax.jvp(loss, (t,), (t + 1,))[1])(zero) == -1
+    assert jax.jit(jax.grad(loss))(zero) == -1
+
+
+@pytest.mark.parametrize("dtype", DTYPES)
+@pytest.mark.parametrize("lost", ["slope", "leading", "trailing"])
+def test_lost_tangent_coefficients_keep_the_sequential_derivative(dtype, lost):
+    n, power = 65, 40 if np.finfo(dtype).eps > 1e-10 else 340
+    # The coefficients are w / l[i], w / l[i-1] and their product, for l = 2^±power.
+    roots = {"slope": (0, 0), "leading": (0, power), "trailing": (power, 0)}[lost]
+    weak = 2.0 ** -(2 * power)
+    diagonal = jnp.ones(n, dtype).at[30].set(4.0 ** roots[0]).at[31].set(4.0 ** roots[1])
+    below = weak if lost == "slope" else weak * 2.0 ** -(power // 4)
+    bands = jnp.stack((diagonal, jnp.zeros(n, dtype).at[30].set(below * 2.0 ** roots[0])))
+    factor, valid = jax.jit(_cholesky_candidate)(bands)
+    assert valid and not _tangent_in_range(factor)
+    direction = jnp.zeros_like(bands).at[0, 30].set(4.0 ** roots[0] * 2.0 ** (power // 2))
+    direction = direction.at[1, 30].set(2.0 ** (roots[0] + roots[1]))
+
+    def derivatives(cholesky):
+        tangent = jax.jit(lambda x: jax.jvp(cholesky, (x,), (direction,))[1])(bands)
+        pulled = jax.jit(lambda x: jax.vjp(cholesky, x)[1](direction)[0])(bands)
+        return tangent, pulled
+
+    for actual, expected in zip(derivatives(CHOLESKY), derivatives(REFERENCE), strict=True):
+        np.testing.assert_array_equal(actual, expected)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_a_flushed_final_pivot_is_not_certified(monkeypatch, dtype):
+    n, tiny = 65, np.finfo(dtype).tiny
+    diagonal = jnp.ones(n, dtype).at[-1].set(4 * tiny)
+    edge = jnp.asarray(np.sqrt(tiny) * np.sqrt(3.5), dtype)  # The pivot is tiny / 2.
+    off = jnp.zeros(n - 1, dtype).at[-1].set(edge)
+    bands = jnp.stack((diagonal, jnp.pad(off, (0, 1))))
+    assert not jax.jit(_cholesky_candidate)(bands)[1]
+    np.testing.assert_array_equal(CHOLESKY(bands), REFERENCE(bands))
+    state = online(diagonal, off)
+    answers = state.mean.results(), state.variance.results()
+    monkeypatch.setattr(jax_parallel, "_on_cpu", lambda _: True)
+    jax.clear_caches()
+    state = online(diagonal, off)
+    for answer, expected in zip(
+        answers, (state.mean.results(), state.variance.results()), strict=True
+    ):
+        assert answer.status == expected.status
+        assert not answer.ok or np.isfinite(answer.value).all()
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_an_accepted_factor_has_normal_positive_pivots(dtype):
+    """Scale one matrix through the whole range, down to where its residuals underflow."""
+    info = np.finfo(dtype)
+    unit = dominant(64, dtype)
+    powers = np.arange(info.minexp - 4, info.maxexp - 2, 1 if dtype == np.float32 else 8)
+    bands = jnp.stack([jnp.ldexp(unit, int(power)) for power in powers])
+    factors, accepted = jax.jit(jax.vmap(_cholesky_candidate))(bands)
+    pivots = np.asarray(factors[:, 0])[np.asarray(accepted)]
+    assert np.isfinite(pivots).all() and (pivots**2 >= info.tiny).all()
+    ordinary = np.abs(powers) < (50 if dtype == np.float32 else 300)
+    assert np.asarray(accepted)[ordinary].all() and not np.asarray(accepted)[0]
