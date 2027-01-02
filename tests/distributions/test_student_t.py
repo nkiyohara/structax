@@ -1,5 +1,6 @@
 """Student-t densities keep their precision for every positive degree of freedom."""
 
+from dataclasses import replace
 from decimal import Decimal, localcontext
 from fractions import Fraction
 from math import comb, log, pi
@@ -190,6 +191,95 @@ def test_density_and_df_derivatives_at_extreme_degrees(autodiff_backend, form, d
 # At df = 1e-3 the ratio quadratic / df of these events is finite, but
 # quadratic / df² overflows.
 DISTANT_EVENTS = [(np.float32, 1.6e16), (np.float64, 1e151)]
+
+
+@pytest.mark.parametrize("form", ["scale", "inverse_scale"])
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_event_hessian_tracks_the_operator_scale(form, dtype):
+    build = StudentT.from_scale if form == "scale" else StudentT.from_inverse_scale
+
+    def density(x, entry):
+        operator = stx.diag(entry[None], stx.positive_definite)
+        return build(4.0, operator).log_prob(x[None])
+
+    large = [1e10, 1e12, 10**12.75, 1e13, 1e15] if dtype == np.float32 else [1e80, 1e100]
+    # Equal scales, far outside the scale and far inside it.
+    x = np.array([*large, large[-1], 1.0], dtype)
+    sd = np.array([*large, large[0], large[-1]], dtype)
+    entry = sd * sd if form == "scale" else 1 / (sd * sd)
+    variance = entry.astype(np.float64)
+    if form == "inverse_scale":
+        variance = 1 / variance
+    square = x.astype(np.float64) ** 2
+    denominator = 4 * variance + square
+    expected = (5 / denominator) * ((square - 4 * variance) / denominator)
+    for mode in (jax.jacfwd, jax.jacrev):
+        hessian = jax.jit(jax.vmap(mode(jax.grad(density))))
+        np.testing.assert_allclose(
+            hessian(x, entry), expected, rtol=32 * np.finfo(dtype).eps, atol=0
+        )
+
+
+UNRESOLVED_EVENTS = [
+    (np.float32, 1e10, 1e-10, 4.0),
+    (np.float64, 1e155, 1, 4.0),
+    # The quadratic itself is finite, but dividing by df overflows.
+    (np.float32, 1e18, 1, 1e-3),
+    (np.float64, 1e153, 1, 1e-3),
+]
+
+
+def _check_unresolved_tail(array, grad, dtype, x, sd, df):
+    args = array(dtype(x)), array(dtype(sd**2))
+
+    def density(x, scale):
+        operator = stx.diag(scale[None], stx.positive_definite)
+        return StudentT.from_scale(df, operator).log_prob.results(x[None])
+
+    answer = density(*args)
+    assert to_host_array(answer.status) == Status.UNRESOLVED
+    assert np.isnan(to_host_array(answer.value))
+    fallback = replace(answer, value=array(dtype(0)), status=answer.status * 0)
+
+    def loss(x, scale, recover):
+        result = density(x, scale)
+        return stx.recover(result, fallback).value if recover else result.value
+
+    derivative = grad(loss, argnums=(0, 1))
+    for gradient in derivative(*args, False):
+        assert np.isnan(to_host_array(gradient))
+    for gradient in derivative(*args, True):
+        assert to_host_array(gradient) == 0
+
+
+@pytest.mark.parametrize("dtype,x,sd,df", UNRESOLVED_EVENTS)
+def test_unresolved_tail_gradients(dtype, x, sd, df):
+    _check_unresolved_tail(jnp.asarray, jax.grad, dtype, x, sd, df)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("dtype,x,sd,df", UNRESOLVED_EVENTS)
+def test_torch_unresolved_tail_gradients(dtype, x, sd, df):
+    torch = pytest.importorskip("torch")
+    with stx.use_backend("torch"):
+        _check_unresolved_tail(torch.as_tensor, torch.func.grad, dtype, x, sd, df)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("mode", ["vmap_grad", "jacfwd"])
+def test_torch_event_transforms(mode):
+    torch = pytest.importorskip("torch")
+    with stx.use_backend("torch"):
+        unit = stx.diag(torch.ones(2, dtype=torch.float64), stx.positive_definite)
+        density = StudentT.from_scale(4.0, unit).log_prob
+        x = torch.tensor([[3.0, 1.0], [0.5, -1.0]], dtype=torch.float64)
+        if mode == "vmap_grad":
+            actual = torch.func.vmap(torch.func.grad(density))(x)
+        else:
+            actual = torch.func.jacfwd(density)(x[0])
+            x = x[0]
+        expected = -6 * x / (4 + (x * x).sum(dim=-1, keepdim=True))
+        torch.testing.assert_close(actual, expected, rtol=1e-14, atol=0)
 
 
 @pytest.mark.parametrize("form", ["scale", "inverse_scale"])

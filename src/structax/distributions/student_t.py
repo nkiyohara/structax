@@ -28,6 +28,7 @@ from . import geometry
 from ._common import (
     _array,
     _columns,
+    _connect,
     _density_result,
     _positive_operator,
     _replace,
@@ -96,21 +97,28 @@ def _log_gamma_ratio(df, n):
     return kernels.where(large, asymptotic, direct)
 
 
-def _scaled_form(form):
-    """Change units per centered event, leaving the precision operator untouched."""
-    x = form.vector
-    if not x.shape[0]:
-        return form, kernels.zeros(x.shape[1:], dtype=np.int32, like=x)
-    _, exponent = kernels.frexp(kernels.max(kernels.abs(x), axis=0))
-    power = kernels.maximum(exponent - 1, 0)
-    return replace(form, vector=kernels.ldexp(x, -power)), power
+def _scaled_form(gaussian, form, key):
+    """Choose units from the squared Mahalanobis distance of each event."""
+    # A large event can still be close to the center in units of the scale.
+    # Only the exponent and status of this probe enter the differentiated form.
+    with np.errstate(over="ignore", invalid="ignore"):
+        probe = gaussian._compute(form, key=key)
+    q = kernels.real(probe.value)
+    _, exponent = kernels.frexp(q)
+    power = kernels.maximum(exponent - 1, 0) // 2
+    x = kernels.where(probe.status == int(Status.OK), form.vector, 0)
+    scaled = replace(form, vector=kernels.ldexp(x, -power))
+    # Pass the exact power of two as an inexact input to apply_jvp. A
+    # captured tensor would escape its batch level under nested transforms.
+    unit = kernels.ones(q.shape, dtype=q.dtype, like=q)
+    return scaled, kernels.ldexp(unit, 2 * power), probe
 
 
-def _log_tail(quadratic, df, n, power):
-    """Evaluate (df + n) log1p(2**(2*power) * quadratic / df)."""
+def _log_tail(quadratic, df, n, scale):
+    """Evaluate (df + n) log1p(scale * quadratic / df)."""
 
-    def value(q, df):
-        q = kernels.ldexp(q, 2 * power)
+    def value(q, df, scale):
+        q = q * scale
         ratio = q / df
         log = array_namespace(df).log1p(ratio)
         # Keep q where the ratio underflows. The terms in df and n stay apart,
@@ -120,8 +128,13 @@ def _log_tail(quadratic, df, n, power):
     def tangent(inputs, directions, _):
         # Differentiating the quotient would form q/df², which underflows. The
         # partial derivatives of df log1p(q/df) depend only on r = q/df.
-        (q, df), (dq, ddf) = inputs, directions
-        ratio = kernels.ldexp(q, 2 * power) / df
+        (q, df, scale), (dq, ddf, _) = inputs, directions
+        ratio = q * scale / df
+        # The checked density supplies NaN for active failures. Keep the
+        # coefficients finite so a recovered event can send a zero cotangent.
+        finite = kernels.isfinite(ratio)
+        ratio = kernels.where(finite, ratio, 0)
+        q = kernels.where(finite, q, 1)
         small = ratio <= 1 / 4
         # With s = r/(2 + r), log1p(r) - r/(1 + r) = 2 atanh(s) - 2s/(1 + s). Its
         # expansion has only positive terms.
@@ -137,12 +150,12 @@ def _log_tail(quadratic, df, n, power):
         # For x = 2**power * z and q = zᵀ P z, absorb the square of the
         # scale into df. With unscaled x, d(by_q)/dx decays as 1/x³ and
         # can vanish before multiplication by x in the Hessian.
-        by_q = (df + n) / (q + kernels.ldexp(df, -2 * power))
+        by_q = (df + n) / (q + df / scale)
         by_df = excess - n / df * kernels.where(small, fraction, limit)
         return (by_q * dq + by_df * ddf,)
 
     quadratic = kernels.astype(quadratic, dtype=df.dtype)
-    return backend_of(df).apply_jvp(value, tangent, quadratic, df)[0]
+    return backend_of(df).apply_jvp(value, tangent, quadratic, df, scale)[0]
 
 
 @dataclass(frozen=True, eq=False, init=False)
@@ -352,7 +365,7 @@ class StudentT(PyTreeNode):
         gaussian = self._gaussian()
         parameter = gaussian._parameter_result()
         form, determinant = gaussian._density_queries(x, parameter, batch)
-        form, power = _scaled_form(form)
+        form, scale, probe = _scaled_form(gaussian, form, key)
         distance, volume = gaussian._compute((form, determinant), key=key)
         quadratic, magnitude = kernels.real(distance.value), kernels.real(volume.value)
         if self.parameterization == "inverse_scale":
@@ -360,8 +373,13 @@ class StudentT(PyTreeNode):
         df, status = self._degrees()
         df = kernels.astype(df, dtype=working_precision(self.operator, df, quadratic))
         normalizer = _log_gamma_ratio(df, n) - n * log(2 * pi) / 2
-        value = normalizer - (magnitude + _log_tail(quadratic, df, n, power)) / 2
-        return _density_result(value, (distance, volume, parameter), batch, 0.5, status=status)
+        value = normalizer - (magnitude + _log_tail(quadratic, df, n, scale)) / 2
+        parts = probe, distance, volume, parameter
+        answer = _density_result(value, parts, batch, 0.5, status=status)
+        # Substitution can remove the path to x. Restore the failed derivative
+        # only for active unresolved events, preserving the invalid-df policy.
+        valid = answer.status != int(Status.UNRESOLVED)
+        return replace(answer, value=_connect(answer.value, valid, self, x))
 
     @domain_function
     def whiten(self, x, *, event_axis: int | None = None) -> Result[Any]:
