@@ -33,7 +33,7 @@ from dataclasses import KW_ONLY, InitVar, dataclass, fields, is_dataclass
 from dataclasses import field as dataclass_field
 from functools import wraps
 from types import MemberDescriptorType
-from typing import Any, Generic, Literal, NamedTuple, Protocol, TypeVar
+from typing import Any, ClassVar, Generic, Literal, NamedTuple, Protocol, TypeVar
 
 import numpy as np
 from array_api_compat import numpy as np_api
@@ -373,7 +373,7 @@ class _MaskOrigin:
 
 
 class _MaskArgument:
-    """The `_masked` constructor argument, which is never stored on a record.
+    """The `_masked` constructor argument, which a record keeps only as `_premasked`.
 
     `dataclasses.replace` reads each argument that the caller omits from the source
     record. Reading this one names the source, so the constructor can tell a copied
@@ -384,7 +384,8 @@ class _MaskArgument:
         return None if record is None else _MaskOrigin(record)
 
     def __set__(self, record, value):
-        raise AttributeError("_masked is a constructor argument")
+        # A handwritten constructor can assign every argument before `__post_init__`.
+        object.__setattr__(record, "_premasked", value)
 
 
 def _without_mask_argument(hook):
@@ -401,6 +402,30 @@ def _without_mask_argument(hook):
         object.__setattr__(self, "_premasked", self._premasked is True)
 
     return __post_init__
+
+
+def _with_mask_arguments(constructor):
+    """Let a handwritten constructor ignore the private arguments that `replace` copies."""
+    parameters = inspect.signature(constructor).parameters
+    open_ended = any(item.kind is item.VAR_KEYWORD for item in parameters.values())
+    dropped = tuple(
+        name for name in ("_masked", "_event_axis") if not (open_ended or name in parameters)
+    )
+
+    @wraps(constructor)
+    def __init__(self, *arguments, **options):
+        private = {name: options.pop(name, None) for name in dropped}
+        event = private.get("_event_axis")
+        if isinstance(private.get("_masked", options.get("_masked")), _MaskOrigin):
+            event = None  # `__post_init__` takes the layout from the source record.
+        if private.get("_masked") is not None:
+            object.__setattr__(self, "_premasked", private["_masked"])
+        constructor(self, *arguments, **options)
+        object.__setattr__(self, "_premasked", getattr(self, "_premasked", False) is True)
+        if event is not None and self.status_axes[-1:] != ("column",):
+            object.__setattr__(self, "_event_axis", event)
+
+    return __init__
 
 
 @dataclass(frozen=True, repr=False)
@@ -434,8 +459,15 @@ class Result(PyTreeNode, Generic[T]):
     _event_axis: int | None = static(default=None, repr=False, compare=False)
     status_axes: tuple[Literal["batch", "column"], ...] = static(default=None)
 
+    # Whether this class or a base defines its own constructor.
+    _handwritten: ClassVar[bool] = False
+
     def __init_subclass__(cls, **options):
         super().__init_subclass__(**options)
+        # The dataclass decorator runs later and keeps a constructor written here.
+        if "__init__" in cls.__dict__:
+            setattr(cls, "__init__", _with_mask_arguments(cls.__dict__["__init__"]))
+            setattr(cls, "_handwritten", True)
         hook = cls.__dict__.get("__post_init__")
         if hook is not None and "_masked" not in inspect.signature(hook).parameters:
             setattr(cls, "__post_init__", _without_mask_argument(hook))
@@ -447,6 +479,9 @@ class Result(PyTreeNode, Generic[T]):
             _masked = self._premasked
         source = _masked.record if isinstance(_masked, _MaskOrigin) else None
         object.__setattr__(self, "_premasked", bool(_masked))
+        if source is not None and self._event_axis is None:
+            # A handwritten constructor may not accept the layout that goes with the mask.
+            object.__setattr__(self, "_event_axis", source._event_axis)
         # Mapped transforms prepend axes and retain the original static roles.
         shape = tuple(getattr(self.status, "shape", ()))
         axes = self.status_axes
@@ -601,11 +636,16 @@ class _Check(NamedTuple):
 
 
 def _stored_field(kind, name):
-    # Never read a computed attribute to decide whether a record is checked.
-    descriptor = inspect.getattr_static(kind, name, None)
-    return not hasattr(descriptor, "__get__") or isinstance(
-        descriptor, (MemberDescriptorType, type(_Check.status))
-    )
+    # Never read a computed attribute to decide whether a record is checked. Class
+    # dictionaries hold the descriptor itself, and Dynamo can trace this lookup where
+    # it cannot trace inspect.getattr_static.
+    for base in kind.__mro__:
+        if name in base.__dict__:
+            descriptor = base.__dict__[name]
+            return not hasattr(descriptor, "__get__") or isinstance(
+                descriptor, (MemberDescriptorType, type(_Check.status))
+            )
+    return True
 
 
 def _status_fields(node, *, recovering=True):
@@ -805,15 +845,11 @@ def _takes_every_field(result):
     if kind is Result:
         return True
     # Dynamo reads the fields of an instance, but not those of a class.
-    if not all(item.init or item.name == "_premasked" for item in fields(result)):
-        return False
-    for base in kind.__mro__:
-        parameters = base.__dict__.get("__dataclass_params__")
-        if "__init__" in base.__dict__:
-            return parameters is not None and parameters.init
-        if parameters is not None:
-            return False  # Its own fields are missing from an inherited constructor.
-    return False
+    return (
+        not kind._handwritten
+        and kind.__dataclass_params__.init
+        and all(item.init or item.name == "_premasked" for item in fields(result))
+    )
 
 
 def _recover(candidate, fallback):

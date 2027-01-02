@@ -437,8 +437,12 @@ def test_mask_argument_reads_as_the_state_of_the_record():
     assert masked._masked and not plain._masked
     assert stx.Result._masked is None
     for r in (masked, plain):
-        with pytest.raises(AttributeError, match="constructor argument"):
-            object.__setattr__(r, "_masked", True)
+        # Assigning the argument cannot shadow the state that `replace` reads.
+        clone = copy.copy(r)
+        object.__setattr__(clone, "_masked", True)
+        assert "_masked" not in vars(clone) and clone._masked
+        bad = replace(clone, status=np.full_like(r.status, 3))
+        assert np.isnan(stx.values(bad)).all()
     # Passing the state on is a copy, not a statement of trust.
     bad = stx.Result(
         masked.value,
@@ -692,17 +696,76 @@ class Custom(Tagged):
         super().__init__(value, codes, stx.Diagnostics(), tag=tag)
 
 
-register_kinds(Tagged, Hooked, Scaled, Derived, Custom)
+@dataclass(frozen=True, repr=False)
+class Forwarded(stx.Result):
+    """Handwritten constructors that accept the fields of v0.8.0 and no later ones."""
+
+    tag = "kept"
+
+    def __init__(
+        self, value, status, diagnostics=stx.Diagnostics(), *, _masked=None, status_axes=None
+    ):
+        super().__init__(value, status, diagnostics, _masked=_masked, status_axes=status_axes)
+
+
+@dataclass(frozen=True, repr=False)
+class Public(stx.Result):
+    tag = "kept"
+
+    def __init__(self, value, status, diagnostics=stx.Diagnostics(), status_axes=None):
+        super().__init__(value, status, diagnostics, status_axes=status_axes)
+
+
+@dataclass(frozen=True, repr=False)
+class Options(stx.Result):
+    tag = "kept"
+
+    def __init__(self, value, status, **options):
+        super().__init__(value, status, **{"diagnostics": stx.Diagnostics(), **options})
+
+
+@dataclass(frozen=True, repr=False)
+class Assigned(stx.Result):
+    tag = "kept"
+
+    def __init__(
+        self, value, status, diagnostics=stx.Diagnostics(), *, _masked=False, status_axes=None
+    ):
+        object.__setattr__(self, "value", value)
+        object.__setattr__(self, "status", status)
+        object.__setattr__(self, "diagnostics", diagnostics)
+        object.__setattr__(self, "_masked", _masked)
+        object.__setattr__(self, "status_axes", status_axes)
+        self.__post_init__()
+
+
+@dataclass(frozen=True, repr=False)
+class Extended(Public):
+    """A generated constructor below a handwritten one."""
+
+    note: str = field(default="note", kw_only=True, metadata={"static": True})
+
+
+@dataclass(frozen=True, repr=False)
+class Nested(Public):
+    def __init__(self, value, status, diagnostics=stx.Diagnostics(), status_axes=None):
+        super().__init__(value, status, diagnostics, status_axes)
+
+
+HANDWRITTEN = [Forwarded, Public, Options, Assigned, Extended, Nested]
+register_kinds(Tagged, Hooked, Scaled, Derived, Custom, *HANDWRITTEN)
 GENERATED = [Tagged, Hooked, Scaled, Derived]
 
 
 def tagged(kind, value, status):
     if kind is Custom:
         return Custom(value, status, "kept")
+    if kind in HANDWRITTEN:
+        return kind(value, status, diagnostics=stx.Diagnostics())
     return kind(value, status, stx.Diagnostics(), tag="kept")
 
 
-@pytest.mark.parametrize("kind", GENERATED)
+@pytest.mark.parametrize("kind", [*GENERATED, *HANDWRITTEN])
 def test_replace_checks_a_subclass(kind):
     value = np.arange(1.0, 5.0).reshape(2, 2)
     r = tagged(kind, value, codes(0, 0))
@@ -713,11 +776,14 @@ def test_replace_checks_a_subclass(kind):
     np.testing.assert_array_equal(stx.values(fresh), np.where([False, True], NAN, value + 1))
     trusted = replace(r, status=codes(0, 3), _masked=True)
     np.testing.assert_array_equal(stx.values(trusted), value)
+    noted = replace(bad, diagnostics=stx.Diagnostics(origin="later"))
+    np.testing.assert_array_equal(noted.value, bad.value)
+    assert noted._premasked is True and (kind is Scaled or noted.value is bad.value)
     assert trusted._premasked is True and vars(tagged(kind, 1.0, 0))["_premasked"] is False
 
 
 @pytest.mark.parametrize("name", BACKENDS)
-@pytest.mark.parametrize("kind", [*GENERATED, Custom])
+@pytest.mark.parametrize("kind", [*GENERATED, Custom, *HANDWRITTEN])
 def test_recover_keeps_a_subclass_and_its_fields(name, kind):
     array = arrays(name)
     value = np.arange(1.0, 5.0).reshape(2, 2)
@@ -731,8 +797,57 @@ def test_recover_keeps_a_subclass_and_its_fields(name, kind):
         np.testing.assert_array_equal(
             np.asarray(saved.extra), np.where([False, True], 1 - value, 1 + value)
         )
-    with pytest.raises(ValueError, match="static metadata"):
-        stx.recover(bad, copy_with_tag(old, "other"))
+    if kind not in HANDWRITTEN:
+        with pytest.raises(ValueError, match="static metadata"):
+            stx.recover(bad, copy_with_tag(old, "other"))
+
+
+@pytest.mark.parametrize("kind", [Tagged, *HANDWRITTEN])
+@pytest.mark.parametrize("masked", [True, False])
+def test_subclass_keeps_an_event_axis_before_its_batch_axes(kind, masked):
+    # Equal extents make a misplaced mask silent.
+    value = np.arange(1.0, 9.0).reshape(2, 2, 2)
+    status = codes(0, 3, 0, 0).reshape(2, 2)
+    clean = tagged(kind, value, status * 0)
+    clean = replace(clean, status_axes=("batch", "batch"), _masked=True, _event_axis=-3)
+    assert clean._event_axis == -3
+    expected = np.where(status[None] != 0, NAN, value)
+    # Without a copied mask, the values are masked when they are read.
+    options = {} if masked else {"_masked": None}
+    bad = replace(clean, status=status, **options)
+    clean = replace(clean, **options)
+    assert bad._event_axis == clean._event_axis == -3
+    np.testing.assert_array_equal(stx.values(bad), expected)
+    saved = stx.recover(bad, clean)
+    assert type(saved) is kind and saved._event_axis == -3
+    np.testing.assert_array_equal(stx.values(saved), value)
+    relabelled = replace(clean, status=status, status_axes=("batch", "column"))
+    assert relabelled._event_axis is None
+
+
+def test_constructor_may_skip_the_hook():
+    class Plain(stx.Result):
+        def __init__(self, value, status):
+            fields = {"value": value, "status": status, "diagnostics": stx.Diagnostics()}
+            for name, item in {**fields, "status_axes": ("column",)}.items():
+                object.__setattr__(self, name, item)
+
+    r = Plain(np.array([1.0, 2.0]), codes(0, 3))
+    assert r._premasked is False and r._event_axis is None
+    np.testing.assert_array_equal(stx.values(r), [1.0, NAN])
+
+
+def test_computed_status_of_a_subclass_is_never_read():
+    class Computed(stx.Result):
+        @property
+        def status(self):
+            pytest.fail("evaluated computed status")
+
+    r = object.__new__(Computed)
+    for name, value in {"value": np.ones(2), "diagnostics": stx.Diagnostics()}.items():
+        object.__setattr__(r, name, value)
+    with pytest.raises(TypeError, match="stored status"):
+        stx.recover(r, r)
 
 
 def test_subclass_hook_receives_only_its_own_arguments():
@@ -758,7 +873,7 @@ def copy_with_tag(r, tag):
 
 
 @pytest.mark.torch
-@pytest.mark.parametrize("kind", [stx.Result, *GENERATED])
+@pytest.mark.parametrize("kind", [stx.Result, *GENERATED, Forwarded, Public, Extended, Nested])
 def test_recover_returns_a_subclass_from_a_full_torch_graph(kind):
     torch = pytest.importorskip("torch")
 
