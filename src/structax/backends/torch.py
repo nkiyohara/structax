@@ -1044,7 +1044,36 @@ def _matmul(a, b):
         # A shared batch axis needs no flattening or broadcasting. Using bmm
         # directly also preserves forward AD on lazy complex adjoint views.
         return torch.bmm(a, b)
+    if a.ndim == 2 and b.ndim == 3 and not b.is_cuda and _shares_narrow_columns(a.shape, b.shape):
+        return _shared_matmul(a, b)
     return a @ b
+
+
+# A smaller product takes less time than the extra calls that rearrange its operand.
+_SHARED_PRODUCT_MIN_OPS = 8192
+
+
+def _shares_narrow_columns(a_shape, b_shape):
+    """Whether one matrix meets a batch whose entries have fewer columns than rows.
+
+    PyTorch expands `a` and runs one product per entry of the batch. With few columns BLAS
+    has to pack all of `a` again for little work. Wide entries are already efficient.
+    """
+    batch, rows, columns = b_shape
+    work = batch * a_shape[0] * rows * columns
+    return batch > 1 and columns < rows and work >= _SHARED_PRODUCT_MIN_OPS
+
+
+def _shared_matmul(a, b):
+    """`a @ b[i]` for every i as a single product with the columns of all entries."""
+    # Forward AD crashes when reshaping a lazy complex conjugate view.
+    a, b = a.resolve_conj(), b.resolve_conj()
+    batch, rows, columns = b.shape
+    if columns == 1:
+        # A batch of vectors is stored as the rows of one matrix, which needs no copy.
+        return (b.reshape(batch, rows) @ a.mT).unsqueeze(-1)
+    packed = b.movedim(1, 0).reshape(rows, batch * columns)
+    return (a @ packed).reshape(a.shape[0], batch, columns).movedim(0, 1)
 
 
 def _operand(value, other):
