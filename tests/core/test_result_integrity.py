@@ -6,7 +6,7 @@ import io
 import pickle
 import subprocess
 import sys
-from dataclasses import replace
+from dataclasses import InitVar, dataclass, field, replace
 
 import jax
 import jax.numpy as jnp
@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 
 import structax as stx
+from structax.backends import register_kinds
 from structax.distributions import Gaussian
 from structax.result import worst_status
 
@@ -521,9 +522,9 @@ def test_failed_factored_gaussian_has_nan_derivatives(name, read):
         ((3,), 0, ("column",)),
         ((2, 2), -1, ("batch", "batch")),
         ((3, 2), 1, ("batch", "column")),
-        ((2, 2), 0, None),
-        ((3, 2), 0, None),
-        ((3, 2, 2), 1, None),
+        ((2, 2), 0, ("batch", "batch")),
+        ((3, 2), 0, ("batch", "batch")),
+        ((3, 2, 2), 1, ("batch", "batch", "batch")),
     ],
     ids=str,
 )
@@ -536,8 +537,7 @@ def test_replaced_coordinates_keep_their_observation_axes(name, method, batch, a
             stx.diag(array(np.array([4.0, 9.0])), stx.positive_definite), event_axis=axis
         )
         r = getattr(law, method).results(array(np.moveaxis(x, -1, axis)))
-    if roles is not None:
-        assert r.status_axes == roles
+    assert r.status_axes == roles
     scale = np.array([2.0, 3.0])
     expected = np.moveaxis(x / scale if method == "whiten" else x * scale, -1, axis)
 
@@ -576,3 +576,198 @@ def test_recover_selects_row_observations():
     np.testing.assert_allclose(
         stx.recover(bad, good).unwrap(), [[1 / 2, 1 / 3], [3 / 2, 4 / 3]], rtol=1e-6
     )
+
+
+def coordinates(name, method, shape, axis):
+    """A law, its method, and events of this array shape along `axis`."""
+    array = arrays(name)
+    size = shape[axis]
+    law = Gaussian.from_covariance(
+        stx.diag(array(np.arange(1.0, size + 1) ** 2), stx.positive_definite), event_axis=axis
+    )
+    data = np.arange(1.0, np.prod(shape) + 1).reshape(shape)
+    lost = np.zeros(np.delete(shape, axis), dtype=bool)
+    lost[0, -1] = True
+    return getattr(law, method).results, data, np.expand_dims(lost, axis)
+
+
+LAYOUTS = [(shape, axis) for shape in ((2, 2, 2), (2, 3, 4)) for axis in (0, 1, -1)]
+
+
+@pytest.mark.parametrize("name", BACKENDS)
+@pytest.mark.parametrize("method", ["whiten", "unwhiten"])
+@pytest.mark.parametrize("shape,axis", LAYOUTS, ids=str)
+@pytest.mark.parametrize("replaced", [False, True])
+def test_recover_selects_whole_observations(name, method, shape, axis, replaced):
+    array = arrays(name)
+    with stx.use_backend(name):
+        run, data, lost = coordinates(name, method, shape, axis)
+        good = run(array(data))
+        bad = run(array(np.where(lost, NAN, data)))
+        old = run(array(-data))
+    if replaced:
+        bad = replace(good, status=array(np.asarray(bad.status).copy()))
+        old = replace(old, value=array(np.asarray(old.value).copy()))
+    saved = stx.recover(bad, old)
+    expected = np.where(lost, np.asarray(old.value), np.asarray(good.value))
+    assert np.isfinite(expected).all() and bool(saved.ok)
+    np.testing.assert_array_equal(np.asarray(saved.value), expected)
+    np.testing.assert_array_equal(np.asarray(stx.values(saved)), expected)
+    assert np.asarray(saved.status).shape == np.squeeze(lost, axis).shape
+    # The recovered record keeps its layout for a later failure.
+    again = replace(saved, status=bad.status)
+    np.testing.assert_array_equal(np.asarray(stx.values(again)), np.where(lost, NAN, expected))
+
+
+@pytest.mark.parametrize("name", ["jax", pytest.param("torch", marks=pytest.mark.torch)])
+@pytest.mark.parametrize("method", ["whiten", "unwhiten"])
+@pytest.mark.parametrize("shape,axis", LAYOUTS, ids=str)
+@pytest.mark.parametrize("replaced", [False, True])
+def test_recovered_observations_have_no_gradient(name, method, shape, axis, replaced):
+    array = arrays(name)
+    grad = jax.grad if name == "jax" else pytest.importorskip("torch").func.grad
+    with stx.use_backend(name):
+        run, data, lost = coordinates(name, method, shape, axis)
+        status = run(array(np.where(lost, NAN, data))).status
+        old = run(array(-data))
+
+        def total(x):
+            r = run(x)
+            return stx.recover(replace(r, status=status) if replaced else r, old).value.sum()
+
+        slopes = np.asarray(grad(lambda x: run(x).value.sum())(array(data)))
+        given = data if replaced else np.where(lost, NAN, data)
+        actual = np.asarray(grad(total)(array(given)))
+    assert (slopes != 0).all()
+    np.testing.assert_allclose(actual, np.where(lost, 0, slopes), rtol=1e-6)
+
+
+# With axis=1 the last status axis is a column, which a composite carry reduces.
+@pytest.mark.parametrize("shape,axis", [x for x in LAYOUTS if x[1] != 1], ids=str)
+def test_recover_selects_observations_in_a_composite_carry(shape, axis):
+    with stx.use_backend("numpy"):
+        run, data, lost = coordinates("numpy", "whiten", shape, axis)
+        bad, old = run(np.where(lost, NAN, data)), run(-data)
+    lanes = np.squeeze(lost, axis)
+    extra = np.ones((*lanes.shape, 5))
+    saved, kept = stx.recover((bad, extra), (old, -extra))
+    np.testing.assert_array_equal(saved.value, np.where(lost, old.value, bad.value))
+    np.testing.assert_array_equal(kept, np.where(lanes[..., None], -1, extra))
+
+
+# Subclasses of a result
+
+
+@dataclass(frozen=True, repr=False)
+class Tagged(stx.Result):
+    tag: str = field(default="none", kw_only=True, metadata={"static": True})
+
+
+@dataclass(frozen=True, repr=False)
+class Hooked(Tagged):
+    def __post_init__(self):
+        super().__post_init__()
+
+
+@dataclass(frozen=True, repr=False)
+class Scaled(Hooked):
+    """A hook that edits the value first, for which a mask must come later."""
+
+    def __post_init__(self):
+        object.__setattr__(self, "value", self.value * 1)
+        super().__post_init__()
+
+
+@dataclass(frozen=True, repr=False)
+class Derived(Tagged):
+    extra: object = field(init=False, default=None)
+
+    def __post_init__(self, *arguments):
+        super().__post_init__(*arguments)
+        object.__setattr__(self, "extra", self.value + 1)
+
+
+class Custom(Tagged):
+    def __init__(self, value, codes, tag):
+        super().__init__(value, codes, stx.Diagnostics(), tag=tag)
+
+
+register_kinds(Tagged, Hooked, Scaled, Derived, Custom)
+GENERATED = [Tagged, Hooked, Scaled, Derived]
+
+
+def tagged(kind, value, status):
+    if kind is Custom:
+        return Custom(value, status, "kept")
+    return kind(value, status, stx.Diagnostics(), tag="kept")
+
+
+@pytest.mark.parametrize("kind", GENERATED)
+def test_replace_checks_a_subclass(kind):
+    value = np.arange(1.0, 5.0).reshape(2, 2)
+    r = tagged(kind, value, codes(0, 0))
+    bad = replace(r, status=codes(0, -1))
+    assert type(bad) is kind and bad.tag == "kept"
+    np.testing.assert_array_equal(stx.values(bad), np.where([False, True], NAN, value))
+    fresh = replace(bad, value=value + 1)
+    np.testing.assert_array_equal(stx.values(fresh), np.where([False, True], NAN, value + 1))
+    trusted = replace(r, status=codes(0, 3), _masked=True)
+    np.testing.assert_array_equal(stx.values(trusted), value)
+    assert trusted._premasked is True and vars(tagged(kind, 1.0, 0))["_premasked"] is False
+
+
+@pytest.mark.parametrize("name", BACKENDS)
+@pytest.mark.parametrize("kind", [*GENERATED, Custom])
+def test_recover_keeps_a_subclass_and_its_fields(name, kind):
+    array = arrays(name)
+    value = np.arange(1.0, 5.0).reshape(2, 2)
+    bad = tagged(kind, array(value), array(codes(0, 3)))
+    old = tagged(kind, array(-value), array(codes(0, 0)))
+    saved = stx.recover(bad, old)
+    expected = np.where([False, True], -value, value)
+    assert type(saved) is kind and saved.tag == "kept" and bool(saved.ok)
+    np.testing.assert_array_equal(np.asarray(stx.values(saved)), expected)
+    if kind is Derived:
+        np.testing.assert_array_equal(
+            np.asarray(saved.extra), np.where([False, True], 1 - value, 1 + value)
+        )
+    with pytest.raises(ValueError, match="static metadata"):
+        stx.recover(bad, copy_with_tag(old, "other"))
+
+
+def test_subclass_hook_receives_only_its_own_arguments():
+    @dataclass(frozen=True, repr=False)
+    class Initial(stx.Result):
+        scale: InitVar[float] = 1.0
+
+        def __post_init__(self, scale):
+            object.__setattr__(self, "value", self.value * scale)
+            super().__post_init__()
+
+    r = Initial(np.ones((2, 2)), codes(0, 0), stx.Diagnostics(), scale=3.0)
+    np.testing.assert_array_equal(stx.values(r), np.full((2, 2), 3.0))
+    np.testing.assert_array_equal(
+        stx.values(replace(r, status=codes(0, 3), scale=2.0)), [[6.0, NAN]] * 2
+    )
+
+
+def copy_with_tag(r, tag):
+    clone = copy.copy(r)
+    object.__setattr__(clone, "tag", tag)
+    return clone
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("kind", [stx.Result, *GENERATED])
+def test_recover_returns_a_subclass_from_a_full_torch_graph(kind):
+    torch = pytest.importorskip("torch")
+
+    @torch.compile(backend="eager", fullgraph=True)
+    def function(value, code):
+        bad = kind(value, code, stx.Diagnostics(), status_axes=("column",))
+        old = kind(-value, code * 0, stx.Diagnostics(), status_axes=("column",))
+        return stx.recover(bad, old)
+
+    saved = function(torch.ones(2, 2), torch.tensor([0, 3]))
+    assert type(saved) is kind
+    np.testing.assert_array_equal(saved.value.numpy(), [[1.0, -1.0]] * 2)

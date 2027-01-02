@@ -132,8 +132,8 @@ def _transform(model, x, event_axis, inverse, *, df_status=None):
         if trailing < 2:
             roles = ("batch",) * axis + ("column",) * trailing
         else:
-            # Two batch axes follow the events, which the roles cannot express.
-            event = -trailing - 1
+            # Two batch axes follow the events, so no role can place them.
+            roles, event = ("batch",) * len(batch), -trailing - 1
     return replace(answer, value=value, _masked=True, status_axes=roles, _event_axis=event)
 
 
