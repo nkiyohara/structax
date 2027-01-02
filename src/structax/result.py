@@ -1196,8 +1196,17 @@ def _nan_leaf(value, result, path, *, check_exact=True):
         return value
     if result._premasked or not xp.isdtype(dtype, ("real floating", "complex floating")):
         return value
-    # The mask joins the value's backend, so a host status needs no common namespace.
     host = is_array and isinstance(status, (np.ndarray, np.generic))
+    if is_array and not host and hasattr(status, "shape"):
+        backend = _runtime.native_backend_of(status)
+        if backend is not _runtime.native_backend_of(value):
+            if _is_concrete(status):
+                status, host = _host_array(status), True
+            else:
+                # A traced status cannot be copied to the host, so the value joins it.
+                value = backend.asarray(value, like=status)
+                dtype = value.dtype
+    # The mask joins the value's backend, so a host status needs no common namespace.
     arrays = [v for v in ((value,) if host else (value, status)) if hasattr(v, "shape")]
     xp = _runtime.array_namespace(*arrays) if arrays else np
     like = arrays[0] if arrays else None

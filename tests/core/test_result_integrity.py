@@ -466,6 +466,45 @@ def test_complex_replace_inside_a_full_torch_graph():
 
 
 @pytest.mark.torch
+@pytest.mark.parametrize("code", [0, 3])
+@pytest.mark.parametrize("dtype", [np.float64, np.complex64])
+def test_replace_accepts_a_host_copy_of_a_torch_value(code, dtype):
+    torch = pytest.importorskip("torch")
+    value = torch.tensor(np.array([1, 2], dtype), requires_grad=True)
+    r = stx.Result(value * 1, torch.tensor(code), stx.Diagnostics(), _masked=True)
+    copied = replace(r, value=r.value.detach().numpy())
+    assert isinstance(copied.value, np.ndarray) and copied.status is r.status
+    assert_components(copied.value, [NAN, NAN] if code else [1, 2], dtype)
+    np.testing.assert_array_equal(stx.values(copied), copied.value)
+
+
+@pytest.mark.parametrize("name", BACKENDS)
+@pytest.mark.parametrize("status_name", BACKENDS)
+def test_replace_masks_a_value_with_the_status_of_another_library(name, status_name):
+    array, status_array = arrays(name), arrays(status_name)
+    value = np.arange(1.0, 5.0).reshape(2, 2)
+    r = stx.Result(status_array(-value), status_array(codes(0, 3)), stx.Diagnostics())
+    copied = replace(r, value=array(value))
+    assert type(copied.value) is type(array(value)) and copied.status is r.status
+    np.testing.assert_array_equal(np.asarray(copied.value), np.where([False, True], NAN, value))
+    scalar = stx.Result(array(value), status_array(np.int32(3)), stx.Diagnostics())
+    assert np.isnan(np.asarray(stx.values(scalar))).all()
+
+
+def test_replace_masks_a_host_value_with_a_traced_status():
+    value = np.arange(1.0, 5.0).reshape(2, 2)
+
+    @jax.jit
+    def function(status):
+        r = stx.Result(jnp.ones((2, 2)), status, stx.Diagnostics())
+        return replace(r, value=value).value, replace(r, value=value + 1j).value
+
+    real, imaginary = function(jnp.asarray(codes(0, 3)))
+    np.testing.assert_array_equal(real, np.where([False, True], NAN, value))
+    assert_components(imaginary, np.where([False, True], NAN, value + 1j), np.complex128)
+
+
+@pytest.mark.torch
 def test_replace_inside_a_full_torch_graph():
     torch = pytest.importorskip("torch")
 
