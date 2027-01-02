@@ -108,10 +108,12 @@ print(f"{logdet:.4f}")
 | Style | Suited to |
 |---|---|
 | `stx.compute(query)`, `stx.compute((q1, q2))` | One-off queries, notebooks, and queries chosen at run time |
-| `@stx.compute` | Functions called repeatedly, such as a loss in a training loop: put `@jax.jit` above it, and inspect its plan with `.explain(...)` |
+| `@stx.compute` | Functions called repeatedly, such as a loss in a training loop: call `.explain(...)` on the decorated function to see its plan, and compile it with `jax.jit` |
 
-Both styles use the same planner and work with `jax.jit` and `jax.grad`. Queries share
-factors only within one call, so pass related queries together.
+Both styles use the same planner and work with `jax.jit` and `jax.grad`. The function that
+`jax.jit` returns has no `.explain`, so keep the decorated function under its own name if
+you want both: `fast_terms = jax.jit(terms)`. Queries share factors only within one call,
+so pass related queries together.
 [Get started](https://nkiyohara.github.io/structax/latest/getting-started/#direct-calls) shows both.
 
 ## What is Structax?
@@ -254,7 +256,7 @@ If Structax is useful in your research, please consider citing it:
   title  = {Structax},
   url    = {https://github.com/nkiyohara/structax},
   doi    = {10.5281/zenodo.25662948},
-  year   = {2026},
+  year   = {2027},
 }
 ```
 

@@ -28,8 +28,9 @@ this page enable 64-bit JAX, which float64 and complex128 inputs need.
 ## Direct calls
 
 Build an operator, write the quantity you want as a query, and pass it to `stx.compute`.
-One query returns one array. A tuple, list or dict of queries is planned together and
-returns its answers in the same container, so you can choose the queries at run time:
+It returns the answer to the query: an array for a solve, or a `(sign, logabsdet)` pair
+for `stx.slogdet(K)`. A tuple, list or dict of queries is planned together and returns its
+answers in the same container, so you can choose the queries at run time:
 
 ```python
 import numpy as np
@@ -71,8 +72,10 @@ The same function also works as a decorator, which the rest of this page mostly 
 - Call `stx.compute(query)` or `stx.compute((q1, q2))` for one-off queries, in a notebook,
   or when the set of queries depends on a condition.
 - Decorate with `@stx.compute` when a function of arrays is called repeatedly, for example
-  a loss in a training loop. You can compile it with `@jax.jit`, set options such as
-  `limits=` once, and inspect its plan with `.explain(...)` for given arguments.
+  a loss in a training loop. You can set options such as `limits=` once, inspect its plan
+  with `.explain(...)` for given arguments, and compile it with `jax.jit`. The function
+  that `jax.jit` returns has no `.explain` or `.plan`, so call them on the decorated
+  function itself.
 
 Both styles choose the same plans, reuse a cached plan for queries of the same structure,
 and work inside `jax.jit` and `jax.grad`.
