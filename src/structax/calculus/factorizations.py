@@ -6,18 +6,24 @@ from .. import kernels
 from ..errors import Unsupported
 from ..ir import guard, verify_promise
 from ..operators import Identity, Operator, diag, identity, same
-from ..properties import positive_definite, unitary
+from ..properties import positive_definite, positive_semidefinite, unitary
 from ..queries import apply
 from ..rules import core
 from ..rules import forms as factored_forms
 from ..rules.core import factorization
 
 
-def diagonal_root(values, subject):
+def diagonal_root(values, subject, *, semidefinite=False):
+    """Check positivity in the reals and keep the factor in the input field."""
     entries = kernels.real(values)
-    valid = kernels.isfinite(entries) & (entries > 0) & kernels.eq(kernels.imag(values), 0)
-    status = verify_promise(positive_definite, subject, kernels.all(valid))
-    return diag(guard(kernels.sqrt(kernels.where(valid, entries, 1)), status))
+    sign = entries >= 0 if semidefinite else entries > 0
+    valid = kernels.isfinite(entries) & sign & kernels.eq(kernels.imag(values), 0)
+    promise = positive_semidefinite if semidefinite else positive_definite
+    status = verify_promise(promise, subject, kernels.all(valid))
+    root = kernels.sqrt(kernels.where(valid, entries, 1))
+    if values.dtype.kind == "c":
+        root = kernels.astype(root, dtype=values.dtype)
+    return diag(guard(root, status))
 
 
 def distinct(operators):

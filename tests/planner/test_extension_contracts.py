@@ -218,8 +218,8 @@ def test_nested_linearizations_are_unambiguous_and_immutable():
         return operator
 
     @reduction(Apply, linearize=linearize)
-    def direct(a: Dense, x):
-        return a.matrix @ x
+    def direct(a: Dense, vector):
+        return a.matrix @ vector
 
     hooks = Rules((direct,)).finalize().nested_linearizations
     assert hooks == {Dense: linearize}
@@ -229,4 +229,4 @@ def test_nested_linearizations_are_unambiguous_and_immutable():
     with pytest.raises(RuleDefinitionError, match="Conflicting linearizations"):
         Rules((direct, conflicting)).finalize()
     with pytest.raises(RuleDefinitionError, match="single operator type"):
-        Rules((replace(direct, body=lambda a, x: x),)).finalize()
+        Rules((replace(direct, body=lambda a, vector: vector),)).finalize()

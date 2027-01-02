@@ -29,7 +29,7 @@ collects them.
 
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
-from dataclasses import KW_ONLY, dataclass, field, replace
+from dataclasses import KW_ONLY, dataclass, field, fields, replace
 from functools import cache, cached_property
 from graphlib import TopologicalSorter
 from inspect import signature
@@ -438,6 +438,24 @@ class Rule:
         if self.query is None:
             return ()
         return self.query if isinstance(self.query, tuple) else (self.query,)
+
+    def _validate_query_fields(self) -> None:
+        """Check the names supplied by a query after the positional subject and forms."""
+        positional = 2 if self.forms is not None else 1
+        names = tuple(signature(self.body).parameters)[positional:]
+        supplied = {"requests"}
+        if self.choices is not None:
+            supplied.add("choice")
+        if isinstance(self.pattern, Pattern):
+            supplied.add("bindings")
+        for query in self.query_types:
+            available = tuple(f.name for f in fields(query))
+            for name in names:
+                if name not in supplied and name not in available:
+                    raise RuleDefinitionError(
+                        f"{self.id} requests unknown field {name!r} on {query.__name__}. "
+                        f"Available fields are {', '.join(available)}"
+                    )
 
     def __repr__(self) -> str:
         return f"Rule({self.kind!r}, {self.name!r})"
@@ -1069,6 +1087,9 @@ class Rules:
             if rule.id in ids and ids[rule.id] is not rule:
                 raise RuleDefinitionError(f"Duplicate rule ID {rule.id}")
             ids[rule.id] = rule
+            # Fusion bodies receive a group of queries directly.
+            if rule.kind == "reduction" and rule.groups is None:
+                rule._validate_query_fields()
             if rule.kind in ("factorization", "recognition"):
                 for form in rule.gives if isinstance(rule.gives, tuple) else (rule.gives,):
                     if not hasattr(form, "id"):
