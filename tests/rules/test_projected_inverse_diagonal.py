@@ -340,3 +340,47 @@ def test_gram_small_component_in_sensitive_direction(backend, dtype, condition):
                 healthy = plan.results(benign)
                 assert healthy.ok
                 np.testing.assert_allclose(healthy.value, 1, rtol=32 * np.finfo(dtype).eps)
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        pytest.param({"optimize": "joint"}, id="joint"),
+        pytest.param({"limits": stx.Limits(max_flops=600)}, id="flop-cap"),
+    ],
+)
+@pytest.mark.parametrize("readout", ["diagonal", "trace", "cyclic"])
+def test_gram_projection_survives_plan_selection(options, readout):
+    # A factorization of the completed product can fit under the cap or
+    # cost less in reverse, but it can no longer check the original solve.
+    q = np.linalg.qr(np.random.default_rng(8).normal(size=(5, 5)))[0]
+    condition = 3e15
+    k = (q * [1, 0.8, 0.5, 0.3, 1 / condition]) @ q.T
+    with stx.use_backend("numpy"):
+        inverse = stx.inv(stx.dense((k + k.T) / 2, stx.positive_definite))
+
+        def query(column):
+            g = stx.dense(column)
+            if readout == "cyclic":
+                return stx.trace(inverse @ g @ g.T)
+            gram = g.T @ inverse @ g
+            return stx.diagonal(gram) if readout == "diagonal" else stx.trace(gram)
+
+        sensitive = query(q[:, :1] + (10 / np.sqrt(condition)) * q[:, -1:])
+        plan = stx.plan(sensitive, **options)
+        assert int(plan.results(sensitive).status) == stx.Status.UNRESOLVED
+        healthy = plan.results(query(q[:, :1]))
+        assert healthy.ok
+        np.testing.assert_allclose(healthy.value, 1, rtol=32 * np.finfo(float).eps)
+
+
+@pytest.mark.parametrize("query", [stx.diagonal, stx.trace])
+def test_joint_plan_preserves_cancelling_projection(query):
+    t = 1e-9
+    k = np.array([[1, 0.7, 0.3], [0.7, 0.49 + t, 0.21], [0.3, 0.21, 0.09 + t]])
+    m = np.zeros((3, 3))
+    m[:, 1] = [0, 1.432267632051065e-08, 1.0000000028043132]
+    with stx.use_backend("numpy"):
+        projected = query(stx.inv(stx.dense(k)) @ stx.dense(m))
+        plan = stx.plan(projected, optimize="joint")
+        assert int(plan.results(projected).status) == stx.Status.UNRESOLVED

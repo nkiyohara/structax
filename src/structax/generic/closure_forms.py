@@ -16,6 +16,7 @@ from ..operators import (
     Inverse,
     MappedDirectSum,
     Operator,
+    Product,
     inv,
     inverse_operand,
 )
@@ -38,6 +39,7 @@ from ..rules import forms as factored_forms
 from ..rules.core import reduction
 from ..rules.forwarding import as_original, forward_query
 from .closure_det import guard_dense_logdet
+from .closure_diag import _has_inverse
 
 
 @reduction(
@@ -118,6 +120,13 @@ def solve_in_working_precision(query: Apply) -> Array:
             isinstance(query, LogDet)
             and isinstance(query.operator, Block)
             and positive_definite in query.operator.properties
+        )
+        # Factoring the completed product hides the solve directions needed
+        # to check its projected entries, including traces via the diagonal.
+        and not (
+            isinstance(query, DiagonalEntries)
+            and isinstance(query.operator, Product)
+            and _has_inverse(query.operator)
         )
         and _wider_coefficient(query) is None
         and bool(_to_solve_with(query.operator))
