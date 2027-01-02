@@ -1,12 +1,14 @@
 """Numerical block-banded factorizations, scans, solves, and exact assemblies."""
 
+from dataclasses import replace
 from functools import reduce
 from math import prod
 from operator import add
 
 from ... import kernels as k
 from ...backends import canonical_dtype, working_dtype
-from ...checks import resolved, structure_tolerance
+from ...calculus.symmetry import entries_match, hermitian_average
+from ...checks import resolved
 from ...families.banded import Banded, banded
 from ...families.dense import Dense
 from ...fields import array_leaves
@@ -81,16 +83,36 @@ def _block_diagonal(blocks):
     return _transpose(k.gather(_transpose(entries), indices))
 
 
-def _adjoints_agree(blocks, opposite):
-    adjoint = _adjoint(opposite)
-    magnitude = k.maximum(k.abs(blocks), k.abs(adjoint))
-    if blocks.shape[0] == 0 or blocks.shape[-1] == 0:
-        return k.all(k.isfinite(magnitude))
-    scale = k.reshape(k.max(magnitude, axis=(-2, -1)), shape=(blocks.shape[0], 1, 1))
-    close = (
-        k.abs(blocks - adjoint) <= structure_tolerance(blocks.shape[-1], magnitude.dtype) * scale
+def _adjoints_agree(lower, diagonal, upper, *, terms=None):
+    # A finite complex diagonal can overflow abs before its imaginary part is checked.
+    roots = k.sqrt(k.component_abs(_block_diagonal(diagonal)))
+    rows, cols = roots[:, :, None], roots[:, None, :]
+    width = diagonal.shape[-1]
+    main = off = main_scale = off_scale = None
+    if terms is not None:
+        below, center, above = terms
+        main = k.maximum(center, _transpose(center))
+        off = k.maximum(above, _transpose(below))
+
+        # Include both neighboring blocks in each scalar row's scale. A
+        # constraint can have a zero diagonal even after a congruence.
+        def row_mean(band):
+            return k.sum(k.component_abs(band) / (3 * int(width)), axis=-1)
+
+        means = (
+            row_mean(diagonal) + k.pad(row_mean(lower), before=1) + k.pad(row_mean(upper), after=1)
+        )
+        first, second = means[:, :, None], means[:, None, :]
+        main_scale = k.where(first < second, first, second)
+        off_scale = k.where(first[:-1] < second[1:], first[:-1], second[1:])
+    finite, matches = entries_match(
+        diagonal, _transpose(diagonal), rows * cols, width, terms=main, row_scale=main_scale
     )
-    return k.all(k.isfinite(magnitude) & close)
+    # Upper block i connects the rows of block i to the columns of block i + 1.
+    off_finite, off_matches = entries_match(
+        upper, _transpose(lower), rows[:-1] * cols[1:], width, terms=off, row_scale=off_scale
+    )
+    return finite & off_finite, matches & off_matches
 
 
 def block_tridiagonal_cholesky(a: BlockBanded) -> Operator:
@@ -104,8 +126,8 @@ def block_tridiagonal_cholesky(a: BlockBanded) -> Operator:
         return k.matmul(off, _adjoint(off)), factor, off
 
     _, factors, off = semiseparable_factor_scan(step, state, diagonal, k.pad(lower, after=1))
-    is_hermitian = _adjoints_agree(diagonal, diagonal) & _adjoints_agree(upper, lower)
-    status = verify_promise(positive_definite, a, is_hermitian & k.all(k.isfinite(factors)))
+    finite, matches = _adjoints_agree(lower, diagonal, upper)
+    status = verify_promise(positive_definite, a, finite & matches & k.all(k.isfinite(factors)))
     root = BlockBidiagonal(guard(factors, status), guard(off[:-1], status))
     return root @ root.H
 
@@ -144,10 +166,15 @@ def block_tridiagonal_lu(a: BlockBanded) -> Operator:
             step, state, diagonal, k.pad(lower, after=1), k.pad(upper, after=1)
         )
     )
-    status = require(k.all(valid))
-    left = BlockBidiagonal(guard(left_diagonal, status), guard(left_off[1:], status))
+    statuses = [require(k.all(valid))]
+    # Indefinite Hermitian systems use LU, which by itself accepts either triangle.
+    if hermitian in properties_of(a):
+        finite, matches = _adjoints_agree(lower, diagonal, upper)
+        statuses.append(require(finite))
+        statuses.append(verify_promise(hermitian, a, k.where(finite, matches, True)))
+    left = BlockBidiagonal(guard(left_diagonal, *statuses), guard(left_off[1:], *statuses))
     right = BlockBidiagonal(
-        guard(right_diagonal, status), guard(right_off[:-1], status), lower=False
+        guard(right_diagonal, *statuses), guard(right_off[:-1], *statuses), lower=False
     )
     orders = orders + k.arange(orders, n=count)[:, None] * int(width)
     return permutation_from_bijection(k.reshape(orders, shape=(count * width,))).H @ left @ right
@@ -544,7 +571,7 @@ def _product_layouts(a):
     return layouts
 
 
-def _packed_bands(a, layout, dtype, like):
+def _packed_leaf(a, layout, dtype, like):
     rows, cols, p, q = layout
     if isinstance(a, BlockBanded):
         return {d: _cast(x, dtype) for d, x in a._bands()}
@@ -561,15 +588,21 @@ def _packed_bands(a, layout, dtype, like):
     if isinstance(a, BlockDiagonal):
         unit = k.one_hot(k.arange(like, n=q), n=q, dtype=dtype)
         return {0: _stack(tuple(ask(apply(part, unit)) for part in a.blocks))}
+
+
+def _packed_bands(a, layout, dtype, like, *, absolute=False):
+    if not isinstance(a, (Sum, Product)):
+        bands = _packed_leaf(a, layout, dtype, like)
+        return {d: k.abs(v) for d, v in bands.items()} if absolute else bands
     if isinstance(a, Sum):
         result = {}
         for weight, term in zip(a.weights, a.terms, strict=True):
-            for d, values in _packed_bands(term, layout, dtype, like).items():
-                values = values * weight
+            for d, values in _packed_bands(term, layout, dtype, like, absolute=absolute).items():
+                values = values * (abs(weight) if absolute else weight)
                 result[d] = result[d] + values if d in result else values
         return result
     layouts = _product_layouts(a)
-    result = _packed_bands(a.factors[0], layouts[0], dtype, like)
+    result = _packed_bands(a.factors[0], layouts[0], dtype, like, absolute=absolute)
     current = layouts[0]
     for term, right_layout in zip(a.factors[1:], layouts[1:], strict=True):
         # Right multiplication scales each block column. Keep the weights
@@ -578,11 +611,13 @@ def _packed_bands(a, layout, dtype, like):
             isinstance(part, (Diagonal, Identity)) for part in term.blocks
         ):
             weights = _stack([_diagonal_entries(part, dtype, like) for part in term.blocks])
+            if absolute:
+                weights = k.abs(weights)
             for offset, band in result.items():
                 start = max(offset, 0)
                 result[offset] = band * weights[start : start + band.shape[0], None, :]
             continue
-        right = _packed_bands(term, right_layout, dtype, like)
+        right = _packed_bands(term, right_layout, dtype, like, absolute=absolute)
         out = (current[0], right_layout[1], current[2], right_layout[3])
         merged = {}
         for i, left_values in result.items():
@@ -604,18 +639,37 @@ def _packed_bands(a, layout, dtype, like):
                 merged[offset] = merged[offset] + values if offset in merged else values
         result, current = merged, out
     if not result:
-        result[0] = k.zeros((_band_length(layout[:2], 0), p, q), dtype=dtype, like=like)
+        zero = k.zeros((_band_length(layout[:2], 0), *layout[2:]), dtype=dtype, like=like)
+        result[0] = k.abs(zero) if absolute else zero
     return result
 
 
 def _pack_expression(a):
     layout = _packed_layout(a)
     leaves = array_leaves(a)
+    props = properties_of(a)
     bands = _packed_bands(a, layout, a.dtype, leaves[0])
     offsets = tuple(sorted(bands))
-    return BlockBanded(
-        tuple(bands[d] for d in offsets), offsets, layout[:2], properties=properties_of(a)
+    packed = BlockBanded(tuple(bands[d] for d in offsets), offsets, layout[:2], properties=props)
+    if hermitian not in props or not _is_tridiagonal(packed):
+        return packed
+    # Propagate magnitudes through all inner products before discarding
+    # the expression. Only a verified assembly gets exact conjugate pairs.
+    magnitudes = _packed_bands(a, layout, a.dtype, leaves[0], absolute=True)
+    before = replace(packed, bands=tuple(magnitudes[d] for d in offsets))
+    terms = _tridiagonal(before, working_precision(before))
+    entries = _tridiagonal(packed, working_precision(a))
+    finite, matches = _adjoints_agree(*entries, terms=terms)
+    status = verify_promise(hermitian, a, k.where(finite, matches, True))
+    valid = require(finite)
+    lower, diagonal, upper = entries
+    bands = {-1: lower, 0: diagonal, 1: upper}
+    offsets = tuple(sorted(set(offsets) | {-d for d in offsets}))
+    checked = tuple(
+        guard(hermitian_average(bands[d], _transpose(bands[-d]), finite & matches), valid, status)
+        for d in offsets
     )
+    return replace(packed, bands=checked, offsets=offsets)
 
 
 def _direct_sum_parts(a):
