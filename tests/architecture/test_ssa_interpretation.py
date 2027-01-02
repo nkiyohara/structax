@@ -1,4 +1,4 @@
-"""Cross-check finite and symbolic Lean terms against independent tensor equations."""
+"""Cross-check expanded and let-bound SSA entries against independent index equations."""
 
 import subprocess
 from pathlib import Path
@@ -7,8 +7,8 @@ import numpy as np
 import pytest
 
 from structax.errors import Unsupported
+from structax.interop.lean import _ssa
 from structax.interop.lean._ssa import _program_terms
-from structax.interop.lean._symbolic import _SymbolicMatrices
 from structax.interop.lean._tensor import _Scalar, _Tensor
 from structax.ir import Instruction, Output, Program, Value
 from structax.kernels.cost import Poly, Work
@@ -40,9 +40,54 @@ def expanded(ir):
     return resolve(ir.results[0].value)
 
 
-def symbolic(ir):
-    context = _SymbolicMatrices()
-    return context, context.program(ir, ir.results[0])
+class _FiniteSums(_ssa._Coordinates):
+    """Leave sums to Lean so that reduction order is observable even over the reals."""
+
+    def reduce(self, out, x, dimensions, axes, positions):
+        def entry(index):
+            source = {i: index[j] for i, j in positions.items()}
+            source.update({i: f"j{i}" for i in axes})
+            sums = "".join(f"∑ j{i} : Fin {dimensions[i]}, " for i in axes)
+            return _Scalar(sums + x.at(tuple(source[i] for i in range(len(dimensions)))).text)
+
+        return _Tensor(tuple(map(int, out.shape)), entry)
+
+
+def let_bound(ir):
+    """Materialize each live decoder result once as a small table of Lean entries."""
+    definitions, inputs, names = [], set(), {}
+
+    def reference(x, name):
+        names[x] = name
+
+        def entry(index):
+            return _Scalar(" ".join([name, *map(str, index)]))
+
+        return _Tensor(tuple(map(int, x.shape)), entry)
+
+    def bind(x, name):
+        inputs.add(x)
+        return reference(x, name)
+
+    def lower(ins, out, read, instructions):
+        tensor = _ssa.interpret(_FiniteSums(), ins, out, read, instructions)
+
+        def table(index):
+            if len(index) == len(tensor.shape):
+                return tensor.at(index).text
+            entries = (table((*index, i)) for i in range(tensor.shape[len(index)]))
+            return "![" + ", ".join(entries) + "]"
+
+        name = f"v{len(definitions)}"
+        field = " → ".join([*(f"Fin {n}" for n in tensor.shape), "𝕜"])
+        definitions.append(f"    let {name} : {field} := {table(())}\n")
+        return reference(out, name)
+
+    bindings = {x: lambda x=x, i=i: bind(x, f"x{i}") for i, x in enumerate(ir.inputs)}
+    resolve, instructions = _ssa._ssa_reader(ir.body, bindings, lower)
+    result = _ssa._successful_value(ir.results[0], instructions)
+    resolve(result)
+    return inputs, definitions, names[result]
 
 
 @pytest.mark.parametrize(
@@ -71,7 +116,7 @@ def symbolic(ir):
 def test_both_renderers_reject_invalid_dimensions(op, shapes, attrs, result, reason):
     inputs = tuple(map(value, shapes))
     ir = program(inputs, [(op, inputs, attrs, value(result))])
-    for render in (expanded, symbolic):
+    for render in (expanded, let_bound):
         with pytest.raises(Unsupported, match=reason):
             render(ir)
 
@@ -90,7 +135,7 @@ def test_both_renderers_reject_invalid_dimensions(op, shapes, attrs, result, rea
 def test_both_renderers_reject_invalid_fields(op, src, dst, attrs, reason):
     x = value((2, 2), src)
     ir = program((x,), [(op, (x,), attrs, value((2, 2), dst))])
-    for render in (expanded, symbolic):
+    for render in (expanded, let_bound):
         with pytest.raises(Unsupported, match=reason):
             render(ir)
 
@@ -108,14 +153,32 @@ def test_literal_uses_recorded_float32_bits_and_no_entries_of_like():
     # IEEE binary32 encoding 0x3dcccccd.
     expected = "((13421773 : 𝕜) / 134217728)"
     assert expanded(ir).at(()).text == expected
-    context, term = symbolic(ir)
-    assert context.variables == {}
-    assert context.definitions == [f"    let {term} : 𝕜 := {expected}\n"]
+    inputs, definitions, term = let_bound(ir)
+    assert inputs == set()
+    assert definitions == [f"    let {term} : 𝕜 := {expected}\n"]
+    # The unsupported producer must be rejected as soon as its entries become live.
+    live = program((x,), [("log", (x,), {}, like)])
+    for render in (expanded, let_bound):
+        with pytest.raises(Unsupported, match="kernel log"):
+            render(live)
+
+
+def test_shared_operand_has_one_definition_and_cannot_be_redefined():
+    x, y, out = (value((2,)) for _ in range(3))
+    negate = ("neg", (x,), {}, y)
+    add = ("add", (y, y), {}, out)
+    inputs, definitions, _ = let_bound(program((x,), [negate, add]))
+    assert inputs == {x}
+    assert len(definitions) == 2
+    assert "(v0 1 + v0 1)" in definitions[1]
+    for render in (expanded, let_bound):
+        with pytest.raises(Unsupported, match="more than one definition"):
+            render(program((x,), [negate, negate, add]))
 
 
 def test_finite_literal_that_overflows_its_storage_is_rejected():
     ir = program((), [("constant", (), {"value": 1e60}, value((), "float32"))])
-    for render in (expanded, symbolic):
+    for render in (expanded, let_bound):
         with pytest.raises(Unsupported, match="nonfinite"):
             render(ir)
 
@@ -138,15 +201,18 @@ def test_compiled_renderings_agree_with_the_index_equation(lean_library, tmp_pat
             ("add", (rows, rows), {}, out),
         ],
     )
-    context, result = symbolic(ir)
-    assert len(context.definitions) == len(ir.body)
+    inputs, definitions, result = let_bound(ir)
+    assert inputs == {a}
+    assert len(definitions) == len(ir.body)
     entries = expanded(ir)
     source = "import Structax\nopen scoped Matrix\n"
     matrix = "Matrix (Fin 2) (Fin 3) ℝ"
     for i, j in np.ndindex((2, 3)):
         expected = f"2 * ((x0 0 {j} + x0 0 1) + (x0 1 {j} + x0 1 2))"
         name = f"at_{i}_{j}"
-        source += context.equation(name, expected, f"({result} {i} {j})", "index equation")
+        source += f"def {name} (x0 : {matrix}) : Prop :=\n"
+        source += "".join(definitions).replace("𝕜", "ℝ")
+        source += f"    {expected} = {result} {i} {j}\n"
         source += f"example (x0 : {matrix}) : {name} x0 := by\n"
         source += f"  simp [{name}, Fin.sum_univ_two]\n  ring\n"
         source += f"example (x0 : {matrix}) : {entries.at((i, j)).text} = {expected} := by ring\n"
@@ -170,12 +236,17 @@ def test_symbolic_ignored_axes_after_a_multiaxis_reduction(lean_library, tmp_pat
             ("broadcast_to", (squeezed,), {"shape": (3, 1, 2)}, out),
         ],
     )
-    context, result = symbolic(ir)
+    inputs, definitions, result = let_bound(ir)
+    assert inputs == {a}
+    assert len(definitions) == len(ir.body)
     expected = "(fun (_ : Fin 3) (_ : Fin 1) (k : Fin 2) ↦ (∑ j, ∑ i, x0 i j k) + 1)"
 
     def equation(lhs):
-        source = "import Structax\n" + context.equation("sums", lhs, result, "axis order")
-        return source + "example (x : Fin 2 → Fin 3 → Fin 2 → ℝ) : sums x := by rfl\n"
+        source = "import Structax\nexample (x0 : Fin 2 → Fin 3 → Fin 2 → ℝ) :\n"
+        source += "".join(definitions).replace("𝕜", "ℝ")
+        source += f"    {lhs} = {result} := by\n"
+        source += "  funext a b c\n  fin_cases a <;> fin_cases b <;> fin_cases c <;>\n"
+        return source + "    simp only [Fin.sum_univ_three, Fin.sum_univ_two] <;> rfl\n"
 
     checked = check_lean(tmp_path / "Reductions.lean", equation(expected))
     assert checked.returncode == 0, checked.stdout + checked.stderr
@@ -203,13 +274,13 @@ def test_renderers_use_shared_decoder(monkeypatch):
     assert _ssa.interpret is _operations.interpret
     x = value((2, 2))
     ir = program((x,), [("matmul", (x, x), {}, value((2, 2)))])
-    for render in (expanded, symbolic):
+    for render in (expanded, let_bound):
         render(ir)
 
     def refuse(terms, instruction, *args):
         raise Unsupported(f"shared decoder refused {instruction.op}")
 
     monkeypatch.setattr(_ssa, "interpret", refuse)
-    for render in (expanded, symbolic):
+    for render in (expanded, let_bound):
         with pytest.raises(Unsupported, match="shared decoder refused matmul"):
             render(ir)

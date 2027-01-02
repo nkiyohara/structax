@@ -840,7 +840,6 @@ def test_reviewed_emission_paths():
         ("_shifted_cholesky", "LargeDefiniteSolve"),
         ("_ssa", "_term_reader", "_ssa_reader"),
         ("_ssa", "_program_terms", "_term_reader"),
-        ("_symbolic", "_SymbolicMatrices.program", "_term_reader"),
         # The diagonal and solve checkers name their sites for one status lowering.
         ("_status", "status_lowering", "status_reader"),
         ("_diagonal", "_SOURCE", "checked"),

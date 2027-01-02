@@ -1,8 +1,4 @@
-"""Decode the SSA fragment shared by finite certificates and open equalities.
-
-Only the representation of a term varies. The shared operations fix the live operands,
-field, axis order and surviving coordinates before either renderer runs.
-"""
+"""Decode SSA operands, fields and axis order before rendering exact tensor entries."""
 
 from collections.abc import Callable
 from math import prod
