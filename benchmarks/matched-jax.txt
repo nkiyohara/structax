@@ -1,0 +1,8 @@
+# Add -r benchmarks/gpu-jax-cu12.txt for CUDA 12.
+array-api-compat==1.16.0
+jax==0.12.1
+jaxlib==0.12.1
+numpy==2.5.5
+scipy==1.18.1
+equinox==0.13.8
+lineax==0.1.1
